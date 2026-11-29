@@ -19,9 +19,17 @@ let activeView = initialQuery.get("view") === "settings" || initialQuery.get("vi
 let selectedConversationId = initialQuery.get("conversation");
 const legacyTaskId = initialQuery.get("task");
 let eventStream;
+let streamedConversationId;
 let pollTimer;
 let listRefreshing = false;
+const pendingSubmissionKey = "pi.personal-agent.pending-submission";
+let pendingSubmission = readPendingSubmission();
+let pendingSubmissionSending = false;
+let pendingRetryTimer;
+let pendingRetryDelay = 1000;
 let searchEnabled = localStorage.getItem("pi.public-search-enabled") === "true";
+
+if (pendingSubmission) requestInput.value = pendingSubmission.request;
 
 const stateLabels = { queued: "已接收", running: "处理中", succeeded: "已完成", failed: "未完成" };
 
@@ -262,7 +270,7 @@ function updateCharacterCount() {
 	const conversationBusy = conversationsForId(selectedConversationId ?? "").some(
 		(task) => task.state === "queued" || task.state === "running",
 	);
-	submitButton.disabled = requestInput.value.trim().length === 0 || conversationBusy;
+	submitButton.disabled = requestInput.value.trim().length === 0 || conversationBusy || pendingSubmission !== undefined;
 }
 
 function openConversation(conversationId, historyMode = "push") {
@@ -278,6 +286,8 @@ function openConversation(conversationId, historyMode = "push") {
 function newConversation(historyMode = "push") {
 	selectedConversationId = null;
 	eventStream?.close();
+	eventStream = undefined;
+	streamedConversationId = undefined;
 	clearInterval(pollTimer);
 	showView("chat", "restore");
 	updateUrlState(historyMode);
@@ -308,6 +318,40 @@ async function readJson(response) {
 	return body;
 }
 
+function readPendingSubmission() {
+	try {
+		const value = JSON.parse(localStorage.getItem(pendingSubmissionKey) || "null");
+		if (
+			value &&
+			typeof value.requestId === "string" &&
+			typeof value.request === "string" &&
+			(value.mode === "chat" || value.mode === "research") &&
+			(value.conversationId === undefined || typeof value.conversationId === "string")
+		) return value;
+	} catch {
+		// Ignore malformed local storage and allow the normal chat UI to load.
+	}
+	return undefined;
+}
+
+function isResearchTask(value) {
+	return value && typeof value === "object" && typeof value.id === "string" && typeof value.conversationId === "string";
+}
+
+function replaceConversationTasks(conversationId, snapshot) {
+	if (!Array.isArray(snapshot) || !snapshot.every(isResearchTask)) {
+		void loadTasks();
+		return;
+	}
+	tasks = tasks.filter((task) => (task.conversationId || task.id) !== conversationId);
+	tasks.push(...snapshot.filter((task) => task.conversationId === conversationId));
+	renderHistory();
+	if (conversationId === selectedConversationId) {
+		renderConversation();
+		updateCharacterCount();
+	}
+}
+
 async function loadTasks() {
 	if (listRefreshing) return;
 	listRefreshing = true;
@@ -323,8 +367,8 @@ async function loadTasks() {
 		renderHistory();
 		renderConversation();
 		updateCharacterCount();
-		const selected = conversationsForId(selectedConversationId ?? "").at(-1);
-		if (selected && (selected.state === "queued" || selected.state === "running")) connectConversationStream(selectedConversationId);
+		if (selectedConversationId) connectConversationStream(selectedConversationId);
+		else scheduleTaskRefresh();
 	} catch (error) {
 		setConnection(false, "服务未连接");
 		taskList.replaceChildren();
@@ -334,48 +378,130 @@ async function loadTasks() {
 		retry.textContent = error instanceof Error ? `${error.message} · 重试` : "无法加载对话 · 重试";
 		retry.addEventListener("click", loadTasks);
 		taskList.append(retry);
+		scheduleTaskRefresh();
 	} finally {
 		listRefreshing = false;
 	}
 }
 
 function connectConversationStream(conversationId) {
+	if (streamedConversationId === conversationId && eventStream) return;
 	eventStream?.close();
+	eventStream = undefined;
+	streamedConversationId = conversationId;
 	clearInterval(pollTimer);
-	const pending = conversationsForId(conversationId).filter((task) => task.state === "queued" || task.state === "running");
-	if (!pending.length) return;
 	if (!("EventSource" in window)) {
-		pollTimer = setInterval(() => void loadTasks(), 5000);
+		scheduleTaskRefresh();
 		return;
 	}
-	const latest = pending.at(-1);
-	eventStream = new EventSource(`/api/tasks/${encodeURIComponent(latest.id)}/events`);
-	const receive = (event) => {
+	eventStream = new EventSource(`/api/conversations/${encodeURIComponent(conversationId)}/events`);
+	eventStream.addEventListener("snapshot", (event) => {
 		try {
-			const task = JSON.parse(event.data);
-			if (!task?.id) return;
-			updateTask(task);
+			const snapshot = JSON.parse(event.data);
+			replaceConversationTasks(conversationId, snapshot);
 			setConnection(true, "服务已连接");
-			if (task.state === "succeeded" || task.state === "failed") {
-				eventStream?.close();
-				clearInterval(pollTimer);
-				void loadTasks();
-			}
 		} catch {
 			void loadTasks();
 		}
-	};
-	eventStream.addEventListener("task", receive);
-	eventStream.onmessage = receive;
+	});
+	eventStream.addEventListener("task", (event) => {
+		try {
+			const task = JSON.parse(event.data);
+			if (!isResearchTask(task) || task.conversationId !== conversationId) return;
+			updateTask(task);
+			setConnection(true, "服务已连接");
+		} catch {
+			void loadTasks();
+		}
+	});
 	eventStream.onerror = () => {
 		setConnection(false, "正在重新连接");
-		if (!pollTimer) pollTimer = setInterval(() => void loadTasks(), 5000);
+		scheduleTaskRefresh();
 	};
 	eventStream.onopen = () => {
 		setConnection(true, "服务已连接");
 		clearInterval(pollTimer);
 		pollTimer = undefined;
+		void loadTasks();
 	};
+}
+
+function scheduleTaskRefresh() {
+	if (!pollTimer) pollTimer = setInterval(() => void loadTasks(), 5000);
+}
+
+function persistPendingSubmission(submission) {
+	try {
+		localStorage.setItem(pendingSubmissionKey, JSON.stringify(submission));
+		return true;
+	} catch {
+		formMessage.textContent = "浏览器无法保存待发送消息，请检查本地存储后重试。";
+		return false;
+	}
+}
+
+function clearPendingSubmission() {
+	pendingSubmission = undefined;
+	clearTimeout(pendingRetryTimer);
+	pendingRetryTimer = undefined;
+	pendingRetryDelay = 1000;
+	try {
+		localStorage.removeItem(pendingSubmissionKey);
+	} catch {
+		// A stale request ID is safe to replay because the server deduplicates it.
+	}
+	updateCharacterCount();
+}
+
+function schedulePendingSubmissionRetry() {
+	if (pendingRetryTimer || pendingSubmission === undefined) return;
+	pendingRetryTimer = setTimeout(() => {
+		pendingRetryTimer = undefined;
+		void sendPendingSubmission();
+	}, pendingRetryDelay);
+	pendingRetryDelay = Math.min(pendingRetryDelay * 2, 30_000);
+}
+
+async function sendPendingSubmission() {
+	if (pendingSubmission === undefined || pendingSubmissionSending) return;
+	pendingSubmissionSending = true;
+	submitButton.classList.add("is-loading");
+	submitButton.setAttribute("aria-label", "正在发送");
+	updateCharacterCount();
+	try {
+		const submission = pendingSubmission;
+		const response = await fetch("/api/tasks", {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify(submission),
+			signal: AbortSignal.timeout(20_000),
+		});
+		if (response.status >= 400 && response.status < 500) {
+			const body = await response.json().catch(() => ({}));
+			clearPendingSubmission();
+			formMessage.textContent = typeof body.error === "string" ? body.error : `请求失败 (${response.status})`;
+			return;
+		}
+		if (!response.ok) throw new Error(`服务暂不可用 (${response.status})`);
+		const task = await response.json();
+		if (!isResearchTask(task)) throw new Error("服务未返回有效任务，正在使用相同请求编号重试。");
+		clearPendingSubmission();
+		selectedConversationId = task.conversationId;
+		updateUrlState("push");
+		updateTask(task);
+		if (requestInput.value.trim() === submission.request) requestInput.value = "";
+		connectConversationStream(task.conversationId);
+		formMessage.textContent = task.mode === "research" ? "已发送，pi 将调用公开网页搜索插件。" : "已发送给 pi。";
+	} catch (error) {
+		setConnection(false, "消息待重试");
+		formMessage.textContent = "消息已保留，服务恢复后会自动重试。";
+		schedulePendingSubmissionRetry();
+	} finally {
+		pendingSubmissionSending = false;
+		submitButton.classList.remove("is-loading");
+		submitButton.setAttribute("aria-label", "发送消息");
+		updateCharacterCount();
+	}
 }
 
 async function loadConfiguration() {
@@ -405,34 +531,23 @@ function setCredentialStatus(selector, configured) {
 
 taskForm.addEventListener("submit", async (event) => {
 	event.preventDefault();
+	if (pendingSubmission !== undefined) {
+		void sendPendingSubmission();
+		return;
+	}
 	const request = requestInput.value.trim();
 	if (!request) return requestInput.focus();
-	submitButton.disabled = true;
-	submitButton.classList.add("is-loading");
-	submitButton.setAttribute("aria-label", "正在发送");
 	formMessage.textContent = "";
-	const conversationId = selectedConversationId;
-	try {
-		const task = await readJson(await fetch("/api/tasks", {
-			method: "POST",
-			headers: { "Content-Type": "application/json", Accept: "application/json" },
-			body: JSON.stringify({ request, mode: searchEnabled ? "research" : "chat", ...(conversationId ? { conversationId } : {}) }),
-		}));
-		if (!task?.id || !task?.conversationId) throw new Error("服务未返回有效的对话编号，请刷新对话历史后重试。");
-		selectedConversationId = task.conversationId;
-		updateUrlState("push");
-		updateTask(task);
-		requestInput.value = "";
-		updateCharacterCount();
-		connectConversationStream(selectedConversationId);
-		formMessage.textContent = searchEnabled ? "已发送，pi 将调用公开网页搜索插件。" : "已发送给 pi。";
-	} catch (error) {
-		formMessage.textContent = error instanceof Error ? error.message : "发送失败，请检查服务连接后重试。";
-	} finally {
-		submitButton.classList.remove("is-loading");
-		submitButton.setAttribute("aria-label", "发送消息");
-		updateCharacterCount();
-	}
+	const submission = {
+		requestId: crypto.randomUUID(),
+		request,
+		mode: searchEnabled ? "research" : "chat",
+		...(selectedConversationId ? { conversationId: selectedConversationId } : {}),
+	};
+	if (!persistPendingSubmission(submission)) return;
+	pendingSubmission = submission;
+	updateCharacterCount();
+	void sendPendingSubmission();
 });
 
 requestInput.addEventListener("input", updateCharacterCount);
@@ -498,11 +613,19 @@ window.addEventListener("popstate", () => {
 		connectConversationStream(selectedConversationId);
 	} else {
 		eventStream?.close();
+		eventStream = undefined;
+		streamedConversationId = undefined;
 		clearInterval(pollTimer);
 		renderConversation();
 	}
 });
 window.addEventListener("beforeunload", () => eventStream?.close());
+window.addEventListener("online", () => {
+	clearTimeout(pendingRetryTimer);
+	pendingRetryTimer = undefined;
+	void sendPendingSubmission();
+	void loadTasks();
+});
 document.addEventListener("visibilitychange", () => {
 	if (document.visibilityState === "visible") void loadTasks();
 });
@@ -522,4 +645,8 @@ updateCharacterCount();
 updateUrlState("replace");
 showView(activeView, "restore");
 void loadTasks();
+if (pendingSubmission !== undefined) {
+	formMessage.textContent = "正在恢复待发送消息…";
+	void sendPendingSubmission();
+}
 if (activeView === "settings" || activeView === "plugins") void loadConfiguration();

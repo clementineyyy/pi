@@ -26,9 +26,11 @@ packages/ai/src/providers/.model-generation-*/
 
 # Package specific
 .npm/
+.npm-cache/
 coverage/
 .nyc_output/
 .pi_config/
+.personal-agent-data/
 tui-debug.log
 compaction-results/
 .opencode/

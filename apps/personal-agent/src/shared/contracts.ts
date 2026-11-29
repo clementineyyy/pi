@@ -31,6 +31,7 @@ export type RuntimeConfiguration = {
 };
 
 export type CreateTaskRequest = {
+	readonly requestId: string;
 	readonly request: string;
 	readonly mode?: TaskMode;
 	readonly conversationId?: string;

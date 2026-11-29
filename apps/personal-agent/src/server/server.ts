@@ -5,8 +5,7 @@ import type { AddressInfo } from "node:net";
 import type { CreateTaskRequest, ResearchTask, RuntimeConfiguration } from "../shared/contracts.ts";
 import { createModelRuntime, type ModelRuntime } from "./model.ts";
 import { readMcpSearchConfiguration } from "./search.ts";
-import { PiResearchRunner } from "./runner.ts";
-import { InMemoryTaskRepository, type ResearchRunner, TaskService, type TaskRepository } from "./tasks.ts";
+import { DurableTaskService, openDurableTaskService } from "./durable-tasks.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 
@@ -14,8 +13,7 @@ export type PersonalAgentServerOptions = {
 	readonly hostname?: string;
 	readonly port?: number;
 	readonly env?: NodeJS.ProcessEnv;
-	readonly repository?: TaskRepository;
-	readonly runner?: ResearchRunner;
+	readonly taskService?: DurableTaskService;
 	readonly modelRuntime?: ModelRuntime;
 	readonly authorize?: (request: IncomingMessage) => boolean | Promise<boolean>;
 	readonly staticAssets?: Readonly<Partial<Record<"index.html" | "app.js" | "style.css", string | Uint8Array>>>;
@@ -36,10 +34,15 @@ export async function startPersonalAgentServer(
 	const env = options.env ?? process.env;
 	const hostname = options.hostname ?? "127.0.0.1";
 	const modelRuntime = options.modelRuntime ?? createModelRuntime(env);
-	const repository = options.repository ?? new InMemoryTaskRepository();
-	const runner =
-		options.runner ?? new PiResearchRunner(modelRuntime, readMcpSearchConfiguration(env));
-	const tasks = new TaskService(repository, runner, options.onBackgroundError);
+	const ownsTaskService = options.taskService === undefined;
+	const tasks = options.taskService ?? await openDurableTaskService(
+		modelRuntime,
+		readMcpSearchConfiguration(env),
+		{
+			...(env.AGENT_DATABASE_URL ? { databaseUrl: env.AGENT_DATABASE_URL } : {}),
+			...(env.AGENT_STORAGE_PATH ? { storagePath: env.AGENT_STORAGE_PATH } : {}),
+		},
+	);
 	const authorize = options.authorize ?? loopbackOnly;
 	const server = createServer((request, response) => {
 		void handleRequest(request, response, tasks, modelRuntime.configuration, authorize, options.staticAssets ?? {}).catch(
@@ -64,14 +67,17 @@ export async function startPersonalAgentServer(
 		host: hostname,
 		port: address.port,
 		configuration: modelRuntime.configuration,
-		close: () => closeServer(server),
+		close: async () => {
+			await closeServer(server);
+			if (ownsTaskService) await tasks.close();
+		},
 	};
 }
 
 async function handleRequest(
 	request: IncomingMessage,
 	response: ServerResponse,
-	tasks: TaskService,
+	tasks: DurableTaskService,
 	configuration: RuntimeConfiguration,
 	authorize: (request: IncomingMessage) => boolean | Promise<boolean>,
 	staticAssets: PersonalAgentServerOptions["staticAssets"],
@@ -95,16 +101,30 @@ async function handleRequest(
 		}
 		if (!isCreateTaskRequest(input)) return writeJson(response, 400, { error: "Provide a valid chat message." });
 		if (input.request.trim().length === 0) return writeJson(response, 400, { error: "Enter a research question." });
-		if (input.request.trim().length > 5_000)
-			return writeJson(response, 400, { error: "Messages must be 5,000 characters or fewer." });
+		if (input.request.trim().length > 4_000)
+			return writeJson(response, 400, { error: "Messages must be 4,000 characters or fewer." });
 		if (input.conversationId !== undefined && (input.conversationId.length === 0 || input.conversationId.length > 100))
 			return writeJson(response, 400, { error: "The conversation id is invalid." });
+		if (input.requestId.length === 0 || input.requestId.length > 200)
+			return writeJson(response, 400, { error: "The request id is invalid." });
 		try {
-			const task = await tasks.create(input.request, input.mode ?? "chat", input.conversationId);
+			const task = await tasks.create(input.request.trim(), input.mode ?? "chat", input.requestId, input.conversationId);
 			return writeJson(response, 202, task);
-		} catch {
-			return writeJson(response, 503, { error: "The task could not be saved. Please try again." });
+		} catch (error) {
+			const message = errorText(error);
+			const status = message.includes("already belongs") ? 409 : message.includes("no longer exists") ? 404 : message.includes("busy") ? 409 : 503;
+			return writeJson(response, status, { error: message });
 		}
+	}
+	const conversationEvents = /^\/api\/conversations\/([^/]+)\/events$/u.exec(url.pathname);
+	if (request.method === "GET" && conversationEvents) {
+		let id: string;
+		try {
+			id = decodeURIComponent(conversationEvents[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid conversation id." });
+		}
+		return await streamConversation(request, response, tasks, id);
 	}
 	const taskPath = /^\/api\/tasks\/([^/]+)(?:\/(events))?$/u.exec(url.pathname);
 	if (!taskPath) return writeJson(response, 404, { error: "Not found." });
@@ -140,6 +160,8 @@ function isCreateTaskRequest(value: unknown): value is CreateTaskRequest {
 		typeof value === "object" &&
 		"request" in value &&
 		typeof value.request === "string" &&
+		"requestId" in value &&
+		typeof value.requestId === "string" &&
 		(!("mode" in value) || value.mode === "chat" || value.mode === "research") &&
 		(!("conversationId" in value) || typeof value.conversationId === "string")
 	);
@@ -148,7 +170,7 @@ function isCreateTaskRequest(value: unknown): value is CreateTaskRequest {
 async function streamTask(
 	request: IncomingMessage,
 	response: ServerResponse,
-	tasks: TaskService,
+	tasks: DurableTaskService,
 	initial: ResearchTask,
 ): Promise<void> {
 	response.writeHead(200, {
@@ -158,12 +180,12 @@ async function streamTask(
 		"X-Accel-Buffering": "no",
 	});
 	let active = true;
-	let unsubscribe = () => {};
 	let lastSent: string | undefined;
+	let poll: NodeJS.Timeout | undefined;
 	const cleanup = (): void => {
 		if (!active) return;
 		active = false;
-		unsubscribe();
+		if (poll) clearInterval(poll);
 		response.off("close", cleanup);
 		response.end();
 	};
@@ -173,12 +195,67 @@ async function streamTask(
 		if (serialized === lastSent) return;
 		lastSent = serialized;
 		response.write(`event: task\ndata: ${serialized}\n\n`);
-		if (isTerminal(task)) cleanup();
 	};
-	unsubscribe = tasks.subscribe(initial.id, send);
 	response.once("close", cleanup);
-	const current = await tasks.get(initial.id);
-	if (active) send(current ?? initial);
+	send(initial);
+	if (isTerminal(initial)) return cleanup();
+	poll = setInterval(() => {
+		void tasks.get(initial.id).then((current) => {
+			if (!active || !current) return;
+			send(current);
+			if (isTerminal(current)) cleanup();
+		});
+	}, 750);
+}
+
+async function streamConversation(
+	request: IncomingMessage,
+	response: ServerResponse,
+	tasks: DurableTaskService,
+	conversationId: string,
+): Promise<void> {
+	response.writeHead(200, {
+		"Content-Type": "text/event-stream; charset=utf-8",
+		"Cache-Control": "no-cache, no-transform",
+		Connection: "keep-alive",
+		"X-Accel-Buffering": "no",
+	});
+	let active = true;
+	let poll: NodeJS.Timeout | undefined;
+	let heartbeat: NodeJS.Timeout | undefined;
+	const seen = new Map<string, string>();
+	const cleanup = (): void => {
+		if (!active) return;
+		active = false;
+		if (poll) clearInterval(poll);
+		if (heartbeat) clearInterval(heartbeat);
+		response.off("close", cleanup);
+		response.end();
+	};
+	const send = (event: "snapshot" | "task", task: ResearchTask | readonly ResearchTask[]): void => {
+		if (!active) return;
+		const serialized = JSON.stringify(task);
+		response.write(`event: ${event}\ndata: ${serialized}\n\n`);
+	};
+	response.once("close", cleanup);
+	const snapshot = await tasks.listConversation(conversationId);
+	if (!active) return;
+	for (const task of snapshot) seen.set(task.id, JSON.stringify(task));
+	send("snapshot", snapshot);
+	poll = setInterval(() => {
+		void tasks.listConversation(conversationId).then((current) => {
+			if (!active) return;
+			for (const task of current) {
+				const serialized = JSON.stringify(task);
+				if (seen.get(task.id) === serialized) continue;
+				seen.set(task.id, serialized);
+				send("task", task);
+			}
+		});
+	}, 1_000);
+	heartbeat = setInterval(() => {
+		if (active) response.write(": keep-alive\n\n");
+	}, 15_000);
 }
 
 function loopbackOnly(request: IncomingMessage): boolean {
@@ -226,5 +303,6 @@ function errorText(error: unknown): string {
 function closeServer(server: Server): Promise<void> {
 	return new Promise((resolve, reject) => {
 		server.close((error) => (error ? reject(error) : resolve()));
+		server.closeAllConnections();
 	});
 }

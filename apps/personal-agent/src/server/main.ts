@@ -1,15 +1,23 @@
 // Local executable host for the personal agent UI and task API.
 
+import { timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
 import { startPersonalAgentServer } from "./server.ts";
 
 const port = readPort(process.env.PORT);
+const hostname = process.env.AGENT_HOST?.trim() || "127.0.0.1";
 const staticAssets = {
 	"index.html": await readFile(new URL("../../public/index.html", import.meta.url), "utf8"),
 	"app.js": await readFile(new URL("../../public/app.js", import.meta.url), "utf8"),
 	"style.css": await readFile(new URL("../../public/style.css", import.meta.url), "utf8"),
 };
-const server = await startPersonalAgentServer({ hostname: "127.0.0.1", port, staticAssets });
+const server = await startPersonalAgentServer({
+	hostname,
+	port,
+	staticAssets,
+	authorize: (request) => authorizeLocalOrProxy(request, process.env.AGENT_PROXY_TOKEN),
+});
 console.log(`pi Personal Agent: http://${server.host}:${server.port}`);
 
 let closing = false;
@@ -29,4 +37,15 @@ function readPort(value: string | undefined): number {
 	const port = Number(value);
 	if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error("PORT must be an integer from 0 to 65535.");
 	return port;
+}
+
+function authorizeLocalOrProxy(request: IncomingMessage, proxyToken: string | undefined): boolean {
+	const remoteAddress = request.socket.remoteAddress;
+	if (remoteAddress === "127.0.0.1" || remoteAddress === "::1" || remoteAddress === "::ffff:127.0.0.1") return true;
+	if (!proxyToken) return false;
+	const receivedToken = request.headers["x-personal-agent-proxy-token"];
+	if (typeof receivedToken !== "string") return false;
+	const expected = Buffer.from(proxyToken);
+	const received = Buffer.from(receivedToken);
+	return received.length === expected.length && timingSafeEqual(received, expected);
 }

@@ -1,0 +1,80 @@
+services:
+    mysql:
+        image: public.ecr.aws/docker/library/mysql:8.4
+        restart: unless-stopped
+        mem_limit: 512m
+        command: ["--innodb-buffer-pool-size=96M", "--max-connections=20"]
+        environment:
+            MYSQL_DATABASE: ${AGENT_MYSQL_DATABASE:?Set AGENT_MYSQL_DATABASE in .env}
+            MYSQL_USER: ${AGENT_MYSQL_USER:?Set AGENT_MYSQL_USER in .env}
+            MYSQL_PASSWORD: ${AGENT_MYSQL_PASSWORD:?Set AGENT_MYSQL_PASSWORD in .env}
+            MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+        volumes:
+            - /srv/personal-agent/mysql:/var/lib/mysql
+        networks:
+            - database
+        healthcheck:
+            test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
+            interval: 10s
+            timeout: 5s
+            retries: 12
+            start_period: 30s
+
+    personal-agent:
+        build:
+            context: ../../../..
+            dockerfile: apps/personal-agent/deploy/aliyun-ecs/Dockerfile
+        restart: unless-stopped
+        init: true
+        mem_limit: 320m
+        environment:
+            PORT: "4317"
+            AGENT_HOST: 0.0.0.0
+            AGENT_PROXY_TOKEN: ${AGENT_PROXY_TOKEN:?Set AGENT_PROXY_TOKEN in .env}
+            AGENT_MODEL_ENDPOINT: ${AGENT_MODEL_ENDPOINT:?Set AGENT_MODEL_ENDPOINT in .env}
+            AGENT_MODEL_ID: ${AGENT_MODEL_ID:?Set AGENT_MODEL_ID in .env}
+            AGENT_MODEL_API_KEY: ${AGENT_MODEL_API_KEY:?Set AGENT_MODEL_API_KEY in .env}
+            AGENT_SEARCH_MCP_URL: ${AGENT_SEARCH_MCP_URL:-}
+            AGENT_SEARCH_MCP_TOKEN: ${AGENT_SEARCH_MCP_TOKEN:-}
+            AGENT_SEARCH_MCP_KEYLESS: ${AGENT_SEARCH_MCP_KEYLESS:-false}
+            AGENT_SEARCH_MCP_TOOL: ${AGENT_SEARCH_MCP_TOOL:-}
+            AGENT_DATABASE_URL: ${AGENT_DATABASE_URL:?Set AGENT_DATABASE_URL in .env}
+        depends_on:
+            mysql:
+                condition: service_healthy
+        networks:
+            - proxy
+            - database
+
+    caddy:
+        image: public.ecr.aws/docker/library/caddy:2-alpine
+        restart: unless-stopped
+        mem_limit: 96m
+        depends_on:
+            - personal-agent
+        environment:
+            AGENT_DOMAIN: ${AGENT_DOMAIN:?Set AGENT_DOMAIN in .env}
+            AGENT_BASIC_AUTH_USER: ${AGENT_BASIC_AUTH_USER:?Set AGENT_BASIC_AUTH_USER in .env}
+            AGENT_BASIC_AUTH_HASH: ${AGENT_BASIC_AUTH_HASH:?Set AGENT_BASIC_AUTH_HASH in .env}
+            AGENT_PROXY_TOKEN: ${AGENT_PROXY_TOKEN:?Set AGENT_PROXY_TOKEN in .env}
+        volumes:
+            - ./Caddyfile:/etc/caddy/Caddyfile:ro
+            - caddy_data:/data
+            - caddy_config:/config
+        ports:
+            - "80:80"
+            - "443:443"
+            - "443:443/udp"
+        networks:
+            - proxy
+
+networks:
+    proxy:
+        driver: bridge
+    database:
+        driver: bridge
+        internal: true
+
+volumes:
+    caddy_data:
+    caddy_config:

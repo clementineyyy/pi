@@ -1,0 +1,12 @@
+.git
+.github
+.npm
+.personal-agent-data
+.uv-cache
+node_modules
+**/node_modules
+**/.env
+**/.env.*
+**/dist
+**/coverage
+**/.cache

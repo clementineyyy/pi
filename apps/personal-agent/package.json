@@ -12,10 +12,13 @@
 		"test:live": "node --experimental-strip-types --test test/live-acceptance.test.ts"
 	},
 	"dependencies": {
+		"@earendil-works/chord": "1.5.2",
 		"@earendil-works/pi-agent-core": "1.5.2",
 		"@earendil-works/pi-ai": "1.5.2",
+		"@earendil-works/pi-durable": "1.5.2",
 		"@earendil-works/pi-mcp": "1.5.2",
-		"@earendil-works/pi-schema": "1.5.2"
+		"@earendil-works/pi-schema": "1.5.2",
+		"mysql2": "3.24.6"
 	},
 	"devDependencies": {
 		"@types/node": "22.19.19",

@@ -5,6 +5,7 @@ import {
 	createModels,
 	createProvider,
 	type Model,
+	type Models,
 	envApiKeyAuth,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
@@ -15,6 +16,7 @@ const MODEL_KEY_ENV = "AGENT_MODEL_API_KEY";
 
 export type ModelRuntime = {
 	readonly model: Model<"openai-completions">;
+	readonly models: Models;
 	readonly streamFn: StreamFn;
 	readonly configuration: RuntimeConfiguration;
 	readonly sanitizeError: (message: string) => string;
@@ -63,6 +65,7 @@ export function createModelRuntime(
 	);
 	return {
 		model,
+		models,
 		streamFn,
 		sanitizeError: (message) => {
 			let safe = message;
