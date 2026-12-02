@@ -64,12 +64,12 @@ test(
 		assert.equal(proactiveResponse.status, 200, await proactiveResponse.text());
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
-		await browser.waitFor(`document.querySelector("#proactive-panel") !== null`);
 		await browser.waitFor(`document.querySelector("#proactive-task-list")?.textContent !== "正在加载…"`);
+		await browser.click('[data-view="proactive"]');
+		await browser.waitFor(`new URL(location.href).searchParams.get("view") === "proactive"`);
 		assert.equal(
-			await browser.evaluate<string>(`document.querySelector("#proactive-task-list")?.textContent`),
-			"还没有定时任务",
-			await browser.evaluate<string>(`document.querySelector("#proactive-form-message")?.textContent`),
+			await browser.evaluate<boolean>(`[...document.querySelectorAll("#proactive-task-list button")].some((button) => button.textContent.includes("添加定时任务"))`),
+			true,
 		);
 
 		const request = "Summarize the scheduled task result.";
@@ -78,7 +78,8 @@ test(
 			const date = new Date(${executionAt});
 			return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 		})()`);
-		await browser.click("#proactive-panel > summary");
+		await browser.click("#proactive-task-list .proactive-action-card:first-child");
+		await browser.waitFor(`new URL(location.href).searchParams.get("proactiveTask") === "create"`);
 		await browser.evaluate(`(() => {
 			const request = document.querySelector("#proactive-request");
 			request.value = ${JSON.stringify(request)};
@@ -88,20 +89,16 @@ test(
 			runAt.dispatchEvent(new Event("input", { bubbles: true }));
 		})()`);
 		await browser.click("#proactive-submit");
-		await browser.waitFor(`Boolean(document.querySelector("#proactive-form-message")?.textContent)`);
-		assert.equal(
-			await browser.evaluate<string>(`document.querySelector("#proactive-form-message")?.textContent`),
-			"定时任务已安排。",
-		);
-		await browser.waitFor(`document.querySelector('.proactive-task-card [data-state="scheduled"]') !== null`);
-		assert.equal(await browser.evaluate<string>(`document.querySelector(".proactive-task-request")?.textContent`), request);
+		await browser.waitFor(`document.querySelector('.proactive-detail-card [data-state="scheduled"]') !== null`);
+		assert.equal(await browser.evaluate<string>(`document.querySelector("#proactive-detail-title")?.textContent`), request);
+		await browser.waitFor(`new URL(location.href).searchParams.get("proactiveTask") !== "create"`);
 
 		// Advance the injected clock after the UI has accepted and displayed the future local time.
 		simulatedNow = executionAt + 1;
-		await browser.waitFor(`document.querySelector('.proactive-task-card [data-state="succeeded"]') !== null`, 30_000);
-		await browser.waitFor(`document.querySelector(".proactive-task-result")?.textContent === "Scheduled work completed."`);
+		await browser.waitFor(`document.querySelector('.proactive-detail-card [data-state="succeeded"]') !== null`, 30_000);
+		await browser.waitFor(`document.querySelector(".proactive-detail-card .proactive-task-result")?.textContent === "Scheduled work completed."`);
 		assert.equal(model.callCount(), 1, "the scheduled occurrence should invoke the model once");
-		assert.equal(await browser.evaluate<string>(`document.querySelector(".proactive-task-result")?.textContent`), "Scheduled work completed.");
+		assert.equal(await browser.evaluate<string>(`document.querySelector(".proactive-detail-card .proactive-task-result")?.textContent`), "Scheduled work completed.");
 	},
 );
 

@@ -50,7 +50,8 @@ test(
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
 		await browser.waitFor(`document.querySelector("#proactive-task-list")?.textContent !== "正在加载…"`);
-		await browser.click("#proactive-panel > summary");
+		await browser.click('[data-view="proactive"]');
+		await browser.click("#proactive-task-list .proactive-action-card:first-child");
 		const request = "Watch the creator feed for new uploads.";
 		await browser.evaluate(`(() => {
 			const kind = document.querySelector("#proactive-schedule-kind");
@@ -64,8 +65,7 @@ test(
 			quietPeriod.dispatchEvent(new Event("input", { bubbles: true }));
 		})()`);
 		await browser.click("#proactive-submit");
-		await browser.waitFor(`document.querySelector("#proactive-form-message")?.textContent === "持续监控任务已创建。"`);
-		await browser.waitFor(`document.querySelector(".proactive-task-schedule")?.textContent.includes("持续监控")`);
+		await browser.waitFor(`document.querySelector(".proactive-detail-card .proactive-task-schedule")?.textContent.includes("持续监控")`);
 		const tasks = await fetch(`${origin}/api/proactive-tasks`).then((response) => response.json()) as ProactiveTask[];
 		const task = tasks.find((item) => item.kind === "monitoring");
 		assert.ok(task);
@@ -89,7 +89,6 @@ test(
 		await browser.waitFor(`document.querySelector(".proactive-notification-list")?.textContent.includes("Creator updated the upload details.")`);
 		const notificationText = await browser.evaluate<string>(`document.querySelector(".proactive-notification-list")?.textContent ?? ""`);
 		assert.match(notificationText, /Creator published a new upload\.[\s\S]*Creator updated the upload details\./u);
-		await browser.click(".proactive-history > summary");
 		await browser.waitFor(`document.querySelector(".proactive-history-list")?.textContent.includes("Creator published a new upload.")`);
 		model.setPermanentFailure(true);
 		const failingEventResponse = await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(task.id)}/events`, {
@@ -98,7 +97,7 @@ test(
 			body: JSON.stringify({ source: "creator-feed", eventId: "upload-43", content: "Title: Another upload" }),
 		});
 		assert.equal(failingEventResponse.status, 202);
-		await browser.waitFor(`document.querySelector('.proactive-task-card [data-state="paused"]') !== null`);
+		await browser.waitFor(`document.querySelector('.proactive-detail-card [data-state="paused"]') !== null`);
 		await browser.waitFor(`document.querySelector(".proactive-task-state")?.textContent === "需要处理"`);
 		await browser.waitFor(`document.querySelector(".proactive-notification-list")?.textContent.includes("任务需要处理")`);
 	},
@@ -140,7 +139,8 @@ test(
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
 		await browser.waitFor(`document.querySelector("#proactive-task-list")?.textContent !== "正在加载…"`);
-		await browser.click("#proactive-panel > summary");
+		await browser.click('[data-view="proactive"]');
+		await browser.click("#proactive-task-list .proactive-action-card:first-child");
 		const request = "Check my recurring priorities.";
 		const firstRunAt = Date.now() + 10 * 60_000;
 		const localDateTime = await browser.evaluate<string>(`(() => {
@@ -165,13 +165,13 @@ test(
 			time.dispatchEvent(new Event("input", { bubbles: true }));
 		})()`);
 		await browser.click("#proactive-submit");
-		await browser.waitFor(`document.querySelector('.proactive-task-card [data-state="scheduled"]') !== null`);
+		await browser.waitFor(`document.querySelector('.proactive-detail-card [data-state="scheduled"]') !== null`);
 		const task = await fetch(`${origin}/api/proactive-tasks`).then((response) => response.json()) as ProactiveTask[];
 		const created = task.find((item) => item.request === request);
 		assert.ok(created);
 		const clickAction = async (label: string): Promise<void> => {
 			await browser!.evaluate(`(() => {
-				const card = [...document.querySelectorAll(".proactive-task-card")].find((item) => item.querySelector(".proactive-task-request")?.textContent === ${JSON.stringify(request)});
+				const card = document.querySelector(".proactive-detail-card");
 				const button = [...card.querySelectorAll(".proactive-task-control-button")].find((item) => item.textContent === ${JSON.stringify(label)});
 				button.click();
 			})()`);

@@ -64,6 +64,7 @@ test(
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
 		await browser.waitFor(`document.querySelector("#proactive-task-list")?.textContent !== "正在加载…"`);
+		await browser.click('[data-view="proactive"]');
 
 		const request = "Check my daily priorities and summarize the result.";
 		const firstExecutionAt = await browser.evaluate<number>(`Date.now() + 300000`);
@@ -71,7 +72,7 @@ test(
 			const date = new Date(${firstExecutionAt});
 			return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 		})()`);
-		await browser.click("#proactive-panel > summary");
+		await browser.click("#proactive-task-list .proactive-action-card:first-child");
 		await browser.evaluate(`(() => {
 			const scheduleKind = document.querySelector("#proactive-schedule-kind");
 			scheduleKind.value = "recurring";
@@ -90,9 +91,8 @@ test(
 			runAt.dispatchEvent(new Event("input", { bubbles: true }));
 		})()`);
 		await browser.click("#proactive-submit");
-		await browser.waitFor(`document.querySelector("#proactive-form-message")?.textContent === "定时任务已安排。"`);
-		await browser.waitFor(`document.querySelector('.proactive-task-card [data-state="scheduled"]') !== null`);
-		const scheduledLabel = await browser.evaluate<string>(`document.querySelector(".proactive-task-schedule")?.textContent ?? ""`);
+		await browser.waitFor(`document.querySelector('.proactive-detail-card [data-state="scheduled"]') !== null`);
+		const scheduledLabel = await browser.evaluate<string>(`document.querySelector(".proactive-detail-card .proactive-task-schedule")?.textContent ?? ""`);
 		assert.match(scheduledLabel, /每\s*1\s*天/u);
 
 		const scheduled = await waitFor(async () => {
@@ -115,8 +115,8 @@ test(
 		const afterFirstRunAt = afterFirst.runAt;
 		assert.ok(afterFirstRunAt);
 		assert.ok(Date.parse(afterFirstRunAt) > simulatedNow, "the next daily occurrence should remain in the future");
-		await browser.waitFor(`document.querySelector(".proactive-task-schedule")?.textContent !== ${JSON.stringify(scheduledLabel)}`);
-		const afterFirstLabel = await browser.evaluate<string>(`document.querySelector(".proactive-task-schedule")?.textContent ?? ""`);
+		await browser.waitFor(`document.querySelector(".proactive-detail-card .proactive-task-schedule")?.textContent !== ${JSON.stringify(scheduledLabel)}`);
+		const afterFirstLabel = await browser.evaluate<string>(`document.querySelector(".proactive-detail-card .proactive-task-schedule")?.textContent ?? ""`);
 		assert.match(afterFirstLabel, /每\s*1\s*天/u, "the task card should continue displaying its daily cadence");
 		const firstHistoryResponse = await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(scheduled.id)}/history`);
 		assert.equal(firstHistoryResponse.status, 200);
@@ -124,8 +124,7 @@ test(
 		assert.equal(firstHistory.length, 1, "the first occurrence should have one durable history record");
 		assert.equal(firstHistory[0]?.summary, "Recurring occurrence 1 completed.");
 
-		await browser.click(".proactive-history > summary");
-		await browser.waitFor(`document.querySelector(".proactive-history-content")?.textContent !== "正在加载运行记录…"`);
+		await browser.waitFor(`document.querySelectorAll(".proactive-history-list > li").length === 1`);
 		assert.equal(
 			await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-list > li").length`),
 			1,
@@ -146,18 +145,22 @@ test(
 		const afterSecondRunAt = afterSecond.runAt;
 		assert.ok(afterSecondRunAt);
 		assert.ok(Date.parse(afterSecondRunAt) > simulatedNow, "the recurring task should retain a future next occurrence");
-		await browser.waitFor(`document.querySelector(".proactive-task-schedule")?.textContent !== ${JSON.stringify(afterFirstLabel)}`);
-		const afterSecondLabel = await browser.evaluate<string>(`document.querySelector(".proactive-task-schedule")?.textContent ?? ""`);
+		await browser.waitFor(`document.querySelector(".proactive-detail-card .proactive-task-schedule")?.textContent !== ${JSON.stringify(afterFirstLabel)}`);
+		const afterSecondLabel = await browser.evaluate<string>(`document.querySelector(".proactive-detail-card .proactive-task-schedule")?.textContent ?? ""`);
 		assert.match(afterSecondLabel, /每\s*1\s*天/u, "the next occurrence should remain visible with its cadence");
-		await browser.evaluate(`(() => {
-			const history = document.querySelector(".proactive-history");
-			if (!history.open) history.querySelector("summary").click();
-		})()`);
 		await browser.waitFor(`document.querySelectorAll(".proactive-history-list > li").length === 2`);
 		const historyText = await browser.evaluate<string>(`[...document.querySelectorAll(".proactive-history-list > li")].map((item) => item.textContent).join("\\n")`);
 		assert.match(historyText, /Recurring occurrence 1 completed\./u);
 		assert.match(historyText, /Recurring occurrence 2 completed\./u);
 		assert.equal(model.callCount(), 2, "two due times should produce exactly two model calls");
+		await browser.click('[data-view="proactive"]');
+		await browser.evaluate(`(() => {
+			const button = [...document.querySelectorAll("#proactive-task-list .proactive-action-card")]
+				.find((item) => item.getAttribute("aria-label")?.startsWith(${JSON.stringify(request)}));
+			button.click();
+		})()`);
+		await browser.waitFor(`document.querySelector("#proactive-detail-title")?.textContent === ${JSON.stringify(request)}`);
+		await browser.waitFor(`document.querySelectorAll(".proactive-history-list > li").length === 2`);
 	},
 );
 

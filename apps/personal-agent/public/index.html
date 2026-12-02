@@ -25,6 +25,7 @@
 						<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg><span>新对话</span><kbd>Ctrl K</kbd>
 					</button>
 					<nav class="sidebar-nav" aria-label="主导航">
+						<button class="nav-item" type="button" data-view="proactive"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5v2m0 11v2m7.5-7.5h-2m-11 0h-2m12.8-5.3-1.4 1.4M5.1 14.9l-1.4 1.4m12.8 0-1.4-1.4M5.1 5.1 3.7 3.7"/><circle cx="10" cy="10" r="4.2"/><path d="M10 7.5v2.8l1.8 1.2"/></svg><span>定时任务</span><span id="proactive-nav-count" class="nav-trailing" hidden></span></button>
 						<button class="nav-item" type="button" data-view="plugins"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3v4m6-4v4M5 7h10v3a5 5 0 0 1-10 0V7Zm5 8v2"/></svg><span>插件</span><span class="nav-trailing">1</span></button>
 					</nav>
 				</div>
@@ -61,57 +62,6 @@
 						</div>
 					</div>
 					<div class="composer-dock">
-						<details class="proactive-panel" id="proactive-panel">
-							<summary>定时任务</summary>
-							<div class="proactive-panel-content">
-								<p class="proactive-intro">安排定时任务，或创建持续监控任务。云端会持久保存任务状态。</p>
-								<form id="proactive-task-form" class="proactive-form">
-									<label for="proactive-request">任务内容</label>
-									<textarea id="proactive-request" name="request" rows="2" maxlength="4000" placeholder="例如：明早整理 AI 行业新闻" required></textarea>
-									<div class="proactive-form-row">
-										<div class="proactive-field">
-											<label for="proactive-run-at">执行时间</label>
-											<input id="proactive-run-at" name="runAt" type="datetime-local" required />
-										</div>
-										<div class="proactive-field">
-											<label for="proactive-schedule-kind">任务计划</label>
-											<select id="proactive-schedule-kind" name="scheduleKind">
-												<option value="once">仅一次</option>
-												<option value="recurring">重复执行</option>
-												<option value="monitoring">持续监控</option>
-											</select>
-										</div>
-										<div class="proactive-field">
-											<label for="proactive-mode">任务类型</label>
-											<select id="proactive-mode" name="mode"><option value="chat">普通对话</option><option value="research">公开网页搜索</option></select>
-										</div>
-										<button class="proactive-submit" id="proactive-submit" type="submit">安排任务</button>
-									</div>
-									<div class="proactive-field proactive-quiet-period">
-										<label for="proactive-quiet-period">静默时合并通知（分钟，0 表示立即）</label>
-										<input id="proactive-quiet-period" name="quietPeriodMinutes" type="number" min="0" max="43200" value="0" />
-									</div>
-									<div class="proactive-cadence-row" id="proactive-cadence-controls" hidden>
-										<div class="proactive-field">
-											<label for="proactive-cadence-interval">每隔</label>
-											<input id="proactive-cadence-interval" name="cadenceInterval" type="number" min="1" value="1" aria-describedby="proactive-cadence-help" disabled />
-										</div>
-										<div class="proactive-field">
-											<label for="proactive-cadence-unit">时间单位</label>
-											<select id="proactive-cadence-unit" name="cadenceUnit" aria-describedby="proactive-cadence-help" disabled>
-												<option value="hours">小时</option><option value="days">天</option><option value="weeks">周</option><option value="months">月</option><option value="years">年</option>
-											</select>
-										</div>
-									</div>
-									<p class="proactive-cadence-help" id="proactive-cadence-help" aria-live="polite" hidden>重复任务按本地时间执行；月份或年份日期超出目标月时按月末执行。夏令时跳过的时间取当天第一个有效时刻，重复的时间取较早一次。</p>
-									<p id="proactive-form-message" class="proactive-form-message" role="status" aria-live="polite"></p>
-								</form>
-								<section class="proactive-list-section" aria-labelledby="proactive-list-title">
-									<h2 id="proactive-list-title">已安排的任务</h2>
-									<div id="proactive-task-list" class="proactive-task-list" aria-live="polite"><p class="proactive-empty">正在加载…</p></div>
-								</section>
-							</div>
-						</details>
 						<form id="task-form" class="composer" aria-label="发送消息">
 							<label class="visually-hidden" for="task-request">发送给 pi 的消息</label>
 							<textarea id="task-request" name="request" rows="1" maxlength="4000" placeholder="给 pi 发消息" required></textarea>
@@ -126,6 +76,50 @@
 							</div>
 						</form>
 						<p class="composer-disclaimer" id="form-message" role="status" aria-live="polite">pi 可能会犯错。重要信息请核对。</p>
+					</div>
+				</section>
+
+				<section id="proactive-view" class="view proactive-view" aria-label="定时任务" hidden>
+					<header class="topbar">
+						<button class="mobile-menu icon-button" id="proactive-mobile-menu" type="button" aria-label="打开导航"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button>
+						<div class="model-menu"><span class="model-name">pi</span><span class="model-subtitle">Personal Agent</span><span class="connection-indicator" aria-label="服务已连接"><i aria-hidden="true"></i><span>服务已连接</span></span></div>
+						<button class="topbar-more icon-button" id="proactive-open-settings" type="button" aria-label="运行设置" title="运行设置"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="2.5"/><path d="m16.4 12.1.1.1a1.5 1.5 0 0 1-2.1 2.1l-.1-.1a1.5 1.5 0 0 0-2.5.8v.2a1.5 1.5 0 0 1-3 0V15a1.5 1.5 0 0 0-2.5-.8l-.1.1a1.5 1.5 0 0 1-2.1-2.1l.1-.1a1.5 1.5 0 0 0-.8-2.5h-.2a1.5 1.5 0 0 1 0-3h.2a1.5 1.5 0 0 0 .8-2.5l-.1-.1a1.5 1.5 0 0 1 2.1-2.1l.1.1a1.5 1.5 0 0 0 2.5-.8v-.2a1.5 1.5 0 0 1 3 0v.2a1.5 1.5 0 0 0 2.5.8l.1-.1a1.5 1.5 0 0 1 2.1 2.1l-.1.1a1.5 1.5 0 0 0 .8 2.5h.2a1.5 1.5 0 0 1 0 3h-.2a1.5 1.5 0 0 0-.8 2.5Z"/></svg></button>
+					</header>
+					<div class="proactive-page-scroll">
+						<div class="proactive-page-content">
+							<div id="proactive-home-screen" class="proactive-home-screen">
+								<div class="welcome-symbol" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none"><path d="M8 28 16 8l5 12 10-10" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="31" cy="28" r="4" fill="currentColor"/></svg></div>
+								<h1 id="proactive-title">定时任务</h1>
+								<p class="proactive-page-subtitle">安排一次提醒、重复计划或持续监控。</p>
+								<div id="proactive-task-list" class="suggestion-grid proactive-task-list" aria-label="定时任务操作" aria-live="polite"><p class="proactive-empty">正在加载…</p></div>
+								<p id="proactive-load-message" class="proactive-form-message" role="status" aria-live="polite"></p>
+							</div>
+							<section id="proactive-create-screen" class="proactive-subview" aria-labelledby="proactive-create-title" hidden>
+								<button class="back-to-chat proactive-back" type="button" data-proactive-screen="home">返回定时任务</button>
+								<header class="proactive-subview-header"><p class="eyebrow">SCHEDULE</p><h1 id="proactive-create-title">添加定时任务</h1><p>安排定时任务，或创建持续监控任务。云端会持久保存任务状态。</p></header>
+								<form id="proactive-task-form" class="proactive-form proactive-create-form">
+									<label for="proactive-request">任务内容</label>
+									<textarea id="proactive-request" name="request" rows="3" maxlength="4000" placeholder="例如：明早整理 AI 行业新闻" required></textarea>
+									<div class="proactive-form-row">
+										<div class="proactive-field"><label for="proactive-run-at">执行时间</label><input id="proactive-run-at" name="runAt" type="datetime-local" required /></div>
+										<div class="proactive-field"><label for="proactive-schedule-kind">任务计划</label><select id="proactive-schedule-kind" name="scheduleKind"><option value="once">仅一次</option><option value="recurring">重复执行</option><option value="monitoring">持续监控</option></select></div>
+										<div class="proactive-field"><label for="proactive-mode">任务类型</label><select id="proactive-mode" name="mode"><option value="chat">普通对话</option><option value="research">公开网页搜索</option></select></div>
+									</div>
+									<div class="proactive-field proactive-quiet-period"><label for="proactive-quiet-period">静默时合并通知（分钟，0 表示立即）</label><input id="proactive-quiet-period" name="quietPeriodMinutes" type="number" min="0" max="43200" value="0" /></div>
+									<div class="proactive-cadence-row" id="proactive-cadence-controls" hidden>
+										<div class="proactive-field"><label for="proactive-cadence-interval">每隔</label><input id="proactive-cadence-interval" name="cadenceInterval" type="number" min="1" value="1" aria-describedby="proactive-cadence-help" disabled /></div>
+										<div class="proactive-field"><label for="proactive-cadence-unit">时间单位</label><select id="proactive-cadence-unit" name="cadenceUnit" aria-describedby="proactive-cadence-help" disabled><option value="hours">小时</option><option value="days">天</option><option value="weeks">周</option><option value="months">月</option><option value="years">年</option></select></div>
+									</div>
+									<p class="proactive-cadence-help" id="proactive-cadence-help" aria-live="polite" hidden>重复任务按本地时间执行；月份或年份日期超出目标月时按月末执行。夏令时跳过的时间取当天第一个有效时刻，重复的时间取较早一次。</p>
+									<p id="proactive-form-message" class="proactive-form-message" role="status" aria-live="polite"></p>
+									<div class="proactive-create-actions"><button class="back-to-chat" type="button" data-proactive-screen="home">取消</button><button class="proactive-submit" id="proactive-submit" type="submit">安排任务</button></div>
+								</form>
+							</section>
+							<section id="proactive-detail-screen" class="proactive-subview" aria-labelledby="proactive-detail-title" hidden>
+								<button class="back-to-chat proactive-back" type="button" data-proactive-screen="home">返回定时任务</button>
+								<div id="proactive-task-detail" class="proactive-detail-content" aria-live="polite"></div>
+							</section>
+						</div>
 					</div>
 				</section>
 
