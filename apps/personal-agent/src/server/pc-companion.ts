@@ -11,6 +11,7 @@ export type PcApprovalRequest = {
 	readonly taskId: string;
 	readonly conversationId: string;
 	readonly command: string;
+	readonly createdAt: string;
 };
 
 export type PcCommandResult = {

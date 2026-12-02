@@ -89,7 +89,9 @@ test(
 		await browser.waitFor(`document.querySelector(".proactive-notification-list")?.textContent.includes("Creator updated the upload details.")`);
 		const notificationText = await browser.evaluate<string>(`document.querySelector(".proactive-notification-list")?.textContent ?? ""`);
 		assert.match(notificationText, /Creator published a new upload\.[\s\S]*Creator updated the upload details\./u);
-		await browser.waitFor(`document.querySelector(".proactive-history-list")?.textContent.includes("Creator published a new upload.")`);
+		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Creator published a new upload.")`);
+		assert.equal(await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-row").length`), 4);
+		assert.equal(await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-time").length`), 4);
 		model.setPermanentFailure(true);
 		const failingEventResponse = await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(task.id)}/events`, {
 			method: "POST",
@@ -100,6 +102,7 @@ test(
 		await browser.waitFor(`document.querySelector('.proactive-detail-card [data-state="paused"]') !== null`);
 		await browser.waitFor(`document.querySelector(".proactive-task-state")?.textContent === "需要处理"`);
 		await browser.waitFor(`document.querySelector(".proactive-notification-list")?.textContent.includes("任务需要处理")`);
+		await browser.waitFor(`document.querySelectorAll(".proactive-history-messages .message-row").length === 6`);
 	},
 );
 

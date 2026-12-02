@@ -53,6 +53,7 @@ test("authenticated companion receives a command once and returns its result", a
 		taskId: "durable-tool-1",
 		conversationId: "conversation-1",
 		command: "Get-ChildItem C:\\work\\pi",
+		createdAt: new Date().toISOString(),
 	};
 	const approval = broker.requestApproval(approvalRequest, undefined);
 	const pending = await fetch(`${origin}/api/approvals`).then((response) => response.json());

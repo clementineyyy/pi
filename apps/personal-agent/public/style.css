@@ -172,10 +172,17 @@ a { color: inherit; }
 .proactive-detail-card .proactive-task-state { font-size: 11px; }
 .proactive-detail-history { margin-top: 5px; padding-top: 15px; border-top: 1px solid #eeeef0; }
 .proactive-detail-history h2 { margin: 0 0 11px; color: #414247; font-size: 14px; font-weight: 600; }
-.proactive-detail-history .proactive-history-list > li { gap: 6px; padding: 13px; border-radius: 9px; }
-.proactive-detail-history .proactive-history-state { color: #4f46b8; font-size: 12px; }
-.proactive-detail-history .proactive-history-time, .proactive-detail-history .proactive-history-message { font-size: 11px; }
-.proactive-detail-history .proactive-task-result, .proactive-detail-history .proactive-task-failure { font-size: 12px; }
+.proactive-history-messages { display: grid; gap: 0; }
+.proactive-history-messages .message-row { margin: 12px 0; }
+.proactive-history-messages .message-text { font-size: 12px; }
+.proactive-history-messages .message-user .message-body { max-width: min(83%, 620px); padding: 9px 13px; }
+.proactive-history-state { margin: 0 0 5px; color: #696b71; font-size: 10px; line-height: 1.5; }
+.proactive-history-source { margin: 5px 0 0; }
+.proactive-history-source a { color: #5350a0; font-size: 11px; overflow-wrap: anywhere; text-decoration: none; }
+.proactive-history-source a:hover { text-decoration: underline; }
+.message-time { display: block; margin-top: 6px; color: #777980; font-size: 10px; line-height: 1.5; }
+.message-user .message-time { text-align: right; }
+.proactive-history-messages .proactive-task-open { margin-top: 8px; }
 .proactive-home-screen[hidden], .proactive-subview[hidden] { display: none !important; }
 .proactive-task-card { display: grid; gap: 5px; padding: 9px 10px; border: 1px solid #ededef; border-radius: 9px; background: #fff; }
 .proactive-task-heading { display: flex; align-items: flex-start; gap: 9px; }
@@ -201,12 +208,7 @@ a { color: inherit; }
 .proactive-history-content { padding-bottom: 7px; }
 .proactive-history-message { margin: 0; color: #85878d; font-size: 9px; line-height: 1.5; }
 .proactive-history-error { color: #a73d3d; }
-.proactive-history-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
-.proactive-history-list > li { display: grid; gap: 4px; padding: 8px; border: 1px solid #ededef; border-radius: 7px; background: #fff; }
-.proactive-history-state, .proactive-history-time { margin: 0; color: #696b71; font-size: 9px; line-height: 1.5; }
 .proactive-history-state { font-weight: 600; }
-.proactive-history-list a { color: #5350a0; font-size: 9px; overflow-wrap: anywhere; text-decoration: none; }
-.proactive-history-list a:hover { text-decoration: underline; }
 .proactive-task-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; }
 .proactive-pause-until { display: grid; min-width: min(100%, 190px); flex: 1 1 190px; gap: 4px; color: #777980; font-size: 9px; }
 .proactive-pause-until input { width: 100%; min-height: 36px; padding: 6px 8px; border: 1px solid #e3e3e7; border-radius: 7px; background: #fff; color: #4a4b50; font: inherit; font-size: 10px; }

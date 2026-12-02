@@ -138,6 +138,14 @@ function localDateTimeLabel(value) {
 	return new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(date);
 }
 
+function messageTimestamp(value) {
+	const time = document.createElement("time");
+	time.className = "message-time";
+	time.dateTime = value;
+	time.textContent = localDateTimeLabel(value);
+	return time;
+}
+
 function setProactiveRunAtMinimum() {
 	const localNow = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000);
 	proactiveRunAtInput.min = localNow.toISOString().slice(0, 16);
@@ -470,40 +478,31 @@ function renderProactiveHistory(content, history) {
 		content.append(empty);
 		return;
 	}
-	const list = document.createElement("ol");
-	list.className = "proactive-history-list";
+	const messages = document.createElement("div");
+	messages.className = "proactive-history-messages";
 	for (const occurrence of history) {
-		const item = document.createElement("li");
+		const userMessage = createMessage("user", "", "proactive-history-message-row", occurrence.scheduledAt);
+		const request = document.createElement("div");
+		request.className = "message-text";
+		request.textContent = proactiveTasks.find((task) => task.id === selectedProactiveTaskId)?.request || "定时任务";
+		userMessage.body.replaceChildren(request, messageTimestamp(occurrence.scheduledAt));
+		messages.append(userMessage.row);
+		const assistantMessage = createMessage("assistant", "", "proactive-history-message-row");
 		const state = document.createElement("p");
 		state.className = "proactive-history-state";
 		state.textContent = occurrenceStateLabels[occurrence.state] || occurrence.state;
-		const scheduled = document.createElement("p");
-		scheduled.className = "proactive-history-time";
-		scheduled.textContent = `计划时间：${localDateTimeLabel(occurrence.scheduledAt)}`;
-		item.append(state, scheduled);
-		if (occurrence.startedAt) {
-			const started = document.createElement("p");
-			started.className = "proactive-history-time";
-			started.textContent = `开始：${localDateTimeLabel(occurrence.startedAt)}`;
-			item.append(started);
-		}
-		if (occurrence.completedAt) {
-			const completed = document.createElement("p");
-			completed.className = "proactive-history-time";
-			completed.textContent = `结束：${localDateTimeLabel(occurrence.completedAt)}`;
-			item.append(completed);
-		}
+		assistantMessage.body.append(state);
 		if (occurrence.summary) {
 			const result = document.createElement("p");
-			result.className = "proactive-task-result";
+			result.className = "message-text assistant-answer";
 			result.textContent = occurrence.summary;
-			item.append(result);
+			assistantMessage.body.append(result);
 		}
 		if (occurrence.failure) {
 			const failure = document.createElement("p");
-			failure.className = "proactive-task-failure";
+			failure.className = "message-text proactive-task-failure";
 			failure.textContent = occurrence.failure;
-			item.append(failure);
+			assistantMessage.body.append(failure);
 		}
 		for (const source of occurrence.sources) {
 			const safeUrl = sourceUrl(source.url);
@@ -516,19 +515,23 @@ function renderProactiveHistory(content, history) {
 			} else {
 				link.className = "source-link-invalid";
 			}
-			item.append(link);
+			const source = document.createElement("p");
+			source.className = "proactive-history-source";
+			source.append(link);
+			assistantMessage.body.append(source);
 		}
+		assistantMessage.body.append(messageTimestamp(occurrence.completedAt || occurrence.startedAt || occurrence.scheduledAt));
 		if (occurrence.conversationId) {
 			const open = document.createElement("button");
 			open.type = "button";
 			open.className = "proactive-task-open";
 			open.textContent = "查看对话";
 			open.addEventListener("click", () => openConversation(occurrence.conversationId));
-			item.append(open);
+			assistantMessage.body.append(open);
 		}
-		list.append(item);
+		messages.append(assistantMessage.row);
 	}
-	content.append(list);
+	content.append(messages);
 }
 
 function isProactiveTask(value) {
@@ -774,7 +777,7 @@ function renderHistory() {
 	}
 }
 
-function createMessage(role, content, className = "") {
+function createMessage(role, content, className = "", timestamp) {
 	const row = document.createElement("article");
 	row.className = `message-row message-${role}${className ? ` ${className}` : ""}`;
 	if (role === "assistant") {
@@ -790,6 +793,7 @@ function createMessage(role, content, className = "") {
 	text.className = "message-text";
 	text.textContent = content;
 	body.append(text);
+	if (timestamp) body.append(messageTimestamp(timestamp));
 	row.append(body);
 	return { row, body };
 }
@@ -802,7 +806,7 @@ function renderConversation() {
 		return;
 	}
 	for (const task of conversation.turns) {
-		const userMessage = createMessage("user", task.request);
+		const userMessage = createMessage("user", task.request, "", task.createdAt);
 		conversationContent.append(userMessage.row);
 		const assistantMessage = createMessage("assistant", "");
 		if (task.mode === "research") {
@@ -840,6 +844,7 @@ function renderConversation() {
 			assistantMessage.body.append(answer);
 			if (task.mode === "research") renderSources(assistantMessage.body, task.sources, task.id);
 		}
+		assistantMessage.body.append(messageTimestamp(task.updatedAt));
 		conversationContent.append(assistantMessage.row);
 	}
 	for (const approval of pendingApprovals.filter((item) => item.conversationId === selectedConversationId))
@@ -886,6 +891,7 @@ function renderApproval(approval) {
 	actions.append(reject, approve);
 	card.append(title, explanation, command, id, actions);
 	message.body.append(card);
+	message.body.append(messageTimestamp(approval.createdAt));
 	conversationContent.append(message.row);
 }
 
