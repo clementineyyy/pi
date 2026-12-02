@@ -2,10 +2,12 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { timingSafeEqual } from "node:crypto";
 import type { CreateTaskRequest, ResearchTask, RuntimeConfiguration } from "../shared/contracts.ts";
 import { createModelRuntime, type ModelRuntime } from "./model.ts";
 import { readMcpSearchConfiguration } from "./search.ts";
 import { DurableTaskService, openDurableTaskService } from "./durable-tasks.ts";
+import { PcCommandBroker, type PcCommandResult } from "./pc-companion.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 
@@ -16,6 +18,8 @@ export type PersonalAgentServerOptions = {
 	readonly taskService?: DurableTaskService;
 	readonly modelRuntime?: ModelRuntime;
 	readonly authorize?: (request: IncomingMessage) => boolean | Promise<boolean>;
+	readonly pcCommandBroker?: PcCommandBroker;
+	readonly pcCompanionToken?: string;
 	readonly staticAssets?: Readonly<Partial<Record<"index.html" | "app.js" | "style.css", string | Uint8Array>>>;
 	readonly onBackgroundError?: (error: unknown) => void;
 };
@@ -34,6 +38,8 @@ export async function startPersonalAgentServer(
 	const env = options.env ?? process.env;
 	const hostname = options.hostname ?? "127.0.0.1";
 	const modelRuntime = options.modelRuntime ?? createModelRuntime(env);
+	const pcCompanionToken = options.pcCompanionToken ?? env.AGENT_PC_COMPANION_TOKEN?.trim();
+	const pcCommandBroker = options.pcCommandBroker ?? (pcCompanionToken ? new PcCommandBroker() : undefined);
 	const ownsTaskService = options.taskService === undefined;
 	const tasks = options.taskService ?? await openDurableTaskService(
 		modelRuntime,
@@ -41,11 +47,12 @@ export async function startPersonalAgentServer(
 		{
 			...(env.AGENT_DATABASE_URL ? { databaseUrl: env.AGENT_DATABASE_URL } : {}),
 			...(env.AGENT_STORAGE_PATH ? { storagePath: env.AGENT_STORAGE_PATH } : {}),
+			...(pcCommandBroker ? { pcCommandBroker } : {}),
 		},
 	);
 	const authorize = options.authorize ?? loopbackOnly;
 	const server = createServer((request, response) => {
-		void handleRequest(request, response, tasks, modelRuntime.configuration, authorize, options.staticAssets ?? {}).catch(
+		void handleRequest(request, response, tasks, modelRuntime.configuration, authorize, options.staticAssets ?? {}, pcCommandBroker, pcCompanionToken).catch(
 			(error: unknown) => {
 				if (response.headersSent) {
 					response.destroy(error instanceof Error ? error : undefined);
@@ -81,6 +88,8 @@ async function handleRequest(
 	configuration: RuntimeConfiguration,
 	authorize: (request: IncomingMessage) => boolean | Promise<boolean>,
 	staticAssets: PersonalAgentServerOptions["staticAssets"],
+	pcCommandBroker: PcCommandBroker | undefined,
+	pcCompanionToken: string | undefined,
 ): Promise<void> {
 	const url = new URL(request.url ?? "/", "http://localhost");
 	if (
@@ -89,7 +98,92 @@ async function handleRequest(
 	)
 		return;
 	if (!url.pathname.startsWith("/api/")) return writeJson(response, 404, { error: "Not found." });
+	if (url.pathname.startsWith("/api/companion/")) {
+		if (!pcCommandBroker || !pcCompanionToken) return writeJson(response, 503, { error: "PC companion is not configured." });
+		if (!authorizedCompanion(request, pcCompanionToken)) return writeJson(response, 401, { error: "The PC companion is not authenticated." });
+		if (request.method === "GET" && url.pathname === "/api/companion/commands/next") {
+			const command = await pcCommandBroker.next(20_000);
+			return writeJson(response, 200, command ?? null);
+		}
+		const resultPath = /^\/api\/companion\/commands\/([^/]+)\/result$/u.exec(url.pathname);
+		if (request.method === "POST" && resultPath) {
+			let commandId: string;
+			try {
+				commandId = decodeURIComponent(resultPath[1]!);
+			} catch {
+				return writeJson(response, 400, { error: "Invalid command id." });
+			}
+			let input: unknown;
+			try {
+				input = await readRequest(request);
+			} catch (error) {
+				return writeJson(response, 400, { error: errorText(error) });
+			}
+			if (!isPcCommandResult(input)) return writeJson(response, 400, { error: "Provide a valid command result." });
+			const reported = pcCommandBroker.report(commandId, input);
+			return reported === "accepted"
+				? writeJson(response, 202, { accepted: true })
+				: reported === "duplicate"
+					? writeJson(response, 200, { accepted: true, duplicate: true })
+					: reported === "conflict"
+						? writeJson(response, 409, { error: "A different result was already recorded for this command." })
+						: writeJson(response, 404, { error: "Command is no longer pending." });
+		}
+		const processPath = /^\/api\/companion\/processes\/([^/]+)$/u.exec(url.pathname);
+		if (request.method === "POST" && processPath) {
+			let processId: string;
+			try {
+				processId = decodeURIComponent(processPath[1]!);
+			} catch {
+				return writeJson(response, 400, { error: "Invalid process id." });
+			}
+			let input: unknown;
+			try {
+				input = await readRequest(request);
+			} catch (error) {
+				return writeJson(response, 400, { error: errorText(error) });
+			}
+			if (!isPcCommandResult(input) || input.processId !== processId)
+				return writeJson(response, 400, { error: "Provide a valid process update for this process id." });
+			return writeJson(response, pcCommandBroker.updateProcess(processId, input) === "accepted" ? 202 : 404, {});
+		}
+		const ackPath = /^\/api\/companion\/commands\/([^/]+)\/ack$/u.exec(url.pathname);
+		if (request.method === "POST" && ackPath) {
+			let commandId: string;
+			try {
+				commandId = decodeURIComponent(ackPath[1]!);
+			} catch {
+				return writeJson(response, 400, { error: "Invalid command id." });
+			}
+			return writeJson(response, pcCommandBroker.acknowledge(commandId) ? 204 : 404, {});
+		}
+		return writeJson(response, 404, { error: "Not found." });
+	}
 	if (!(await authorize(request))) return writeJson(response, 401, { error: "Sign in to use this personal agent." });
+	if (request.method === "GET" && url.pathname === "/api/approvals")
+		return writeJson(response, 200, pcCommandBroker?.pendingApprovals() ?? []);
+	const approvalPath = /^\/api\/approvals\/([^/]+)$/u.exec(url.pathname);
+	if (request.method === "POST" && approvalPath && pcCommandBroker) {
+		let commandId: string;
+		try {
+			commandId = decodeURIComponent(approvalPath[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid approval id." });
+		}
+		let input: unknown;
+		try {
+			input = await readRequest(request);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (!isApprovalDecision(input)) return writeJson(response, 400, { error: "Provide the exact command and an approve or reject decision." });
+		const decision = pcCommandBroker.decideApproval(commandId, input.command, input.approved);
+		return decision === "accepted"
+			? writeJson(response, 202, { accepted: true })
+			: decision === "mismatch"
+				? writeJson(response, 409, { error: "The command changed after it was shown for approval." })
+				: writeJson(response, 404, { error: "Approval request is no longer pending." });
+	}
 	if (request.method === "GET" && url.pathname === "/api/config") return writeJson(response, 200, configuration);
 	if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, 200, await tasks.list());
 	if (request.method === "POST" && url.pathname === "/api/tasks") {
@@ -117,6 +211,18 @@ async function handleRequest(
 		}
 	}
 	const conversationEvents = /^\/api\/conversations\/([^/]+)\/events$/u.exec(url.pathname);
+	const conversationCancel = /^\/api\/conversations\/([^/]+)\/cancel$/u.exec(url.pathname);
+	if (request.method === "POST" && conversationCancel) {
+		let id: string;
+		try {
+			id = decodeURIComponent(conversationCancel[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid conversation id." });
+		}
+		return await tasks.cancelConversation(id)
+			? writeJson(response, 202, { cancelled: true })
+			: writeJson(response, 404, { error: "Conversation not found." });
+	}
 	if (request.method === "GET" && conversationEvents) {
 		let id: string;
 		try {
@@ -139,6 +245,40 @@ async function handleRequest(
 	if (request.method === "GET" && taskPath[2] === "events") return await streamTask(request, response, tasks, task);
 	if (request.method === "GET" && taskPath[2] === undefined) return writeJson(response, 200, task);
 	return writeJson(response, 405, { error: "Method not allowed." });
+}
+
+function authorizedCompanion(request: IncomingMessage, token: string): boolean {
+	const header = request.headers.authorization;
+	if (typeof header !== "string" || !header.startsWith("Bearer ")) return false;
+	const received = Buffer.from(header.slice("Bearer ".length));
+	const expected = Buffer.from(token);
+	return received.length === expected.length && timingSafeEqual(received, expected);
+}
+
+function isPcCommandResult(value: unknown): value is PcCommandResult {
+	return (
+		value !== null &&
+		typeof value === "object" &&
+		"state" in value &&
+		(value.state === "running" || value.state === "exited" || value.state === "not_started" || value.state === "unknown") &&
+		"stdout" in value && typeof value.stdout === "string" &&
+		"stderr" in value && typeof value.stderr === "string" &&
+		(!("processId" in value) || typeof value.processId === "string") &&
+		(value.state !== "running" || ("processId" in value && typeof value.processId === "string")) &&
+		(!("exitCode" in value) || (typeof value.exitCode === "number" && Number.isInteger(value.exitCode))) &&
+		(!("stdoutOffset" in value) || (typeof value.stdoutOffset === "number" && Number.isSafeInteger(value.stdoutOffset) && value.stdoutOffset >= 0)) &&
+		(!("stderrOffset" in value) || (typeof value.stderrOffset === "number" && Number.isSafeInteger(value.stderrOffset) && value.stderrOffset >= 0)) &&
+		(!("truncated" in value) || typeof value.truncated === "boolean")
+	);
+}
+
+function isApprovalDecision(value: unknown): value is { readonly command: string; readonly approved: boolean } {
+	return (
+		value !== null &&
+		typeof value === "object" &&
+		"command" in value && typeof value.command === "string" &&
+		"approved" in value && typeof value.approved === "boolean"
+	);
 }
 
 async function readRequest(request: IncomingMessage): Promise<unknown> {

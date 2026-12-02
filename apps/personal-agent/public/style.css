@@ -155,11 +155,22 @@ a { color: inherit; }
 .tool-use strong { font-size: 10px; font-weight: 600; }
 .tool-use small { color: #92949a; font-size: 9px; }
 .assistant-progress { display: flex; align-items: center; gap: 9px; color: #777980; font-size: 12px; }
+.cancel-task-button { min-height: 38px; margin-top: 8px; padding: 0 11px; border: 1px solid #e5d7d7; border-radius: 8px; background: #fff; color: #8c4747; font: inherit; font-size: 10px; cursor: pointer; }
+.cancel-task-button:disabled { opacity: .55; cursor: wait; }
 .spinner { display: inline-block; width: 14px; height: 14px; flex: 0 0 auto; border: 2px solid #e5e2fa; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .message-error { padding: 12px 14px; border: 1px solid #f0d9d9; border-radius: 10px; background: #fff8f8; color: var(--danger); }
 .message-error strong { font-size: 12px; }
 .message-error p { margin: 5px 0 0; color: #785a5a; font-size: 12px; line-height: 1.6; }
+.command-approval { display: grid; gap: 9px; padding: 14px; border: 1px solid #e7d9b7; border-radius: 11px; background: #fffdf7; }
+.command-approval > strong { color: #73551d; font-size: 12px; }
+.command-approval > p { margin: 0; color: #6e6758; font-size: 11px; line-height: 1.6; }
+.command-approval pre { max-height: 240px; overflow: auto; margin: 0; padding: 10px; border: 1px solid #eee8da; border-radius: 7px; background: #fff; color: #32302c; font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.command-approval > small { color: #888273; font-size: 9px; }
+.command-approval-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.command-approval-actions button { min-height: 40px; padding: 0 12px; border: 1px solid #dedbd2; border-radius: 8px; background: #fff; color: #555; font: inherit; font-size: 11px; cursor: pointer; }
+.command-approval-actions button:disabled { opacity: .55; cursor: wait; }
+.command-approval-actions .command-approval-allow { border-color: #5b50d6; background: #5b50d6; color: #fff; }
 .message-sources { margin-top: 16px; border-top: 1px solid #eeeeef; }
 .message-sources summary { display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: 12px; padding: 0 2px; color: #66686e; cursor: pointer; list-style: none; }
 .message-sources summary::-webkit-details-marker { display: none; }

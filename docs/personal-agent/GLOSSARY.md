@@ -60,3 +60,28 @@ _Avoid_: execution permission
 **Execution permission**:
 A product rule that defines which operations a function may perform autonomously and which require user approval.
 _Avoid_: data access permission, authorization
+
+## Devices and delegated work
+
+**Cloud coordinator**:
+The cloud agent that owns the overall task, selects delegated operations, interprets their results, and decides what to do next.
+
+**PC command**:
+A shell command selected by the cloud coordinator, authorized before dispatch, and tracked by a stable command ID through execution and result delivery.
+
+**PC companion**:
+An installed PC-side process that connects the owner's computer to the cloud personal agent and executes authorized PC commands.
+_Avoid_: PC UI, browser client
+
+**PC command result**:
+The command's known execution state, output, and error information returned to the cloud agent so it can choose the next step.
+
+**PC process ID**:
+A stable handle distinct from the command ID for following a shell process after its initial command call returns, including checking state, receiving output, and submitting approved input.
+
+**Device online**:
+A registered device is online when it is connected and able to receive work for its currently authorized capabilities.
+
+**Device-specific task**:
+A task that requires a capability available only on a particular owner device; it remains part of the cloud-owned task until that capability can be used.
+_Avoid_: local task

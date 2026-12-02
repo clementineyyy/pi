@@ -22,6 +22,8 @@ import {
 	type McpSearchConfiguration,
 } from "./search.ts";
 import { openMysqlStorage } from "./mysql-storage.ts";
+import { PcCommandBroker } from "./pc-companion.ts";
+import { createPcCompanionExtension } from "./pc-companion-tool.ts";
 
 const USER_ENTRY_KIND = "personal-agent.user";
 const PAGE_SIZE = 256;
@@ -47,6 +49,7 @@ export type DurableTaskServiceOptions = {
 	readonly storage?: Storage;
 	readonly storagePath?: string;
 	readonly databaseUrl?: string;
+	readonly pcCommandBroker?: PcCommandBroker;
 };
 
 /** Opens the persistent pi-durable runtime and its browser task adapter. */
@@ -65,6 +68,8 @@ export async function openDurableTaskService(
 		}
 	}
 	if (searchExtension) registry.install(searchExtension);
+	const pcCompanionExtension = options.pcCommandBroker ? createPcCompanionExtension(options.pcCommandBroker) : undefined;
+	if (pcCompanionExtension) registry.install(pcCompanionExtension);
 	const storage = options.storage ?? (options.databaseUrl
 		? await openMysqlStorage(options.databaseUrl, BACKGROUND_CONTEXT)
 		: await openSqliteStorage(options.storagePath));
@@ -78,7 +83,7 @@ export async function openDurableTaskService(
 		BACKGROUND_CONTEXT,
 	);
 	harness.resume();
-	return new DurableTaskService(harness, modelRuntime, registry, searchConfiguration, searchExtension);
+	return new DurableTaskService(harness, modelRuntime, registry, searchConfiguration, searchExtension, options.pcCommandBroker, pcCompanionExtension);
 }
 
 /** Executes and reads browser tasks through the durable conversation store. */
@@ -87,6 +92,8 @@ export class DurableTaskService {
 	private readonly modelRuntime: ModelRuntime;
 	private readonly registry: ReturnType<typeof createRegistry>;
 	private readonly searchConfiguration: McpSearchConfiguration | undefined;
+	private readonly pcCommandBroker: PcCommandBroker | undefined;
+	private readonly pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined;
 	private readonly activeRequests = new Map<string, { readonly signature: string; readonly task: Promise<ResearchTask> }>();
 	private searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined;
 	private searchExtensionPromise: Promise<void> | undefined;
@@ -98,11 +105,15 @@ export class DurableTaskService {
 		registry: ReturnType<typeof createRegistry>,
 		searchConfiguration: McpSearchConfiguration | undefined,
 		searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined,
+		pcCommandBroker: PcCommandBroker | undefined,
+		pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined,
 	) {
 		this.harness = harness;
 		this.modelRuntime = modelRuntime;
 		this.registry = registry;
 		this.searchConfiguration = searchConfiguration;
+		this.pcCommandBroker = pcCommandBroker;
+		this.pcCompanionExtension = pcCompanionExtension;
 		this.searchExtension = searchExtension;
 		if (searchConfiguration && !searchExtension) {
 			this.searchRetryTimer = setInterval(() => {
@@ -156,7 +167,10 @@ export class DurableTaskService {
 		await conversation.configure(
 			{
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
-				extensions: mode === "research" && this.searchExtension ? [this.searchExtension] : [],
+			extensions: [
+				...(mode === "research" && this.searchExtension ? [this.searchExtension] : []),
+				...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
+			],
 				instructions: instructionsFor(mode),
 			},
 			BACKGROUND_CONTEXT,
@@ -213,6 +227,14 @@ export class DurableTaskService {
 			return this.taskFromMetadata(conversation, requestId, metadata, submission);
 		}));
 		return tasks.filter((task): task is ResearchTask => task !== undefined);
+	}
+
+	/** Cancels all current work owned by one conversation and waits for its durable tasks to settle. */
+	async cancelConversation(conversationId: string): Promise<boolean> {
+		const conversation = await this.conversation(conversationId);
+		if (!conversation) return false;
+		await conversation.abort(BACKGROUND_CONTEXT);
+		return true;
 	}
 
 	/** Closes the durable harness and its SQLite storage. */

@@ -23,6 +23,8 @@ Set these values in the service's runtime secret/configuration mechanism before 
 - `AGENT_SEARCH_MCP_TOKEN`: optional MCP authorization token.
 - `AGENT_SEARCH_MCP_KEYLESS`: set to `true` to send the Tavily keyless access header.
 - `AGENT_SEARCH_MCP_TOOL`: optional exact MCP tool name.
+- `AGENT_PC_COMPANION_TOKEN`: shared bearer token for the Windows PC companion. Use a unique random value with at least
+  32 characters and configure the same value only on the cloud service and owner's PC.
 - `AGENT_HOST`: bind address. Use `0.0.0.0` inside Compose; local runs default to `127.0.0.1`.
 - `AGENT_DATABASE_URL`: MySQL connection URL for hosted service state. The Compose example connects to its private
   `mysql` service.
@@ -98,3 +100,26 @@ MySQL database when validating MySQL mode. If it is unset, local development use
 The live acceptance path requires a working OpenAI-compatible model endpoint and an MCP endpoint with a real public
 information search tool. Run it with `npm run test:live --workspace=pi-personal-agent` after setting runtime
 configuration. It uses those real services and does not replace the model or search call with fakes.
+
+## Windows PC companion
+
+The companion requires Windows, Node.js 22.19 or newer, PowerShell 7 (`pwsh.exe`), and the same `AGENT_PC_COMPANION_TOKEN`
+configured on the cloud service. PowerShell commands run as the Windows account used by the companion service. Cloud
+approval is the execution gate; the companion never decides whether a command is safe.
+
+On the PC, open **Windows PowerShell 5.1 as Administrator** from the owner's administrator account and install the
+service:
+
+```powershell
+.\Install-CompanionService.ps1 -CloudUrl https://your-agent.example.com
+```
+
+The installer prompts for the bearer token and service account password, copies the companion runtime into
+`%ProgramData%\pi-personal-agent`, restricts that directory to the service account, administrators, and SYSTEM, then
+starts an automatic Windows service. It connects before interactive sign-in and resumes polling after network loss. The
+local command journal survives service and Windows restarts; interrupted process outcomes are reported as `unknown`.
+
+For foreground development, set `AGENT_PC_COMPANION_URL`, `AGENT_PC_COMPANION_TOKEN`, and optionally
+`AGENT_PC_COMPANION_STATE`, then run `npm run companion --workspace=pi-personal-agent`. Remove the service from an
+elevated Windows PowerShell 5.1 session with `.\Uninstall-CompanionService.ps1`. Uninstalling keeps its local
+configuration and command journal for recovery or manual removal.

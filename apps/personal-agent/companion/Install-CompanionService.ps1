@@ -1,0 +1,72 @@
+param(
+	[Parameter(Mandatory = $true)]
+	[uri]$CloudUrl
+)
+
+$ErrorActionPreference = "Stop"
+
+if ($PSVersionTable.PSEdition -ne "Desktop" -or $PSVersionTable.PSVersion.Major -ne 5) {
+	throw "Run this installer with Windows PowerShell 5.1 (powershell.exe)."
+}
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+	throw "Run this installer from an elevated administrator PowerShell window."
+}
+if ($CloudUrl.Scheme -ne "https" -and -not $CloudUrl.IsLoopback) {
+	throw "CloudUrl must use HTTPS outside localhost."
+}
+if (Get-Service -Name "PiPersonalAgentCompanion" -ErrorAction SilentlyContinue) {
+	throw "PiPersonalAgentCompanion is already installed. Uninstall it before replacing the service."
+}
+
+$node = Get-Command "node.exe" -CommandType Application -ErrorAction Stop
+$nodeVersionText = (& $node.Source --version).Trim().TrimStart("v")
+$nodeVersion = [version]$nodeVersionText
+if ($nodeVersion -lt [version]"22.19") { throw "Node.js 22.19 or newer is required; found $nodeVersionText." }
+$powerShell = Get-Command "pwsh.exe" -CommandType Application -ErrorAction Stop
+$powerShellVersionText = (& $powerShell.Source -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()').Trim()
+$powerShellVersion = [version]$powerShellVersionText
+if ($powerShellVersion.Major -lt 7) { throw "PowerShell 7 or newer is required; found $powerShellVersionText." }
+$tokenSecure = Read-Host "Cloud companion bearer token" -AsSecureString
+$tokenPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($tokenSecure)
+try { $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenPointer) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tokenPointer) }
+if ($token.Length -lt 32) { throw "Use a companion token with at least 32 characters." }
+$credential = Get-Credential -UserName $identity.Name -Message "Enter the owner's administrator account for the boot service."
+if ($credential.UserName -ne $identity.Name) { throw "The service must run as the administrator account that launched this installer." }
+
+$installDirectory = Join-Path $env:ProgramData "pi-personal-agent"
+$appDirectory = Join-Path $installDirectory "app"
+$stateDirectory = Join-Path $installDirectory "state"
+New-Item -ItemType Directory -Path $appDirectory, $stateDirectory -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\src\companion\main.ts") -Destination $appDirectory -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\src\companion\processes.ts") -Destination $appDirectory -Force
+$serviceSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\src\companion\windows-service.cs") -Raw
+$serviceExecutable = Join-Path $installDirectory "PiPersonalAgentCompanionService.exe"
+Add-Type -Language CSharp -TypeDefinition $serviceSource -ReferencedAssemblies "System.ServiceProcess.dll" -OutputType ConsoleApplication -OutputAssembly $serviceExecutable
+
+function Encode-ConfigValue([string]$value) {
+	return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($value))
+}
+$config = @(
+	"nodePath=$(Encode-ConfigValue $node.Source)",
+	"entryPath=$(Encode-ConfigValue (Join-Path $appDirectory "main.ts"))",
+	"cloudUrl=$(Encode-ConfigValue $CloudUrl.AbsoluteUri)",
+	"token=$(Encode-ConfigValue $token)",
+	"statePath=$(Encode-ConfigValue $stateDirectory)",
+	"logPath=$(Encode-ConfigValue (Join-Path $installDirectory "companion.log"))"
+) -join "`n"
+$configPath = Join-Path $installDirectory "companion.config"
+[IO.File]::WriteAllText($configPath, $config, [Text.UTF8Encoding]::new($false))
+$serviceUser = $credential.UserName
+& icacls.exe $installDirectory /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "$($serviceUser):(OI)(CI)F" /T /C | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Could not restrict the companion installation directory ACL." }
+New-Service -Name "PiPersonalAgentCompanion" -DisplayName "pi Personal Agent PC Companion" -Description "Runs cloud-authorized PowerShell commands for the owner." -BinaryPathName "`"$serviceExecutable`"" -Credential $credential -StartupType Automatic | Out-Null
+try {
+	Start-Service -Name "PiPersonalAgentCompanion"
+} catch {
+	sc.exe delete "PiPersonalAgentCompanion" | Out-Null
+	throw
+}
+Write-Output "Installed and started PiPersonalAgentCompanion as $serviceUser. It starts automatically before interactive sign-in."

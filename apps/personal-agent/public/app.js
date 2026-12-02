@@ -14,6 +14,7 @@ const views = {
 };
 
 let tasks = [];
+let pendingApprovals = [];
 const initialQuery = new URLSearchParams(location.search);
 let activeView = initialQuery.get("view") === "settings" || initialQuery.get("view") === "plugins" ? initialQuery.get("view") : "chat";
 let selectedConversationId = initialQuery.get("conversation");
@@ -153,6 +154,12 @@ function renderConversation() {
 			progress.setAttribute("role", "status");
 			progress.innerHTML = `<span class="spinner" aria-hidden="true"></span><span>${task.mode === "research" ? "正在搜索并整理结果…" : "pi 正在思考…"}</span>`;
 			assistantMessage.body.append(progress);
+			const cancel = document.createElement("button");
+			cancel.type = "button";
+			cancel.className = "cancel-task-button";
+			cancel.textContent = "停止任务";
+			cancel.addEventListener("click", () => void cancelConversation(task.conversationId, cancel));
+			assistantMessage.body.append(cancel);
 		} else if (task.state === "failed") {
 			const error = document.createElement("div");
 			error.className = "message-error";
@@ -172,9 +179,66 @@ function renderConversation() {
 		}
 		conversationContent.append(assistantMessage.row);
 	}
+	for (const approval of pendingApprovals.filter((item) => item.conversationId === selectedConversationId))
+		renderApproval(approval);
 	requestAnimationFrame(() => {
 		conversationScroll.scrollTop = conversationScroll.scrollHeight;
 	});
+}
+
+async function cancelConversation(conversationId, button) {
+	button.disabled = true;
+	try {
+		await readJson(await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/cancel`, { method: "POST" }));
+	} catch (error) {
+		button.disabled = false;
+		formMessage.textContent = error instanceof Error ? error.message : "无法停止任务。";
+	}
+}
+
+function renderApproval(approval) {
+	const message = createMessage("assistant", "");
+	const card = document.createElement("section");
+	card.className = "command-approval";
+	card.setAttribute("aria-label", "PowerShell 命令审批");
+	const title = document.createElement("strong");
+	title.textContent = "PC 命令需要确认";
+	const explanation = document.createElement("p");
+	explanation.textContent = "仅批准你下方看到的完整命令。命令参数也会一并执行。";
+	const command = document.createElement("pre");
+	command.textContent = approval.command;
+	const id = document.createElement("small");
+	id.textContent = `命令编号：${approval.commandId}`;
+	const actions = document.createElement("div");
+	actions.className = "command-approval-actions";
+	const reject = document.createElement("button");
+	reject.type = "button";
+	reject.textContent = "拒绝";
+	reject.addEventListener("click", () => void decideApproval(approval, false, actions));
+	const approve = document.createElement("button");
+	approve.type = "button";
+	approve.className = "command-approval-allow";
+	approve.textContent = "批准并执行";
+	approve.addEventListener("click", () => void decideApproval(approval, true, actions));
+	actions.append(reject, approve);
+	card.append(title, explanation, command, id, actions);
+	message.body.append(card);
+	conversationContent.append(message.row);
+}
+
+async function decideApproval(approval, approved, actions) {
+	for (const button of actions.querySelectorAll("button")) button.disabled = true;
+	try {
+		await readJson(await fetch(`/api/approvals/${encodeURIComponent(approval.commandId)}`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify({ command: approval.command, approved }),
+		}));
+		await loadApprovals();
+	} catch (error) {
+		for (const button of actions.querySelectorAll("button")) button.disabled = false;
+		formMessage.textContent = error instanceof Error ? error.message : "无法提交审批决定。";
+	}
 }
 
 function createWelcome() {
@@ -427,7 +491,20 @@ function connectConversationStream(conversationId) {
 }
 
 function scheduleTaskRefresh() {
-	if (!pollTimer) pollTimer = setInterval(() => void loadTasks(), 5000);
+	if (!pollTimer) pollTimer = setInterval(() => {
+		void loadTasks();
+		void loadApprovals();
+	}, 5000);
+}
+
+async function loadApprovals() {
+	try {
+		const body = await readJson(await fetch("/api/approvals", { headers: { Accept: "application/json" } }));
+		pendingApprovals = Array.isArray(body) ? body : [];
+		if (selectedConversationId) renderConversation();
+	} catch {
+		// The task conversation remains usable when approval polling is temporarily unavailable.
+	}
 }
 
 function persistPendingSubmission(submission) {
@@ -645,6 +722,8 @@ updateCharacterCount();
 updateUrlState("replace");
 showView(activeView, "restore");
 void loadTasks();
+void loadApprovals();
+setInterval(() => void loadApprovals(), 2000);
 if (pendingSubmission !== undefined) {
 	formMessage.textContent = "正在恢复待发送消息…";
 	void sendPendingSubmission();
