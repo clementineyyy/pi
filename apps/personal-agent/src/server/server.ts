@@ -3,10 +3,10 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { timingSafeEqual } from "node:crypto";
-import type { CreateTaskRequest, ResearchTask, RuntimeConfiguration } from "../shared/contracts.ts";
+import type { CreateProactiveTaskRequest, CreateTaskRequest, ProactiveTask, ProactiveSourceEventRequest, ResearchTask, RuntimeConfiguration } from "../shared/contracts.ts";
 import { createModelRuntime, type ModelRuntime } from "./model.ts";
 import { readMcpSearchConfiguration } from "./search.ts";
-import { DurableTaskService, openDurableTaskService } from "./durable-tasks.ts";
+import { DurableTaskService, openDurableTaskService, type DurableTaskServiceOptions } from "./durable-tasks.ts";
 import { PcCommandBroker, type PcCommandResult } from "./pc-companion.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
@@ -16,6 +16,7 @@ export type PersonalAgentServerOptions = {
 	readonly port?: number;
 	readonly env?: NodeJS.ProcessEnv;
 	readonly taskService?: DurableTaskService;
+	readonly taskServiceOptions?: Pick<DurableTaskServiceOptions, "now" | "schedulerIntervalMs" | "proactiveTimeoutMs">;
 	readonly modelRuntime?: ModelRuntime;
 	readonly authorize?: (request: IncomingMessage) => boolean | Promise<boolean>;
 	readonly pcCommandBroker?: PcCommandBroker;
@@ -48,6 +49,7 @@ export async function startPersonalAgentServer(
 			...(env.AGENT_DATABASE_URL ? { databaseUrl: env.AGENT_DATABASE_URL } : {}),
 			...(env.AGENT_STORAGE_PATH ? { storagePath: env.AGENT_STORAGE_PATH } : {}),
 			...(pcCommandBroker ? { pcCommandBroker } : {}),
+			...options.taskServiceOptions,
 		},
 	);
 	const authorize = options.authorize ?? loopbackOnly;
@@ -185,6 +187,121 @@ async function handleRequest(
 				: writeJson(response, 404, { error: "Approval request is no longer pending." });
 	}
 	if (request.method === "GET" && url.pathname === "/api/config") return writeJson(response, 200, configuration);
+	if (request.method === "GET" && url.pathname === "/api/proactive-tasks")
+		return writeJson(response, 200, await tasks.listProactiveTasks());
+	if (request.method === "POST" && url.pathname === "/api/proactive-tasks") {
+		let input: unknown;
+		try {
+			input = await readRequest(request);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (!isCreateProactiveTaskRequest(input))
+			return writeJson(response, 400, { error: "Provide a request id, task request, and ISO execution time." });
+		if (input.request.trim().length === 0) return writeJson(response, 400, { error: "Enter a task request." });
+		if (input.request.trim().length > 4_000)
+			return writeJson(response, 400, { error: "Task requests must be 4,000 characters or fewer." });
+		if (input.requestId.length === 0 || input.requestId.length > 200)
+			return writeJson(response, 400, { error: "The request id is invalid." });
+		if ((input.kind ?? "scheduled") === "scheduled" && (!input.runAt || !isIsoDateTime(input.runAt)))
+			return writeJson(response, 400, { error: "The execution time must be an ISO date with a timezone." });
+		if (input.kind === "monitoring") {
+			try {
+				return writeJson(response, 202, await tasks.createMonitoring(input.request.trim(), input.mode ?? "chat", input.requestId, input.quietPeriodMs ?? 0));
+			} catch (error) {
+				const message = errorText(error);
+				return writeJson(response, message.includes("already belongs") ? 409 : 503, { error: message });
+			}
+		}
+		if (input.timeZone !== undefined && !isIanaTimeZone(input.timeZone))
+			return writeJson(response, 400, { error: "The time zone must be a valid IANA time zone." });
+		try {
+			const task = await tasks.schedule(
+				input.request.trim(),
+				input.mode ?? "chat",
+				input.requestId,
+				input.runAt!,
+				input.cadence,
+				input.timeZone ?? "UTC",
+				input.quietPeriodMs ?? 0,
+			);
+			return writeJson(response, 202, task);
+		} catch (error) {
+			const message = errorText(error);
+			return writeJson(response, message.includes("already belongs") ? 409 : 503, { error: message });
+		}
+	}
+	const proactiveEventPath = /^\/api\/proactive-tasks\/([^/]+)\/events$/u.exec(url.pathname);
+	if (request.method === "POST" && proactiveEventPath) {
+		let id: string;
+		try {
+			id = decodeURIComponent(proactiveEventPath[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid task id." });
+		}
+		let input: unknown;
+		try {
+			input = await readRequest(request);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (!isProactiveSourceEventRequest(input))
+			return writeJson(response, 400, { error: "Provide a bounded source, event id, and event content." });
+		try {
+			const result = await tasks.acceptMonitorEvent(id, input.source, input.eventId, input.content);
+			return writeJson(response, result === "duplicate" ? 200 : 202, { accepted: true, duplicate: result === "duplicate" });
+		} catch (error) {
+			const message = errorText(error);
+			return writeJson(response, message.includes("not found") ? 404 : message.includes("monitoring") ? 409 : 503, { error: message });
+		}
+	}
+	if (request.method === "GET" && url.pathname === "/api/proactive-tasks/events")
+		return await streamProactiveTasks(request, response, tasks);
+	const proactiveHistoryPath = /^\/api\/proactive-tasks\/([^/]+)\/history$/u.exec(url.pathname);
+	if (request.method === "GET" && proactiveHistoryPath) {
+		let id: string;
+		try {
+			id = decodeURIComponent(proactiveHistoryPath[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid task id." });
+		}
+		if (!(await tasks.getProactiveTask(id))) return writeJson(response, 404, { error: "Task not found." });
+		return writeJson(response, 200, await tasks.listProactiveTaskHistory(id));
+	}
+	const proactiveTaskPath = /^\/api\/proactive-tasks\/([^/]+)$/u.exec(url.pathname);
+	const proactiveActionPath = /^\/api\/proactive-tasks\/([^/]+)\/(pause|resume|cancel)$/u.exec(url.pathname);
+	if ((request.method === "POST" && proactiveActionPath) || (request.method === "DELETE" && proactiveTaskPath)) {
+		let id: string;
+		try {
+			id = decodeURIComponent((proactiveActionPath ?? proactiveTaskPath)![1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid task id." });
+		}
+		let result: ProactiveTask | undefined;
+		if (request.method === "DELETE") result = await tasks.deleteProactiveTask(id);
+		else if (proactiveActionPath![2] === "resume") result = await tasks.resumeProactiveTask(id);
+		else if (proactiveActionPath![2] === "cancel") result = await tasks.cancelProactiveOccurrence(id);
+		else {
+			let input: unknown;
+			try { input = await readRequest(request); } catch (error) { return writeJson(response, 400, { error: errorText(error) }); }
+			if (input !== undefined && (input === null || typeof input !== "object" || !("resumeAt" in input) || typeof input.resumeAt !== "string"))
+				return writeJson(response, 400, { error: "Provide an ISO resumeAt time or an empty body." });
+			const resumeAt = input === undefined ? undefined : (input as { readonly resumeAt: string }).resumeAt;
+			if (resumeAt !== undefined && !isIsoDateTime(resumeAt)) return writeJson(response, 400, { error: "The resume time must be an ISO date with a timezone." });
+			result = await tasks.pauseProactiveTask(id, resumeAt);
+		}
+		return result ? writeJson(response, 200, result) : writeJson(response, 404, { error: "Task not found." });
+	}
+	if (request.method === "GET" && proactiveTaskPath) {
+		let id: string;
+		try {
+			id = decodeURIComponent(proactiveTaskPath[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid task id." });
+		}
+		const task = await tasks.getProactiveTask(id);
+		return task ? writeJson(response, 200, task) : writeJson(response, 404, { error: "Task not found." });
+	}
 	if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, 200, await tasks.list());
 	if (request.method === "POST" && url.pathname === "/api/tasks") {
 		let input: unknown;
@@ -305,6 +422,103 @@ function isCreateTaskRequest(value: unknown): value is CreateTaskRequest {
 		(!("mode" in value) || value.mode === "chat" || value.mode === "research") &&
 		(!("conversationId" in value) || typeof value.conversationId === "string")
 	);
+}
+
+function isCreateProactiveTaskRequest(value: unknown): value is CreateProactiveTaskRequest {
+	return (
+		value !== null &&
+		typeof value === "object" &&
+		"requestId" in value && typeof value.requestId === "string" &&
+		"request" in value && typeof value.request === "string" &&
+		(!("kind" in value) || value.kind === "scheduled" || value.kind === "monitoring") &&
+		(!("runAt" in value) || typeof value.runAt === "string") &&
+		(!("mode" in value) || value.mode === "chat" || value.mode === "research") &&
+		(!("cadence" in value) || isProactiveCadence(value.cadence)) &&
+		(!("timeZone" in value) || typeof value.timeZone === "string")
+		&& (!("quietPeriodMs" in value) || (typeof value.quietPeriodMs === "number" && Number.isSafeInteger(value.quietPeriodMs) && value.quietPeriodMs >= 0 && value.quietPeriodMs <= 2_592_000_000))
+	);
+}
+
+function isProactiveSourceEventRequest(value: unknown): value is ProactiveSourceEventRequest {
+	return (
+		value !== null && typeof value === "object" &&
+		"source" in value && typeof value.source === "string" && value.source.trim().length > 0 && value.source.length <= 200 &&
+		"eventId" in value && typeof value.eventId === "string" && value.eventId.trim().length > 0 && value.eventId.length <= 500 &&
+		"content" in value && typeof value.content === "string" && value.content.length > 0 && value.content.length <= 16_000
+	);
+}
+
+function isProactiveCadence(value: unknown): value is NonNullable<CreateProactiveTaskRequest["cadence"]> {
+	return (
+		value !== null &&
+		typeof value === "object" &&
+		"unit" in value && (value.unit === "hours" || value.unit === "days" || value.unit === "weeks" || value.unit === "months" || value.unit === "years") &&
+		"interval" in value && typeof value.interval === "number" && Number.isSafeInteger(value.interval) && value.interval > 0
+	);
+}
+
+function isIanaTimeZone(value: string): boolean {
+	try {
+		new Intl.DateTimeFormat("en-US", { timeZone: value });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function isIsoDateTime(value: string): boolean {
+	const parts = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.exec(value);
+	if (!parts || !Number.isFinite(Date.parse(value))) return false;
+	const year = Number(parts[1]);
+	const month = Number(parts[2]);
+	const day = Number(parts[3]);
+	const date = new Date(0);
+	date.setUTCFullYear(year, month - 1, day);
+	return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+async function streamProactiveTasks(request: IncomingMessage, response: ServerResponse, tasks: DurableTaskService): Promise<void> {
+	response.writeHead(200, {
+		"Content-Type": "text/event-stream; charset=utf-8",
+		"Cache-Control": "no-cache, no-transform",
+		Connection: "keep-alive",
+		"X-Accel-Buffering": "no",
+	});
+	let active = true;
+	let poll: NodeJS.Timeout | undefined;
+	let heartbeat: NodeJS.Timeout | undefined;
+	let seen = new Map<string, string>();
+	const cleanup = (): void => {
+		if (!active) return;
+		active = false;
+		if (poll) clearInterval(poll);
+		if (heartbeat) clearInterval(heartbeat);
+		response.off("close", cleanup);
+		response.end();
+	};
+	const send = (event: "snapshot" | "task", task: ProactiveTask | readonly ProactiveTask[]): void => {
+		if (!active) return;
+		response.write(`event: ${event}\ndata: ${JSON.stringify(task)}\n\n`);
+	};
+	response.once("close", cleanup);
+	const initial = await tasks.listProactiveTasks();
+	if (!active) return;
+	seen = new Map(initial.map((task) => [task.id, JSON.stringify(task)]));
+	send("snapshot", initial);
+	poll = setInterval(() => {
+		void tasks.listProactiveTasks().then((current) => {
+			if (!active) return;
+			for (const task of current) {
+				const serialized = JSON.stringify(task);
+				if (seen.get(task.id) === serialized) continue;
+				seen.set(task.id, serialized);
+				send("task", task);
+			}
+		});
+	}, 500);
+	heartbeat = setInterval(() => {
+		if (active) response.write(": keep-alive\n\n");
+	}, 15_000);
 }
 
 async function streamTask(

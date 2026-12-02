@@ -7,6 +7,18 @@ const formMessage = document.querySelector("#form-message");
 const submitButton = document.querySelector("#submit-task");
 const charCount = document.querySelector("#char-count");
 const connectionStatus = document.querySelector("#connection-status");
+const proactiveForm = document.querySelector("#proactive-task-form");
+const proactiveRequestInput = document.querySelector("#proactive-request");
+const proactiveRunAtInput = document.querySelector("#proactive-run-at");
+const proactiveScheduleKind = document.querySelector("#proactive-schedule-kind");
+const proactiveCadenceControls = document.querySelector("#proactive-cadence-controls");
+const proactiveCadenceInterval = document.querySelector("#proactive-cadence-interval");
+const proactiveCadenceUnit = document.querySelector("#proactive-cadence-unit");
+const proactiveCadenceHelp = document.querySelector("#proactive-cadence-help");
+const proactiveQuietPeriodInput = document.querySelector("#proactive-quiet-period");
+const proactiveTaskList = document.querySelector("#proactive-task-list");
+const proactiveFormMessage = document.querySelector("#proactive-form-message");
+const proactiveSubmitButton = document.querySelector("#proactive-submit");
 const views = {
 	chat: document.querySelector("#chat-view"),
 	plugins: document.querySelector("#plugins-view"),
@@ -14,6 +26,7 @@ const views = {
 };
 
 let tasks = [];
+let proactiveTasks = [];
 let pendingApprovals = [];
 const initialQuery = new URLSearchParams(location.search);
 let activeView = initialQuery.get("view") === "settings" || initialQuery.get("view") === "plugins" ? initialQuery.get("view") : "chat";
@@ -28,11 +41,36 @@ let pendingSubmission = readPendingSubmission();
 let pendingSubmissionSending = false;
 let pendingRetryTimer;
 let pendingRetryDelay = 1000;
+let proactiveEventStream;
+let proactivePollTimer;
+let proactiveListRefreshing = false;
+let proactiveSubmissionSending = false;
+const proactiveLifecyclePending = new Set();
+const proactiveLifecycleFeedback = new Map();
+const pendingProactiveSubmissionKey = "pi.personal-agent.pending-proactive-submission";
+let pendingProactiveSubmission = readPendingProactiveSubmission();
+let pendingProactiveRetryTimer;
+let pendingProactiveRetryDelay = 1000;
 let searchEnabled = localStorage.getItem("pi.public-search-enabled") === "true";
 
 if (pendingSubmission) requestInput.value = pendingSubmission.request;
+if (pendingProactiveSubmission) {
+	proactiveRequestInput.value = pendingProactiveSubmission.request;
+	proactiveRunAtInput.value = pendingProactiveSubmission.runAt ? localDateTimeInputValue(pendingProactiveSubmission.runAt) : "";
+	document.querySelector("#proactive-mode").value = pendingProactiveSubmission.mode;
+	if (pendingProactiveSubmission.kind === "monitoring") proactiveScheduleKind.value = "monitoring";
+	if (pendingProactiveSubmission.cadence) {
+		proactiveScheduleKind.value = "recurring";
+		proactiveCadenceInterval.value = String(pendingProactiveSubmission.cadence.interval);
+		proactiveCadenceUnit.value = pendingProactiveSubmission.cadence.unit;
+	}
+	proactiveFormMessage.textContent = "正在恢复待提交的主动任务…";
+}
 
 const stateLabels = { queued: "已接收", running: "处理中", succeeded: "已完成", failed: "未完成" };
+const proactiveStateLabels = { scheduled: "待执行", queued: "已接收", running: "处理中", succeeded: "已完成", failed: "未完成", paused: "已暂停", cancelled: "已取消", deleted: "已删除" };
+const cadenceUnitLabels = { hours: "小时", days: "天", weeks: "周", months: "个月", years: "年" };
+const occurrenceStateLabels = { scheduled: "待执行", queued: "已接收", running: "执行中", succeeded: "已完成", failed: "失败", cancelled: "已取消", canceled: "已取消", skipped: "已跳过" };
 
 function setConnection(connected, message) {
 	connectionStatus.classList.toggle("is-offline", !connected);
@@ -70,6 +108,570 @@ function dateLabel(value) {
 	const date = new Date(value);
 	if (Number.isNaN(date.getTime())) return "刚刚";
 	return new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(date);
+}
+
+function localDateTimeLabel(value) {
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return "时间不可用";
+	return new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(date);
+}
+
+function setProactiveRunAtMinimum() {
+	const localNow = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000);
+	proactiveRunAtInput.min = localNow.toISOString().slice(0, 16);
+}
+
+function localDateTimeInputValue(value) {
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return "";
+	return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+function localTimeZone() {
+	return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+function renderProactiveTasks() {
+	proactiveTaskList.replaceChildren();
+	const ordered = [...proactiveTasks].sort((left, right) => (left.runAt ?? left.createdAt).localeCompare(right.runAt ?? right.createdAt));
+	if (ordered.length === 0) {
+		const empty = document.createElement("p");
+		empty.className = "proactive-empty";
+		empty.textContent = "还没有定时任务";
+		proactiveTaskList.append(empty);
+		return;
+	}
+	for (const task of ordered) {
+		const card = document.createElement("article");
+		card.className = "proactive-task-card";
+		const heading = document.createElement("div");
+		heading.className = "proactive-task-heading";
+		const request = document.createElement("p");
+		request.className = "proactive-task-request";
+		request.textContent = task.request;
+		const state = document.createElement("span");
+		state.className = "proactive-task-state";
+		state.dataset.state = task.state;
+		state.textContent = task.needsAttention ? "需要处理" : proactiveStateLabels[task.state];
+		state.setAttribute("role", "status");
+		heading.append(request, state);
+		const schedule = document.createElement("p");
+		schedule.className = "proactive-task-schedule";
+		const cadence = task.cadence
+			? ` · 每 ${task.cadence.interval} ${cadenceUnitLabels[task.cadence.unit]} · ${task.timeZone || localTimeZone()}`
+			: "";
+		schedule.textContent = task.kind === "monitoring"
+			? `${task.mode === "research" ? "公开网页搜索" : "普通对话"} · 持续监控来源事件`
+			: `${task.mode === "research" ? "公开网页搜索" : "普通对话"} · ${dateLabel(task.runAt)} 执行${cadence}`;
+		if (task.state === "paused" && task.pausedUntil)
+			schedule.textContent += ` · 暂停至 ${localDateTimeLabel(task.pausedUntil)}`;
+		card.append(heading, schedule);
+		if (task.state === "succeeded" && task.summary) {
+			const result = document.createElement("p");
+			result.className = "proactive-task-result";
+			result.textContent = task.summary;
+			card.append(result);
+		}
+		if (task.state === "failed" && task.failure) {
+			const failure = document.createElement("p");
+			failure.className = "proactive-task-failure";
+			failure.textContent = task.failure;
+			card.append(failure);
+		}
+		if (task.needsAttention && task.failure) {
+			const attention = document.createElement("p");
+			attention.className = "proactive-task-failure";
+			attention.textContent = `需要处理：${task.failure}`;
+			card.append(attention);
+		}
+		if ((task.pendingNotificationCount ?? 0) > 0) {
+			const pending = document.createElement("p");
+			pending.className = "proactive-notification-pending";
+			pending.textContent = `${task.pendingNotificationCount} 条更新将在静默期结束后合并通知。`;
+			card.append(pending);
+		}
+		if (task.notifications?.length) {
+			const notifications = document.createElement("ul");
+			notifications.className = "proactive-notification-list";
+			for (const notification of [...task.notifications].reverse()) {
+				const item = document.createElement("li");
+				const time = document.createElement("time");
+				time.dateTime = notification.createdAt;
+				time.textContent = dateLabel(notification.createdAt);
+				const summary = document.createElement("p");
+				summary.textContent = notification.summary;
+				item.append(time, summary);
+				notifications.append(item);
+			}
+			card.append(notifications);
+		}
+		if (task.sources?.length) {
+			const sources = document.createElement("ul");
+			sources.className = "proactive-task-sources";
+			for (const source of task.sources) {
+				const item = document.createElement("li");
+				const link = document.createElement("a");
+				const safeUrl = sourceUrl(source.url);
+				link.textContent = source.title || source.url;
+				if (safeUrl) {
+					link.href = safeUrl;
+					link.target = "_blank";
+					link.rel = "noopener noreferrer";
+				} else {
+					link.className = "source-link-invalid";
+				}
+				item.append(link);
+				sources.append(item);
+			}
+			card.append(sources);
+		}
+		card.append(createProactiveHistoryDisclosure(task.id));
+		const controls = createProactiveTaskControls(task);
+		if (controls) card.append(controls);
+		const feedback = proactiveLifecycleFeedback.get(task.id);
+		if (feedback) {
+			const status = document.createElement("p");
+			status.className = `proactive-action-message${feedback.error ? " is-error" : ""}`;
+			status.setAttribute("role", feedback.error ? "alert" : "status");
+			status.setAttribute("aria-live", feedback.error ? "assertive" : "polite");
+			status.textContent = feedback.message;
+			card.append(status);
+		}
+		if (task.conversationId) {
+			const open = document.createElement("button");
+			open.type = "button";
+			open.className = "proactive-task-open";
+			open.textContent = "查看对话";
+			open.addEventListener("click", () => openConversation(task.conversationId));
+			card.append(open);
+		}
+		proactiveTaskList.append(card);
+	}
+}
+
+function createProactiveTaskControls(task) {
+	if (!(task.state === "scheduled" || task.state === "queued" || task.state === "running" || task.state === "paused"))
+		return undefined;
+	const controls = document.createElement("div");
+	controls.className = "proactive-task-controls";
+	const pending = proactiveLifecyclePending.has(task.id);
+	if (task.state === "scheduled") {
+		const pauseLabel = document.createElement("label");
+		pauseLabel.className = "proactive-pause-until";
+		pauseLabel.textContent = "暂停到（留空则手动恢复）";
+		const pauseUntil = document.createElement("input");
+		pauseUntil.type = "datetime-local";
+		pauseUntil.min = localDateTimeInputValue(new Date().toISOString());
+		pauseUntil.disabled = pending;
+		pauseLabel.append(pauseUntil);
+		controls.append(pauseLabel);
+		const pause = createProactiveControlButton("暂停", pending, () => {
+			const resumeAt = pauseUntil.value ? new Date(pauseUntil.value) : undefined;
+			if (resumeAt && (!Number.isFinite(resumeAt.getTime()) || resumeAt.getTime() <= Date.now())) {
+				pauseUntil.setCustomValidity("请选择未来的恢复时间。");
+				pauseUntil.reportValidity();
+				return;
+			}
+			pauseUntil.setCustomValidity("");
+			return performProactiveLifecycleAction(task, "pause", resumeAt?.toISOString());
+		});
+		const skip = createProactiveControlButton("跳过下一次", pending, () =>
+			performProactiveLifecycleAction(task, "cancel-occurrence", undefined, task.nextOccurrenceId));
+		skip.disabled = pending || !task.nextOccurrenceId;
+		if (!task.nextOccurrenceId) skip.title = "当前没有可跳过的计划执行";
+		controls.append(pause, skip);
+	}
+	if (task.state === "queued" || task.state === "running") {
+		const cancel = createProactiveControlButton("取消当前执行", pending, () =>
+			performProactiveLifecycleAction(task, "cancel-occurrence", undefined, task.nextOccurrenceId));
+		cancel.disabled = pending || !task.nextOccurrenceId;
+		if (!task.nextOccurrenceId) cancel.title = "当前没有可取消的执行";
+		controls.append(cancel);
+	}
+	if (task.state === "paused")
+		controls.append(createProactiveControlButton("恢复", pending, () => performProactiveLifecycleAction(task, "resume")));
+	controls.append(createProactiveControlButton("删除任务", pending, () => performProactiveLifecycleAction(task, "delete")));
+	return controls;
+}
+
+function createProactiveControlButton(label, disabled, action) {
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = "proactive-task-control-button";
+	button.textContent = label;
+	button.disabled = disabled;
+	button.addEventListener("click", () => void action());
+	return button;
+}
+
+async function performProactiveLifecycleAction(task, action, resumeAt, occurrenceId) {
+	if (proactiveLifecyclePending.has(task.id)) return;
+	if (action === "cancel-occurrence" && !occurrenceId) return;
+	proactiveLifecyclePending.add(task.id);
+	proactiveLifecycleFeedback.set(task.id, { message: "正在更新任务…", error: false });
+	renderProactiveTasks();
+	let path = `/api/proactive-tasks/${encodeURIComponent(task.id)}`;
+	let method = "POST";
+	let body;
+	if (action === "pause" && resumeAt) body = JSON.stringify({ resumeAt });
+	if (action === "resume") path += "/resume";
+	if (action === "pause") path += "/pause";
+	if (action === "cancel-occurrence") path += "/cancel";
+	if (action === "delete") method = "DELETE";
+	try {
+		const response = await fetch(path, {
+			method,
+			...(body === undefined ? {} : { headers: { "Content-Type": "application/json", Accept: "application/json" }, body }),
+		});
+		const updated = await readJson(response);
+		if (!isProactiveTask(updated)) throw new Error("服务未返回更新后的任务状态。");
+		updateProactiveTask(updated);
+		proactiveLifecycleFeedback.set(task.id, { message: "任务状态已更新。", error: false });
+	} catch (error) {
+		proactiveLifecycleFeedback.set(task.id, {
+			message: error instanceof Error ? error.message : "无法更新任务状态。",
+			error: true,
+		});
+	} finally {
+		proactiveLifecyclePending.delete(task.id);
+		renderProactiveTasks();
+	}
+}
+
+function createProactiveHistoryDisclosure(taskId) {
+	const disclosure = document.createElement("details");
+	disclosure.className = "proactive-history";
+	const summary = document.createElement("summary");
+	summary.textContent = "运行记录";
+	const content = document.createElement("div");
+	content.className = "proactive-history-content";
+	disclosure.append(summary, content);
+	disclosure.addEventListener("toggle", () => {
+		if (disclosure.open) void loadProactiveHistory(taskId, content);
+	});
+	return disclosure;
+}
+
+async function loadProactiveHistory(taskId, content) {
+	content.replaceChildren();
+	const loading = document.createElement("p");
+	loading.className = "proactive-history-message";
+	loading.setAttribute("role", "status");
+	loading.textContent = "正在加载运行记录…";
+	content.append(loading);
+	try {
+		const history = await readJson(await fetch(`/api/proactive-tasks/${encodeURIComponent(taskId)}/history`, {
+			headers: { Accept: "application/json" },
+		}));
+		if (!Array.isArray(history) || !history.every(isProactiveOccurrence))
+			throw new Error("服务返回的运行记录格式无效。");
+		renderProactiveHistory(content, history);
+	} catch (error) {
+		const message = document.createElement("p");
+		message.className = "proactive-history-message proactive-history-error";
+		message.setAttribute("role", "status");
+		message.textContent = error instanceof Error ? `${error.message}。重新展开可重试。` : "无法加载运行记录。重新展开可重试。";
+		content.replaceChildren(message);
+	}
+}
+
+function isProactiveOccurrence(value) {
+	return value !== null && typeof value === "object" &&
+		typeof value.id === "string" && typeof value.scheduledAt === "string" && typeof value.state === "string" &&
+		(value.startedAt === undefined || typeof value.startedAt === "string") &&
+		(value.completedAt === undefined || typeof value.completedAt === "string") &&
+		(value.summary === undefined || typeof value.summary === "string") &&
+		(value.failure === undefined || typeof value.failure === "string") &&
+		(value.needsAttention === undefined || typeof value.needsAttention === "boolean") &&
+		(value.quietPeriodMs === undefined || (Number.isSafeInteger(value.quietPeriodMs) && value.quietPeriodMs >= 0)) &&
+		(value.pendingNotificationCount === undefined || (Number.isSafeInteger(value.pendingNotificationCount) && value.pendingNotificationCount >= 0)) &&
+		(value.notifications === undefined || (Array.isArray(value.notifications) && value.notifications.every((notification) =>
+			notification !== null && typeof notification === "object" && typeof notification.id === "string" &&
+			typeof notification.createdAt === "string" && typeof notification.summary === "string" &&
+			Array.isArray(notification.occurrenceIds) && notification.occurrenceIds.every((id) => typeof id === "string")))) &&
+		Array.isArray(value.sources) && value.sources.every((source) =>
+			source !== null && typeof source === "object" &&
+			typeof source.title === "string" && typeof source.url === "string" && typeof source.snippet === "string") &&
+		(value.conversationId === undefined || typeof value.conversationId === "string");
+}
+
+function renderProactiveHistory(content, history) {
+	content.replaceChildren();
+	if (history.length === 0) {
+		const empty = document.createElement("p");
+		empty.className = "proactive-history-message";
+		empty.textContent = "还没有运行记录";
+		content.append(empty);
+		return;
+	}
+	const list = document.createElement("ol");
+	list.className = "proactive-history-list";
+	for (const occurrence of history) {
+		const item = document.createElement("li");
+		const state = document.createElement("p");
+		state.className = "proactive-history-state";
+		state.textContent = occurrenceStateLabels[occurrence.state] || occurrence.state;
+		const scheduled = document.createElement("p");
+		scheduled.className = "proactive-history-time";
+		scheduled.textContent = `计划时间：${localDateTimeLabel(occurrence.scheduledAt)}`;
+		item.append(state, scheduled);
+		if (occurrence.startedAt) {
+			const started = document.createElement("p");
+			started.className = "proactive-history-time";
+			started.textContent = `开始：${localDateTimeLabel(occurrence.startedAt)}`;
+			item.append(started);
+		}
+		if (occurrence.completedAt) {
+			const completed = document.createElement("p");
+			completed.className = "proactive-history-time";
+			completed.textContent = `结束：${localDateTimeLabel(occurrence.completedAt)}`;
+			item.append(completed);
+		}
+		if (occurrence.summary) {
+			const result = document.createElement("p");
+			result.className = "proactive-task-result";
+			result.textContent = occurrence.summary;
+			item.append(result);
+		}
+		if (occurrence.failure) {
+			const failure = document.createElement("p");
+			failure.className = "proactive-task-failure";
+			failure.textContent = occurrence.failure;
+			item.append(failure);
+		}
+		for (const source of occurrence.sources) {
+			const safeUrl = sourceUrl(source.url);
+			const link = document.createElement("a");
+			link.textContent = source.title || source.url;
+			if (safeUrl) {
+				link.href = safeUrl;
+				link.target = "_blank";
+				link.rel = "noopener noreferrer";
+			} else {
+				link.className = "source-link-invalid";
+			}
+			item.append(link);
+		}
+		if (occurrence.conversationId) {
+			const open = document.createElement("button");
+			open.type = "button";
+			open.className = "proactive-task-open";
+			open.textContent = "查看对话";
+			open.addEventListener("click", () => openConversation(occurrence.conversationId));
+			item.append(open);
+		}
+		list.append(item);
+	}
+	content.append(list);
+}
+
+function isProactiveTask(value) {
+	return value !== null && typeof value === "object" &&
+		typeof value.id === "string" && typeof value.request === "string" &&
+		(value.mode === "chat" || value.mode === "research") &&
+		(value.kind === undefined || value.kind === "scheduled" || value.kind === "monitoring") &&
+		(value.kind === "monitoring" || typeof value.runAt === "string") &&
+		["scheduled", "queued", "running", "succeeded", "failed", "paused", "cancelled", "deleted"].includes(value.state) &&
+		typeof value.createdAt === "string" && typeof value.updatedAt === "string" &&
+		Array.isArray(value.sources) && value.sources.every((source) =>
+			source !== null && typeof source === "object" &&
+			typeof source.title === "string" && typeof source.url === "string" && typeof source.snippet === "string") &&
+		(value.conversationId === undefined || typeof value.conversationId === "string") &&
+		(value.summary === undefined || typeof value.summary === "string") &&
+		(value.failure === undefined || typeof value.failure === "string") &&
+		(value.pausedUntil === undefined || typeof value.pausedUntil === "string") &&
+		(value.nextOccurrenceId === undefined || typeof value.nextOccurrenceId === "string") &&
+		(value.needsAttention === undefined || typeof value.needsAttention === "boolean") &&
+		(value.quietPeriodMs === undefined || (Number.isSafeInteger(value.quietPeriodMs) && value.quietPeriodMs >= 0)) &&
+		(value.pendingNotificationCount === undefined || (Number.isSafeInteger(value.pendingNotificationCount) && value.pendingNotificationCount >= 0)) &&
+		(value.notifications === undefined || (Array.isArray(value.notifications) && value.notifications.every((notification) =>
+			notification !== null && typeof notification === "object" && typeof notification.id === "string" &&
+			typeof notification.createdAt === "string" && typeof notification.summary === "string" &&
+			Array.isArray(notification.occurrenceIds) && notification.occurrenceIds.every((id) => typeof id === "string")))) &&
+		(value.cadence === undefined || (value.cadence !== null && typeof value.cadence === "object" &&
+			Number.isSafeInteger(value.cadence.interval) && value.cadence.interval > 0 &&
+			["hours", "days", "weeks", "months", "years"].includes(value.cadence.unit))) &&
+		(value.timeZone === undefined || typeof value.timeZone === "string");
+}
+
+function updateProactiveTask(updated) {
+	const index = proactiveTasks.findIndex((task) => task.id === updated.id);
+	if (index >= 0 && proactiveTasks[index].updatedAt > updated.updatedAt) return;
+	if (index < 0) proactiveTasks.push(updated);
+	else proactiveTasks[index] = updated;
+	if (pendingProactiveSubmission?.requestId === updated.id) clearPendingProactiveSubmission();
+	renderProactiveTasks();
+}
+
+function replaceProactiveTasks(snapshot) {
+	if (!Array.isArray(snapshot) || !snapshot.every(isProactiveTask)) {
+		void loadProactiveTasks();
+		return;
+	}
+	const snapshotIds = new Set(snapshot.map((task) => task.id));
+	const latestTasks = snapshot.map((task) => {
+		const previous = proactiveTasks.find((existing) => existing.id === task.id);
+		return previous && previous.updatedAt > task.updatedAt ? previous : task;
+	});
+	proactiveTasks = [...latestTasks, ...proactiveTasks.filter((task) => !snapshotIds.has(task.id))];
+	if (pendingProactiveSubmission && proactiveTasks.some((task) => task.id === pendingProactiveSubmission.requestId))
+		clearPendingProactiveSubmission();
+	renderProactiveTasks();
+}
+
+async function loadProactiveTasks() {
+	if (proactiveListRefreshing) return;
+	proactiveListRefreshing = true;
+	try {
+		const body = await readJson(await fetch("/api/proactive-tasks", { headers: { Accept: "application/json" } }));
+		if (!Array.isArray(body) || !body.every(isProactiveTask)) throw new Error("服务返回的定时任务格式无效。");
+		replaceProactiveTasks(body);
+	} catch (error) {
+		if (proactiveTasks.length === 0) {
+			const empty = document.createElement("p");
+			empty.className = "proactive-empty";
+			empty.textContent = "暂时无法加载定时任务。";
+			proactiveTaskList.replaceChildren(empty);
+		}
+		if (proactiveFormMessage.textContent === "")
+			proactiveFormMessage.textContent = error instanceof Error ? error.message : "无法加载定时任务。";
+	} finally {
+		proactiveListRefreshing = false;
+	}
+}
+
+function connectProactiveTaskStream() {
+	if (!("EventSource" in window)) {
+		scheduleProactiveTaskRefresh();
+		return;
+	}
+	proactiveEventStream?.close();
+	proactiveEventStream = new EventSource("/api/proactive-tasks/events");
+	proactiveEventStream.addEventListener("snapshot", (event) => {
+		try {
+			replaceProactiveTasks(JSON.parse(event.data));
+		} catch {
+			void loadProactiveTasks();
+		}
+	});
+	proactiveEventStream.addEventListener("task", (event) => {
+		try {
+			const task = JSON.parse(event.data);
+			if (isProactiveTask(task)) updateProactiveTask(task);
+		} catch {
+			void loadProactiveTasks();
+		}
+	});
+	proactiveEventStream.onopen = () => {
+		clearInterval(proactivePollTimer);
+		proactivePollTimer = undefined;
+		void loadProactiveTasks();
+	};
+	proactiveEventStream.onerror = () => scheduleProactiveTaskRefresh();
+}
+
+function scheduleProactiveTaskRefresh() {
+	if (!proactivePollTimer) proactivePollTimer = setInterval(() => void loadProactiveTasks(), 5000);
+}
+
+function readPendingProactiveSubmission() {
+	try {
+		const value = JSON.parse(localStorage.getItem(pendingProactiveSubmissionKey) || "null");
+		if (value && typeof value.requestId === "string" && typeof value.request === "string" &&
+			(value.mode === "chat" || value.mode === "research") &&
+			(value.kind === undefined || value.kind === "scheduled" || value.kind === "monitoring") &&
+			(value.kind === "monitoring" || typeof value.runAt === "string") &&
+			(value.cadence === undefined || (value.cadence !== null && typeof value.cadence === "object" &&
+				Number.isSafeInteger(value.cadence.interval) && value.cadence.interval > 0 &&
+				["hours", "days", "weeks", "months", "years"].includes(value.cadence.unit))) &&
+			(value.timeZone === undefined || typeof value.timeZone === "string")) return value;
+	} catch {
+		// Ignore malformed local storage and keep the scheduling form available.
+	}
+	return undefined;
+}
+
+function persistPendingProactiveSubmission(submission) {
+	try {
+		localStorage.setItem(pendingProactiveSubmissionKey, JSON.stringify(submission));
+		return true;
+	} catch {
+		proactiveFormMessage.textContent = "浏览器无法保存待提交任务，请检查本地存储后重试。";
+		return false;
+	}
+}
+
+function clearPendingProactiveSubmission() {
+	pendingProactiveSubmission = undefined;
+	clearTimeout(pendingProactiveRetryTimer);
+	pendingProactiveRetryTimer = undefined;
+	pendingProactiveRetryDelay = 1000;
+	try {
+		localStorage.removeItem(pendingProactiveSubmissionKey);
+	} catch {
+		// The server deduplicates retries by request id, so a stale local copy is safe.
+	}
+	setProactiveFormDisabled(false);
+}
+
+function setProactiveFormDisabled(disabled) {
+	proactiveRequestInput.disabled = disabled;
+	const monitoring = proactiveScheduleKind.value === "monitoring";
+	proactiveRunAtInput.disabled = disabled || monitoring;
+	proactiveRunAtInput.required = !monitoring;
+	proactiveScheduleKind.disabled = disabled;
+	document.querySelector("#proactive-mode").disabled = disabled;
+	proactiveCadenceControls.hidden = monitoring || proactiveScheduleKind.value !== "recurring";
+	proactiveCadenceInterval.disabled = disabled || monitoring || proactiveScheduleKind.value !== "recurring";
+	proactiveCadenceUnit.disabled = disabled || monitoring || proactiveScheduleKind.value !== "recurring";
+	proactiveCadenceInterval.required = !monitoring && proactiveScheduleKind.value === "recurring";
+	proactiveCadenceHelp.hidden = monitoring || proactiveScheduleKind.value !== "recurring";
+	proactiveQuietPeriodInput.disabled = disabled;
+	proactiveSubmitButton.disabled = disabled;
+}
+
+function scheduleProactiveSubmissionRetry() {
+	if (pendingProactiveRetryTimer || pendingProactiveSubmission === undefined) return;
+	proactiveFormMessage.textContent = "任务暂存于浏览器，服务恢复后会使用相同编号重试。";
+	pendingProactiveRetryTimer = setTimeout(() => {
+		pendingProactiveRetryTimer = undefined;
+		void sendProactiveSubmission();
+	}, pendingProactiveRetryDelay);
+	pendingProactiveRetryDelay = Math.min(pendingProactiveRetryDelay * 2, 30_000);
+}
+
+async function sendProactiveSubmission() {
+	if (pendingProactiveSubmission === undefined || proactiveSubmissionSending) return;
+	proactiveSubmissionSending = true;
+	setProactiveFormDisabled(true);
+	try {
+		const submission = pendingProactiveSubmission;
+		const response = await fetch("/api/proactive-tasks", {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify(submission),
+			signal: AbortSignal.timeout(20_000),
+		});
+		if (response.status >= 400 && response.status < 500) {
+			const body = await response.json().catch(() => ({}));
+			clearPendingProactiveSubmission();
+			proactiveFormMessage.textContent = typeof body.error === "string" ? body.error : `请求失败 (${response.status})`;
+			return;
+		}
+		if (!response.ok) throw new Error(`服务暂不可用 (${response.status})`);
+		const task = await response.json();
+		if (!isProactiveTask(task)) throw new Error("服务未返回有效任务，正在使用相同编号重试。");
+		clearPendingProactiveSubmission();
+		updateProactiveTask(task);
+		proactiveForm.reset();
+		setProactiveFormDisabled(false);
+		proactiveFormMessage.textContent = task.kind === "monitoring" ? "持续监控任务已创建。" : "定时任务已安排。";
+	} catch {
+		scheduleProactiveSubmissionRetry();
+	} finally {
+		proactiveSubmissionSending = false;
+		setProactiveFormDisabled(pendingProactiveSubmission !== undefined);
+	}
 }
 
 function conversations() {
@@ -606,6 +1208,45 @@ function setCredentialStatus(selector, configured) {
 	element.classList.toggle("is-missing", !configured);
 }
 
+proactiveForm.addEventListener("submit", (event) => {
+	event.preventDefault();
+	if (!proactiveForm.reportValidity()) return;
+	const request = proactiveRequestInput.value.trim();
+	if (!request) return proactiveRequestInput.focus();
+	const monitoring = proactiveScheduleKind.value === "monitoring";
+	const runAt = new Date(proactiveRunAtInput.value);
+	if (!monitoring && (!Number.isFinite(runAt.getTime()) || runAt.getTime() <= Date.now())) {
+		proactiveRunAtInput.setCustomValidity("请选择未来的执行时间。");
+		proactiveRunAtInput.reportValidity();
+		return;
+	}
+	proactiveRunAtInput.setCustomValidity("");
+	proactiveFormMessage.textContent = "";
+	const cadence = proactiveScheduleKind.value === "recurring"
+		? { unit: proactiveCadenceUnit.value, interval: Number(proactiveCadenceInterval.value) }
+		: undefined;
+	const submission = {
+		requestId: crypto.randomUUID(),
+		request,
+		mode: document.querySelector("#proactive-mode").value,
+		quietPeriodMs: Number(proactiveQuietPeriodInput.value) * 60_000,
+		kind: monitoring ? "monitoring" : "scheduled",
+		...(!monitoring ? { runAt: runAt.toISOString() } : {}),
+		...(cadence ? { cadence, timeZone: localTimeZone() } : {}),
+	};
+	if (!persistPendingProactiveSubmission(submission)) return;
+	pendingProactiveSubmission = submission;
+	void sendProactiveSubmission();
+});
+
+proactiveScheduleKind.addEventListener("change", () => setProactiveFormDisabled(pendingProactiveSubmission !== undefined));
+proactiveRunAtInput.addEventListener("input", () => proactiveRunAtInput.setCustomValidity(""));
+document.querySelector("#proactive-panel").addEventListener("toggle", (event) => {
+	if (!event.currentTarget.open) return;
+	setProactiveRunAtMinimum();
+	void loadProactiveTasks();
+});
+
 taskForm.addEventListener("submit", async (event) => {
 	event.preventDefault();
 	if (pendingSubmission !== undefined) {
@@ -701,10 +1342,17 @@ window.addEventListener("online", () => {
 	clearTimeout(pendingRetryTimer);
 	pendingRetryTimer = undefined;
 	void sendPendingSubmission();
+	clearTimeout(pendingProactiveRetryTimer);
+	pendingProactiveRetryTimer = undefined;
+	void sendProactiveSubmission();
 	void loadTasks();
+	void loadProactiveTasks();
 });
 document.addEventListener("visibilitychange", () => {
-	if (document.visibilityState === "visible") void loadTasks();
+	if (document.visibilityState === "visible") {
+		void loadTasks();
+		void loadProactiveTasks();
+	}
 });
 window.addEventListener("keydown", (event) => {
 	if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -718,14 +1366,18 @@ window.addEventListener("keydown", (event) => {
 });
 
 setSearchEnabled(searchEnabled);
+setProactiveRunAtMinimum();
 updateCharacterCount();
 updateUrlState("replace");
 showView(activeView, "restore");
 void loadTasks();
+void loadProactiveTasks();
+connectProactiveTaskStream();
 void loadApprovals();
 setInterval(() => void loadApprovals(), 2000);
 if (pendingSubmission !== undefined) {
 	formMessage.textContent = "正在恢复待发送消息…";
 	void sendPendingSubmission();
 }
+if (pendingProactiveSubmission !== undefined) void sendProactiveSubmission();
 if (activeView === "settings" || activeView === "plugins") void loadConfiguration();

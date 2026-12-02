@@ -37,6 +37,73 @@ export type CreateTaskRequest = {
 	readonly conversationId?: string;
 };
 
+export type ProactiveTaskState = "scheduled" | "queued" | "running" | "succeeded" | "failed" | "paused" | "cancelled" | "deleted";
+export type ProactiveTaskKind = "scheduled" | "monitoring";
+
+export type ProactiveCadence = {
+	readonly unit: "hours" | "days" | "weeks" | "months" | "years";
+	readonly interval: number;
+};
+
+export type ProactiveTask = {
+	readonly id: string;
+	readonly kind?: ProactiveTaskKind;
+	readonly request: string;
+	readonly mode: TaskMode;
+	readonly runAt?: string;
+	readonly cadence?: ProactiveCadence;
+	readonly timeZone?: string;
+	readonly state: ProactiveTaskState;
+	readonly createdAt: string;
+	readonly updatedAt: string;
+	readonly nextOccurrenceId?: string;
+	readonly pausedUntil?: string;
+	readonly conversationId?: string;
+	readonly summary?: string;
+	readonly sources: readonly TaskSource[];
+	readonly failure?: string;
+	readonly needsAttention?: boolean;
+	readonly quietPeriodMs?: number;
+	readonly notifications?: readonly ProactiveNotification[];
+	readonly pendingNotificationCount?: number;
+};
+
+export type ProactiveNotification = {
+	readonly id: string;
+	readonly createdAt: string;
+	readonly summary: string;
+	readonly occurrenceIds: readonly string[];
+};
+
+export type CreateProactiveTaskRequest = {
+	readonly requestId: string;
+	readonly request: string;
+	readonly mode?: TaskMode;
+	readonly kind?: ProactiveTaskKind;
+	readonly runAt?: string;
+	readonly cadence?: ProactiveCadence;
+	readonly timeZone?: string;
+	readonly quietPeriodMs?: number;
+};
+
+export type ProactiveSourceEventRequest = {
+	readonly source: string;
+	readonly eventId: string;
+	readonly content: string;
+};
+
+export type ProactiveOccurrence = {
+	readonly id: string;
+	readonly scheduledAt: string;
+	readonly startedAt: string;
+	readonly completedAt: string;
+	readonly state: "succeeded" | "failed" | "cancelled";
+	readonly conversationId: string;
+	readonly summary?: string;
+	readonly sources: readonly TaskSource[];
+	readonly failure?: string;
+};
+
 export type ApiError = {
 	readonly error: string;
 };

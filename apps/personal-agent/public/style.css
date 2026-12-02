@@ -127,6 +127,77 @@ a { color: inherit; }
 .send-button.is-loading { opacity: .65; }
 .send-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
 .composer-disclaimer { min-height: 15px; margin: 8px auto 0; color: #9a9ca2; font-size: 10px; text-align: center; }
+.proactive-panel { width: min(100%, 770px); margin: 0 auto 8px; border: 1px solid #e7e7eb; border-radius: 12px; background: rgb(255 255 255 / 96%); }
+.proactive-panel > summary { display: flex; min-height: 44px; align-items: center; padding: 0 13px; color: #5b5c63; font-size: 11px; font-weight: 500; cursor: pointer; list-style: none; }
+.proactive-panel > summary::-webkit-details-marker { display: none; }
+.proactive-panel > summary::after { width: 7px; height: 7px; margin-left: auto; border-right: 1.5px solid #85878d; border-bottom: 1.5px solid #85878d; content: ""; transform: rotate(45deg) translateY(-2px); }
+.proactive-panel[open] > summary::after { transform: rotate(225deg) translate(-2px, -1px); }
+.proactive-panel > summary:focus-visible { border-radius: 11px; outline: 3px solid rgb(91 80 214 / 48%); outline-offset: -3px; }
+.proactive-panel-content { max-height: min(48vh, 390px); overflow-y: auto; padding: 0 13px 12px; border-top: 1px solid #eeeef0; }
+.proactive-intro { margin: 10px 0; color: #85878d; font-size: 10px; line-height: 1.5; }
+.proactive-form { display: grid; gap: 7px; }
+.proactive-form > label, .proactive-field label { color: #64666d; font-size: 10px; font-weight: 500; }
+.proactive-form textarea, .proactive-field input, .proactive-field select { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid #e3e3e7; border-radius: 8px; background: #fff; color: #303136; font: inherit; font-size: 11px; }
+.proactive-form textarea { min-height: 56px; resize: vertical; }
+.proactive-form textarea:focus, .proactive-field input:focus, .proactive-field select:focus { border-color: #c7c3ed; outline: 2px solid rgb(91 80 214 / 12%); }
+.proactive-form-row { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(120px, .8fr) minmax(130px, .85fr) auto; align-items: end; gap: 9px; }
+.proactive-cadence-row { display: grid; grid-template-columns: minmax(90px, 150px) minmax(110px, 180px); gap: 9px; }
+.proactive-quiet-period { max-width: 260px; }
+.proactive-cadence-row[hidden], .proactive-cadence-help[hidden] { display: none; }
+.proactive-cadence-help { margin: 0; color: #85878d; font-size: 9px; line-height: 1.55; }
+.proactive-field { display: grid; gap: 5px; min-width: 0; }
+.proactive-submit, .proactive-task-open { min-height: 40px; padding: 0 12px; border: 1px solid #dedee3; border-radius: 8px; background: #fff; color: #55565c; font: inherit; font-size: 10px; cursor: pointer; }
+.proactive-submit:hover:not(:disabled), .proactive-task-open:hover { background: #f7f7f8; }
+.proactive-submit:disabled { cursor: wait; opacity: .55; }
+.proactive-form-message { min-height: 0; margin: 0; color: #767782; font-size: 10px; line-height: 1.5; }
+.proactive-list-section { margin-top: 9px; }
+.proactive-list-section h2 { margin: 0 0 7px; color: #777980; font-size: 10px; font-weight: 600; }
+.proactive-task-list { display: grid; gap: 6px; }
+.proactive-empty { margin: 0; color: #92949a; font-size: 10px; }
+.proactive-task-card { display: grid; gap: 5px; padding: 9px 10px; border: 1px solid #ededef; border-radius: 9px; background: #fff; }
+.proactive-task-heading { display: flex; align-items: flex-start; gap: 9px; }
+.proactive-task-request { min-width: 0; margin: 0; color: #3f4046; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.proactive-task-state { flex: 0 0 auto; padding: 3px 6px; border-radius: 999px; background: #f1f1f3; color: #6e7077; font-size: 9px; }
+.proactive-task-state[data-state="scheduled"] { background: #f2efff; color: #6258be; }
+.proactive-task-state[data-state="paused"] { background: #fff6e8; color: #92652a; }
+.proactive-task-state[data-state="succeeded"] { background: #edf7f2; color: #208164; }
+.proactive-task-state[data-state="failed"] { background: #fff1f1; color: #a73d3d; }
+.proactive-task-state[data-state="cancelled"], .proactive-task-state[data-state="deleted"] { background: #f1f1f3; color: #777980; }
+.proactive-task-schedule { margin: 0; color: #85878d; font-size: 9px; overflow-wrap: anywhere; }
+.proactive-task-result, .proactive-task-failure { margin: 0; color: #5d5f66; font-size: 10px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.proactive-task-failure { color: #a73d3d; }
+.proactive-notification-pending { margin: 0; color: #80642b; font-size: 9px; line-height: 1.5; }
+.proactive-notification-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.proactive-notification-list li { display: grid; gap: 3px; padding: 7px 8px; border-left: 2px solid #7a72ce; background: #f7f6ff; }
+.proactive-notification-list time { color: #777980; font-size: 8px; }
+.proactive-notification-list p { margin: 0; color: #4f4e66; font-size: 9px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.proactive-task-sources { display: flex; flex-wrap: wrap; gap: 5px 12px; margin: 0; padding: 0; list-style: none; }
+.proactive-task-sources a { color: #5350a0; font-size: 9px; overflow-wrap: anywhere; text-decoration: none; }
+.proactive-task-sources a:hover { text-decoration: underline; }
+.proactive-task-open { justify-self: start; min-height: 34px; padding: 0 9px; font-size: 9px; }
+.proactive-history { border-top: 1px solid #eeeef0; }
+.proactive-history > summary { display: flex; min-height: 38px; align-items: center; color: #696b71; font-size: 10px; cursor: pointer; list-style: none; }
+.proactive-history > summary::-webkit-details-marker { display: none; }
+.proactive-history > summary::after { width: 6px; height: 6px; margin-left: auto; border-right: 1px solid #85878d; border-bottom: 1px solid #85878d; content: ""; transform: rotate(45deg) translateY(-2px); }
+.proactive-history[open] > summary::after { transform: rotate(225deg) translate(-2px, -1px); }
+.proactive-history > summary:focus-visible { border-radius: 4px; outline: 3px solid rgb(91 80 214 / 48%); outline-offset: -2px; }
+.proactive-history-content { padding-bottom: 7px; }
+.proactive-history-message { margin: 0; color: #85878d; font-size: 9px; line-height: 1.5; }
+.proactive-history-error { color: #a73d3d; }
+.proactive-history-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.proactive-history-list > li { display: grid; gap: 4px; padding: 8px; border: 1px solid #ededef; border-radius: 7px; background: #fff; }
+.proactive-history-state, .proactive-history-time { margin: 0; color: #696b71; font-size: 9px; line-height: 1.5; }
+.proactive-history-state { font-weight: 600; }
+.proactive-history-list a { color: #5350a0; font-size: 9px; overflow-wrap: anywhere; text-decoration: none; }
+.proactive-history-list a:hover { text-decoration: underline; }
+.proactive-task-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; }
+.proactive-pause-until { display: grid; min-width: min(100%, 190px); flex: 1 1 190px; gap: 4px; color: #777980; font-size: 9px; }
+.proactive-pause-until input { width: 100%; min-height: 36px; padding: 6px 8px; border: 1px solid #e3e3e7; border-radius: 7px; background: #fff; color: #4a4b50; font: inherit; font-size: 10px; }
+.proactive-task-control-button { min-height: 36px; padding: 0 9px; border: 1px solid #dedee3; border-radius: 7px; background: #fff; color: #62636a; font: inherit; font-size: 9px; cursor: pointer; }
+.proactive-task-control-button:hover:not(:disabled) { background: #f7f7f8; }
+.proactive-task-control-button:disabled { cursor: default; opacity: .5; }
+.proactive-action-message { margin: 0; color: #208164; font-size: 9px; line-height: 1.5; }
+.proactive-action-message.is-error { color: #a73d3d; }
 .plugin-menu { position: absolute; z-index: 12; bottom: 44px; left: 0; width: 280px; padding: 9px; border: 1px solid var(--border); border-radius: 13px; background: #fff; box-shadow: 0 8px 32px rgb(20 20 30 / 15%); }
 .plugin-menu[hidden] { display: none; }
 .plugin-menu > p { margin: 4px 8px 8px; color: var(--foreground-subtle); font-size: 10px; font-weight: 600; }
@@ -251,6 +322,9 @@ a { color: inherit; }
 	.composer-dock { padding: 8px 10px max(10px, env(safe-area-inset-bottom)); }
 	.composer { padding: 9px 9px 6px 13px; border-radius: 16px; }
 	.composer textarea { min-height: 42px; font-size: 16px; }
+	.proactive-panel-content { max-height: 44vh; padding-right: 9px; padding-left: 9px; }
+	.proactive-form-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+	.proactive-submit { grid-column: 1 / -1; }
 	.message-text { font-size: 16px; }
 	.composer-toolbar { min-height: 42px; }
 	.composer-hint { display: none; }
