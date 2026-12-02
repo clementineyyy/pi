@@ -45,6 +45,39 @@ The unified UI directory for browsing capability packages from product-maintaine
 **Market adapter**:
 A source-specific integration that presents an external market's package listings and installation source through the capability catalog.
 
+## Proactive tasks
+
+**Proactive task**:
+A user-created task definition that runs once, runs on a schedule, or monitors for new events; recurring and monitoring tasks remain active until paused or deleted.
+_Avoid_: recurring run, background job
+
+**Task schedule**:
+The per-task cadence for scheduled execution, expressed in hours, days, weeks, months, or years.
+
+**Scheduled occurrence**:
+One scheduled execution of a proactive task at its configured execution time; if an earlier occurrence or its retries are still running, the due occurrence is skipped rather than run concurrently or queued.
+
+**Trigger event**:
+An input that may cause a proactive task to act, such as a scheduled check or a newly observed item from a source.
+
+**Task pause**:
+A temporary state in which a proactive task keeps its configuration and progress but stops acting on new trigger events until its configured resume time or manual resumption.
+
+**Task cancellation**:
+The user's decision to skip one scheduled occurrence; canceling an in-progress occurrence stops that occurrence without disabling its recurring task, retains prior execution records, and appends a canceled record.
+
+**Task deletion**:
+The user's decision to stop future scheduled occurrences or monitoring; execution history remains as an append-only record.
+
+**Execution history**:
+The append-only record of a proactive task's completed, attempted, or canceled executions, retained when the task is deleted.
+
+**Notification preferences**:
+Per-task user settings for the task schedule and quiet periods; notify after an execution with a result or meaningful change, while executions with no change remain silent.
+
+**Quiet period**:
+A user-configured time window during which routine task notifications are held and combined into a summary for delivery after the window ends.
+
 ## Sources and authority
 
 **External source**:
