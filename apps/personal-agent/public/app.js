@@ -387,6 +387,7 @@ function renderProactiveHistory(content, history, task) {
 	content.replaceChildren();
 	const messages = document.createElement("div");
 	messages.className = "proactive-history-messages";
+	const occurrenceSummaries = new Set(history.map((occurrence) => occurrence.summary).filter((summary) => summary !== undefined));
 	content.append(messages);
 	if (history.length === 0) {
 		const userMessage = createMessage("user", task.request, "", task.createdAt);
@@ -430,8 +431,10 @@ function renderProactiveHistory(content, history, task) {
 			messages.append(userMessage.row, assistantMessage.row);
 		}
 	}
-	for (const notification of task.notifications ?? [])
-		messages.append(createMessage("assistant", notification.summary, "", notification.createdAt).row);
+	for (const notification of task.notifications ?? []) {
+		if (!occurrenceSummaries.has(notification.summary))
+			messages.append(createMessage("assistant", notification.summary, "", notification.createdAt).row);
+	}
 	if ((task.pendingNotificationCount ?? 0) > 0)
 		messages.append(createMessage("assistant", `${task.pendingNotificationCount} 条更新将在静默期结束后合并通知。`, "", task.updatedAt).row);
 }

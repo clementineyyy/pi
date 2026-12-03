@@ -94,6 +94,11 @@ test(
 		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Creator published a new upload.")`);
 		assert.ok(await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-row").length`) >= 4);
 		assert.ok(await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-time").length`) >= 4);
+		// issue #2: occurrence summaries and their matching notifications must appear only once.
+		assert.equal(await browser.evaluate<number>(`[...document.querySelectorAll(".proactive-history-messages .message-assistant .message-text")]
+			.filter((message) => message.textContent === "Creator published a new upload.").length`), 1);
+		assert.equal(await browser.evaluate<number>(`[...document.querySelectorAll(".proactive-history-messages .message-assistant .message-text")]
+			.filter((message) => message.textContent === "Creator updated the upload details.").length`), 1);
 		model.setPermanentFailure(true);
 		const failingEventResponse = await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(task.id)}/events`, {
 			method: "POST",
