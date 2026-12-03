@@ -73,7 +73,7 @@ test("sends runtime date and time in chat system instructions", { timeout: 20_00
 	const dateTimeContext = systemContent.match(/Current date and time: (.+) \(([^)]+)\)\./u);
 	assert.ok(dateTimeContext?.[1]);
 	assert.equal(dateTimeContext[2], timeZone);
-	assert.ok(systemContent.includes("answer from this runtime context rather than model training knowledge"));
+	assert.ok(systemContent.includes("This runtime-provided date and time is authoritative."));
 });
 
 function writeCompletion(response: ServerResponse): void {
