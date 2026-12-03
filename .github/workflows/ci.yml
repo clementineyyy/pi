@@ -29,8 +29,18 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      - name: Hydrate pinned model catalog
+        run: |
+          revision="$(node -p 'require("./nix/model-catalog.json").revision')"
+          catalog="$RUNNER_TEMP/model-catalog.json"
+          curl --fail --location --silent --show-error \
+            "https://pi.dev/api/models/revisions/${revision}?types=chat,image,classifier" \
+            --output "$catalog"
+          printf '%s  %s\n' "${revision#sha256-}" "$catalog" | sha256sum --check --status
+          node packages/ai/scripts/hydrate-model-catalog.ts "$catalog"
+
       - name: Build
-        run: npm run build
+        run: npm run build:offline
 
       # Previews are published for main, release tags and PRs from branches of this repo only (see preview-packages.yml).
       - name: Pack preview packages
@@ -94,8 +104,18 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      - name: Hydrate pinned model catalog
+        run: |
+          revision="$(node -p 'require("./nix/model-catalog.json").revision')"
+          catalog="$RUNNER_TEMP/model-catalog.json"
+          curl --fail --location --silent --show-error \
+            "https://pi.dev/api/models/revisions/${revision}?types=chat,image,classifier" \
+            --output "$catalog"
+          printf '%s  %s\n' "${revision#sha256-}" "$catalog" | sha256sum --check --status
+          node packages/ai/scripts/hydrate-model-catalog.ts "$catalog"
+
       - name: Build
-        run: npm run build
+        run: npm run build:offline
 
       - name: Build the pi-env daemon
         if: matrix.name == 'other'
@@ -134,8 +154,18 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      - name: Hydrate pinned model catalog
+        run: |
+          revision="$(node -p 'require("./nix/model-catalog.json").revision')"
+          catalog="$RUNNER_TEMP/model-catalog.json"
+          curl --fail --location --silent --show-error \
+            "https://pi.dev/api/models/revisions/${revision}?types=chat,image,classifier" \
+            --output "$catalog"
+          printf '%s  %s\n' "${revision#sha256-}" "$catalog" | sha256sum --check --status
+          node packages/ai/scripts/hydrate-model-catalog.ts "$catalog"
+
       - name: Build workspace packages
-        run: npm run build
+        run: npm run build:offline
 
       - name: Check personal agent
         run: npm run check --workspace=pi-personal-agent
