@@ -17,6 +17,7 @@ const proactiveCadenceUnit = document.querySelector("#proactive-cadence-unit");
 const proactiveCadenceHelp = document.querySelector("#proactive-cadence-help");
 const proactiveQuietPeriodInput = document.querySelector("#proactive-quiet-period");
 const proactiveTaskList = document.querySelector("#proactive-task-list");
+const proactiveHistoryTaskList = document.querySelector("#proactive-history-task-list");
 const proactiveTaskDetail = document.querySelector("#proactive-task-detail");
 const proactiveComposerSlot = document.querySelector("#proactive-composer-slot");
 const taskComposerDock = document.querySelector(".chat-view .composer-dock");
@@ -39,7 +40,7 @@ const requestedView = initialQuery.get("view");
 let activeView = requestedView === "settings" || requestedView === "plugins" || requestedView === "proactive" ? requestedView : "chat";
 let selectedConversationId = initialQuery.get("conversation");
 const initialProactiveTask = initialQuery.get("proactiveTask");
-let proactiveScreen = initialProactiveTask === "create" ? "create" : initialProactiveTask ? "detail" : "home";
+let proactiveScreen = initialProactiveTask === "create" ? "create" : initialProactiveTask === "history" ? "history" : initialProactiveTask ? "detail" : "home";
 let selectedProactiveTaskId = proactiveScreen === "detail" ? initialProactiveTask : undefined;
 const legacyTaskId = initialQuery.get("task");
 let eventStream;
@@ -95,6 +96,7 @@ function updateUrlState(mode) {
 	else url.searchParams.set("view", activeView);
 	url.searchParams.delete("task");
 	if (activeView === "proactive" && proactiveScreen === "create") url.searchParams.set("proactiveTask", "create");
+	else if (activeView === "proactive" && proactiveScreen === "history") url.searchParams.set("proactiveTask", "history");
 	else if (activeView === "proactive" && proactiveScreen === "detail" && selectedProactiveTaskId !== undefined)
 		url.searchParams.set("proactiveTask", selectedProactiveTaskId);
 	else url.searchParams.delete("proactiveTask");
@@ -128,7 +130,7 @@ function navigateProactive(screen, taskId) {
 	if (screen === "detail") {
 		const task = proactiveTasks.find((item) => item.id === taskId);
 		selectedConversationId = task?.conversationId ?? null;
-	}
+	} else selectedConversationId = null;
 	if (screen === "create") setProactiveRunAtMinimum();
 	renderProactiveTasks();
 	showView("proactive");
@@ -171,71 +173,46 @@ function localTimeZone() {
 
 function renderProactiveTasks() {
 	proactiveTaskList.replaceChildren();
-	const ordered = proactiveTasks.filter((task) => task.state !== "deleted")
+	proactiveHistoryTaskList.replaceChildren();
+	const allTasks = proactiveTasks.filter((task) => task.state !== "deleted")
 		.sort((left, right) => (left.runAt ?? left.createdAt).localeCompare(right.runAt ?? right.createdAt));
-	proactiveNavCount.textContent = ordered.length ? String(ordered.length) : "";
-	proactiveNavCount.hidden = ordered.length === 0;
+	const activeTasks = allTasks.filter(isActiveProactiveTask);
+	proactiveNavCount.textContent = activeTasks.length ? String(activeTasks.length) : "";
+	proactiveNavCount.hidden = activeTasks.length === 0;
 	const create = document.createElement("button");
 	create.type = "button";
 	create.className = "suggestion-card proactive-action-card";
 	create.innerHTML = '<span class="suggestion-icon icon-plan" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg></span><span><strong>添加定时任务</strong><small>安排一次执行、重复计划或持续监控</small></span>';
 	create.addEventListener("click", () => navigateProactive("create"));
 	proactiveTaskList.append(create);
-	for (const task of ordered) {
-		const button = document.createElement("button");
-		button.type = "button";
-		button.className = "suggestion-card proactive-action-card";
-		button.dataset.proactiveTaskId = task.id;
-		button.setAttribute("aria-label", `${task.request}，${task.needsAttention ? "需要处理" : proactiveStateLabels[task.state]}，查看运行记录`);
-		button.title = task.request;
-		if (proactiveScreen === "detail" && selectedProactiveTaskId === task.id) {
-			button.classList.add("is-selected");
-			button.setAttribute("aria-current", "page");
-		}
-		const icon = document.createElement("span");
-		icon.className = `suggestion-icon ${task.kind === "monitoring" ? "icon-search" : "icon-plan"}`;
-		icon.setAttribute("aria-hidden", "true");
-		icon.innerHTML = task.kind === "monitoring"
-			? '<svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4 4"/></svg>'
-			: '<svg viewBox="0 0 20 20"><path d="M5 3h10v14H5zM8 7h4M8 10h4M8 13h2"/></svg>';
-		const copy = document.createElement("span");
-		copy.className = "proactive-action-copy";
-		const title = document.createElement("strong");
-		title.textContent = task.request;
-		const description = document.createElement("small");
-		description.textContent = `${task.needsAttention ? "需要处理" : proactiveStateLabels[task.state]} · ${task.kind === "monitoring" ? "持续监控" : task.cadence ? `每 ${task.cadence.interval} ${cadenceUnitLabels[task.cadence.unit]}` : localDateTimeLabel(task.runAt)}`;
-		copy.append(title, description);
-		button.append(icon, copy);
-		button.addEventListener("click", () => navigateProactive("detail", task.id));
-		const entry = document.createElement("div");
-		entry.className = "proactive-task-entry";
-		const cardRow = document.createElement("div");
-		cardRow.className = "proactive-task-card-row";
-		cardRow.append(button, createProactiveTaskMenu(task));
-		entry.append(cardRow);
-		const controls = createProactiveTaskControls(task);
-		if (controls) entry.append(controls);
-		const feedback = proactiveLifecycleFeedback.get(task.id);
-		if (feedback) {
-			const status = document.createElement("p");
-			status.className = `proactive-action-message${feedback.error ? " is-error" : ""}`;
-			status.setAttribute("role", feedback.error ? "alert" : "status");
-			status.textContent = feedback.message;
-			entry.append(status);
-		}
-		proactiveTaskList.append(entry);
+	const historyButton = document.createElement("button");
+	historyButton.type = "button";
+	historyButton.className = "suggestion-card proactive-action-card";
+	historyButton.innerHTML = '<span class="suggestion-icon icon-think" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 3h12v14H4zM7 7h6M7 10h6M7 13h4"/></svg></span><span><strong>任务执行记录</strong><small>查看所有定时任务的问答历史</small></span>';
+	historyButton.addEventListener("click", () => navigateProactive("history"));
+	proactiveTaskList.append(historyButton);
+	for (const task of activeTasks) proactiveTaskList.append(createProactiveTaskEntry(task, true));
+	if (allTasks.length === 0) {
+		const empty = document.createElement("p");
+		empty.className = "proactive-empty proactive-history-empty";
+		empty.textContent = "还没有定时任务记录。";
+		proactiveHistoryTaskList.append(empty);
+	} else {
+		for (const task of allTasks) proactiveHistoryTaskList.append(createProactiveTaskEntry(task, false));
 	}
 	const home = document.querySelector("#proactive-home-screen");
 	const pageScroll = document.querySelector(".proactive-page-scroll");
 	const createScreen = document.querySelector("#proactive-create-screen");
+	const historyScreen = document.querySelector("#proactive-history-screen");
 	const detailScreen = document.querySelector("#proactive-detail-screen");
 	home.hidden = proactiveScreen !== "home";
 	pageScroll.hidden = proactiveScreen === "detail";
 	createScreen.hidden = proactiveScreen !== "create";
+	historyScreen.hidden = proactiveScreen !== "history";
 	detailScreen.hidden = proactiveScreen !== "detail";
 	if (proactiveScreen !== "detail") return;
 	proactiveTaskDetail.replaceChildren();
-	const task = ordered.find((item) => item.id === selectedProactiveTaskId);
+	const task = allTasks.find((item) => item.id === selectedProactiveTaskId);
 	if (!task) {
 		const loading = document.createElement("p");
 		loading.className = "proactive-history-message";
@@ -244,6 +221,58 @@ function renderProactiveTasks() {
 		return;
 	}
 	void loadProactiveHistory(task, proactiveTaskDetail);
+}
+
+function isActiveProactiveTask(task) {
+	if (task.state === "cancelled") return false;
+	return task.state !== "succeeded" || task.needsAttention === true || task.kind === "monitoring" || task.cadence !== undefined;
+}
+
+function createProactiveTaskEntry(task, showControls) {
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = "suggestion-card proactive-action-card";
+	button.dataset.proactiveTaskId = task.id;
+	button.setAttribute("aria-label", `${task.request}，${task.needsAttention ? "需要处理" : proactiveStateLabels[task.state]}，查看运行记录`);
+	button.title = task.request;
+	if (proactiveScreen === "detail" && selectedProactiveTaskId === task.id) {
+		button.classList.add("is-selected");
+		button.setAttribute("aria-current", "page");
+	}
+	const icon = document.createElement("span");
+	icon.className = `suggestion-icon ${task.kind === "monitoring" ? "icon-search" : "icon-plan"}`;
+	icon.setAttribute("aria-hidden", "true");
+	icon.innerHTML = task.kind === "monitoring"
+		? '<svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4 4"/></svg>'
+		: '<svg viewBox="0 0 20 20"><path d="M5 3h10v14H5zM8 7h4M8 10h4M8 13h2"/></svg>';
+	const copy = document.createElement("span");
+	copy.className = "proactive-action-copy";
+	const title = document.createElement("strong");
+	title.textContent = task.request;
+	const description = document.createElement("small");
+	description.textContent = `${task.needsAttention ? "需要处理" : proactiveStateLabels[task.state]} · ${task.kind === "monitoring" ? "持续监控" : task.cadence ? `每 ${task.cadence.interval} ${cadenceUnitLabels[task.cadence.unit]}` : localDateTimeLabel(task.runAt)}`;
+	copy.append(title, description);
+	button.append(icon, copy);
+	button.addEventListener("click", () => navigateProactive("detail", task.id));
+	const entry = document.createElement("div");
+	entry.className = "proactive-task-entry";
+	const cardRow = document.createElement("div");
+	cardRow.className = "proactive-task-card-row";
+	cardRow.append(button, createProactiveTaskMenu(task));
+	entry.append(cardRow);
+	if (showControls) {
+		const controls = createProactiveTaskControls(task);
+		if (controls) entry.append(controls);
+	}
+	const feedback = proactiveLifecycleFeedback.get(task.id);
+	if (feedback) {
+		const status = document.createElement("p");
+		status.className = `proactive-action-message${feedback.error ? " is-error" : ""}`;
+		status.setAttribute("role", feedback.error ? "alert" : "status");
+		status.textContent = feedback.message;
+		entry.append(status);
+	}
+	return entry;
 }
 
 function createProactiveTaskMenu(task) {
@@ -1354,7 +1383,7 @@ window.addEventListener("popstate", () => {
 	activeView = nextView === "settings" || nextView === "plugins" || nextView === "proactive" ? nextView : "chat";
 	selectedConversationId = query.get("conversation");
 	const task = query.get("proactiveTask");
-	proactiveScreen = task === "create" ? "create" : task ? "detail" : "home";
+	proactiveScreen = task === "create" ? "create" : task === "history" ? "history" : task ? "detail" : "home";
 	selectedProactiveTaskId = proactiveScreen === "detail" ? task : undefined;
 	renderProactiveTasks();
 	showView(activeView, "restore");
@@ -1411,6 +1440,7 @@ setSearchEnabled(searchEnabled);
 setProactiveRunAtMinimum();
 updateCharacterCount();
 updateUrlState("replace");
+renderProactiveTasks();
 showView(activeView, "restore");
 void loadTasks();
 void loadProactiveTasks();

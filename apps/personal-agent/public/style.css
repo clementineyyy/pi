@@ -145,6 +145,10 @@ a { color: inherit; }
 .proactive-action-copy strong { overflow: hidden; color: #44454b; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .proactive-action-copy small { overflow: hidden; color: #73757b; font-size: 11px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
 .proactive-task-entry { display: grid; min-width: 0; gap: 7px; }
+.proactive-task-list > .proactive-task-entry { grid-column: 1 / -1; }
+.proactive-history-screen { text-align: left; }
+.proactive-history-screen .proactive-subview-header { margin-top: 18px; }
+.proactive-history-empty { grid-column: 1 / -1; padding: 18px 0; }
 .proactive-task-card-row { position: relative; min-width: 0; }
 .proactive-task-card-row .proactive-action-card { width: 100%; padding-right: 54px; }
 .proactive-task-menu { position: absolute; z-index: 6; top: 50%; right: 8px; transform: translateY(-50%); }

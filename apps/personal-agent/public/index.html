@@ -94,6 +94,11 @@
 								<div id="proactive-task-list" class="suggestion-grid proactive-task-list" aria-label="定时任务操作" aria-live="polite"><p class="proactive-empty">正在加载…</p></div>
 								<p id="proactive-load-message" class="proactive-form-message" role="status" aria-live="polite"></p>
 							</div>
+							<section id="proactive-history-screen" class="proactive-subview proactive-history-screen" aria-labelledby="proactive-history-title" hidden>
+								<button class="back-to-chat proactive-back" type="button" data-proactive-screen="home">返回定时任务</button>
+								<header class="proactive-subview-header"><p class="eyebrow">HISTORY</p><h1 id="proactive-history-title">任务执行记录</h1><p>查看所有已安排任务的问答记录。</p></header>
+								<div id="proactive-history-task-list" class="suggestion-grid proactive-task-list" aria-label="全部定时任务" aria-live="polite"></div>
+							</section>
 							<section id="proactive-create-screen" class="proactive-subview" aria-labelledby="proactive-create-title" hidden>
 								<button class="back-to-chat proactive-back" type="button" data-proactive-screen="home">返回定时任务</button>
 								<header class="proactive-subview-header"><p class="eyebrow">SCHEDULE</p><h1 id="proactive-create-title">添加定时任务</h1><p>安排定时任务，或创建持续监控任务。云端会持久保存任务状态。</p></header>
