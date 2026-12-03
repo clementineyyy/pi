@@ -18,6 +18,8 @@ const proactiveCadenceHelp = document.querySelector("#proactive-cadence-help");
 const proactiveQuietPeriodInput = document.querySelector("#proactive-quiet-period");
 const proactiveTaskList = document.querySelector("#proactive-task-list");
 const proactiveTaskDetail = document.querySelector("#proactive-task-detail");
+const proactiveComposerSlot = document.querySelector("#proactive-composer-slot");
+const taskComposerDock = document.querySelector(".chat-view .composer-dock");
 const proactiveNavCount = document.querySelector("#proactive-nav-count");
 const proactiveLoadMessage = document.querySelector("#proactive-load-message");
 const proactiveFormMessage = document.querySelector("#proactive-form-message");
@@ -53,6 +55,7 @@ let proactiveEventStream;
 let proactivePollTimer;
 let proactiveListRefreshing = false;
 let proactiveSubmissionSending = false;
+let proactiveHistoryLoadSequence = 0;
 const proactiveLifecyclePending = new Set();
 const proactiveLifecycleFeedback = new Map();
 const pendingProactiveSubmissionKey = "pi.personal-agent.pending-proactive-submission";
@@ -78,7 +81,6 @@ if (pendingProactiveSubmission) {
 const stateLabels = { queued: "已接收", running: "处理中", succeeded: "已完成", failed: "未完成" };
 const proactiveStateLabels = { scheduled: "待执行", queued: "已接收", running: "处理中", succeeded: "已完成", failed: "未完成", paused: "已暂停", cancelled: "已取消", deleted: "已删除" };
 const cadenceUnitLabels = { hours: "小时", days: "天", weeks: "周", months: "个月", years: "年" };
-const occurrenceStateLabels = { scheduled: "待执行", queued: "已接收", running: "执行中", succeeded: "已完成", failed: "失败", cancelled: "已取消", canceled: "已取消", skipped: "已跳过" };
 
 function setConnection(connected, message) {
 	for (const status of document.querySelectorAll(".connection-indicator")) {
@@ -106,6 +108,8 @@ function updateUrlState(mode) {
 function showView(name, historyMode = "push") {
 	activeView = name;
 	for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
+	if (name === "proactive" && proactiveScreen === "detail") proactiveComposerSlot.append(taskComposerDock);
+	else views.chat.append(taskComposerDock);
 	for (const button of document.querySelectorAll("[data-view]")) {
 		const active = button.dataset.view === name;
 		button.classList.toggle("is-active", active);
@@ -121,6 +125,10 @@ function showView(name, historyMode = "push") {
 function navigateProactive(screen, taskId) {
 	proactiveScreen = screen;
 	selectedProactiveTaskId = screen === "detail" ? taskId : undefined;
+	if (screen === "detail") {
+		const task = proactiveTasks.find((item) => item.id === taskId);
+		selectedConversationId = task?.conversationId ?? null;
+	}
 	if (screen === "create") setProactiveRunAtMinimum();
 	renderProactiveTasks();
 	showView("proactive");
@@ -163,7 +171,8 @@ function localTimeZone() {
 
 function renderProactiveTasks() {
 	proactiveTaskList.replaceChildren();
-	const ordered = [...proactiveTasks].sort((left, right) => (left.runAt ?? left.createdAt).localeCompare(right.runAt ?? right.createdAt));
+	const ordered = proactiveTasks.filter((task) => task.state !== "deleted")
+		.sort((left, right) => (left.runAt ?? left.createdAt).localeCompare(right.runAt ?? right.createdAt));
 	proactiveNavCount.textContent = ordered.length ? String(ordered.length) : "";
 	proactiveNavCount.hidden = ordered.length === 0;
 	const create = document.createElement("button");
@@ -176,6 +185,7 @@ function renderProactiveTasks() {
 		const button = document.createElement("button");
 		button.type = "button";
 		button.className = "suggestion-card proactive-action-card";
+		button.dataset.proactiveTaskId = task.id;
 		button.setAttribute("aria-label", `${task.request}，${task.needsAttention ? "需要处理" : proactiveStateLabels[task.state]}，查看运行记录`);
 		button.title = task.request;
 		if (proactiveScreen === "detail" && selectedProactiveTaskId === task.id) {
@@ -197,12 +207,27 @@ function renderProactiveTasks() {
 		copy.append(title, description);
 		button.append(icon, copy);
 		button.addEventListener("click", () => navigateProactive("detail", task.id));
-		proactiveTaskList.append(button);
+		const entry = document.createElement("div");
+		entry.className = "proactive-task-entry";
+		entry.append(button);
+		const controls = createProactiveTaskControls(task);
+		if (controls) entry.append(controls);
+		const feedback = proactiveLifecycleFeedback.get(task.id);
+		if (feedback) {
+			const status = document.createElement("p");
+			status.className = `proactive-action-message${feedback.error ? " is-error" : ""}`;
+			status.setAttribute("role", feedback.error ? "alert" : "status");
+			status.textContent = feedback.message;
+			entry.append(status);
+		}
+		proactiveTaskList.append(entry);
 	}
 	const home = document.querySelector("#proactive-home-screen");
+	const pageScroll = document.querySelector(".proactive-page-scroll");
 	const createScreen = document.querySelector("#proactive-create-screen");
 	const detailScreen = document.querySelector("#proactive-detail-screen");
 	home.hidden = proactiveScreen !== "home";
+	pageScroll.hidden = proactiveScreen === "detail";
 	createScreen.hidden = proactiveScreen !== "create";
 	detailScreen.hidden = proactiveScreen !== "detail";
 	if (proactiveScreen !== "detail") return;
@@ -215,126 +240,7 @@ function renderProactiveTasks() {
 		proactiveTaskDetail.append(loading);
 		return;
 	}
-	const title = document.createElement("h1");
-	title.id = "proactive-detail-title";
-	title.className = "proactive-detail-title";
-	title.textContent = task.request;
-	proactiveTaskDetail.append(title, createProactiveTaskCard(task));
-}
-
-function createProactiveTaskCard(task) {
-		const card = document.createElement("article");
-		card.className = "proactive-task-card proactive-detail-card";
-		const heading = document.createElement("div");
-		heading.className = "proactive-task-heading";
-		const request = document.createElement("p");
-		request.className = "proactive-task-request";
-		request.textContent = task.kind === "monitoring" ? "持续监控任务" : "定时任务";
-		const state = document.createElement("span");
-		state.className = "proactive-task-state";
-		state.dataset.state = task.state;
-		state.textContent = task.needsAttention ? "需要处理" : proactiveStateLabels[task.state];
-		state.setAttribute("role", "status");
-		heading.append(request, state);
-		const schedule = document.createElement("p");
-		schedule.className = "proactive-task-schedule";
-		const cadence = task.cadence
-			? ` · 每 ${task.cadence.interval} ${cadenceUnitLabels[task.cadence.unit]} · ${task.timeZone || localTimeZone()}`
-			: "";
-		schedule.textContent = task.kind === "monitoring"
-			? `${task.mode === "research" ? "公开网页搜索" : "普通对话"} · 持续监控来源事件`
-			: `${task.mode === "research" ? "公开网页搜索" : "普通对话"} · ${dateLabel(task.runAt)} 执行${cadence}`;
-		if (task.state === "paused" && task.pausedUntil)
-			schedule.textContent += ` · 暂停至 ${localDateTimeLabel(task.pausedUntil)}`;
-		card.append(heading, schedule);
-		if (task.state === "succeeded" && task.summary) {
-			const result = document.createElement("p");
-			result.className = "proactive-task-result";
-			result.textContent = task.summary;
-			card.append(result);
-		}
-		if (task.state === "failed" && task.failure) {
-			const failure = document.createElement("p");
-			failure.className = "proactive-task-failure";
-			failure.textContent = task.failure;
-			card.append(failure);
-		}
-		if (task.needsAttention && task.failure) {
-			const attention = document.createElement("p");
-			attention.className = "proactive-task-failure";
-			attention.textContent = `需要处理：${task.failure}`;
-			card.append(attention);
-		}
-		if ((task.pendingNotificationCount ?? 0) > 0) {
-			const pending = document.createElement("p");
-			pending.className = "proactive-notification-pending";
-			pending.textContent = `${task.pendingNotificationCount} 条更新将在静默期结束后合并通知。`;
-			card.append(pending);
-		}
-		if (task.notifications?.length) {
-			const notifications = document.createElement("ul");
-			notifications.className = "proactive-notification-list";
-			for (const notification of [...task.notifications].reverse()) {
-				const item = document.createElement("li");
-				const time = document.createElement("time");
-				time.dateTime = notification.createdAt;
-				time.textContent = dateLabel(notification.createdAt);
-				const summary = document.createElement("p");
-				summary.textContent = notification.summary;
-				item.append(time, summary);
-				notifications.append(item);
-			}
-			card.append(notifications);
-		}
-		if (task.sources?.length) {
-			const sources = document.createElement("ul");
-			sources.className = "proactive-task-sources";
-			for (const source of task.sources) {
-				const item = document.createElement("li");
-				const link = document.createElement("a");
-				const safeUrl = sourceUrl(source.url);
-				link.textContent = source.title || source.url;
-				if (safeUrl) {
-					link.href = safeUrl;
-					link.target = "_blank";
-					link.rel = "noopener noreferrer";
-				} else {
-					link.className = "source-link-invalid";
-				}
-				item.append(link);
-				sources.append(item);
-			}
-			card.append(sources);
-		}
-		const history = document.createElement("section");
-		history.className = "proactive-detail-history";
-		const historyTitle = document.createElement("h2");
-		historyTitle.textContent = "运行记录";
-		const historyContent = document.createElement("div");
-		historyContent.className = "proactive-history-content";
-		history.append(historyTitle, historyContent);
-		void loadProactiveHistory(task.id, historyContent);
-		card.append(history);
-		const controls = createProactiveTaskControls(task);
-		if (controls) card.append(controls);
-		const feedback = proactiveLifecycleFeedback.get(task.id);
-		if (feedback) {
-			const status = document.createElement("p");
-			status.className = `proactive-action-message${feedback.error ? " is-error" : ""}`;
-			status.setAttribute("role", feedback.error ? "alert" : "status");
-			status.setAttribute("aria-live", feedback.error ? "assertive" : "polite");
-			status.textContent = feedback.message;
-			card.append(status);
-		}
-		if (task.conversationId) {
-			const open = document.createElement("button");
-			open.type = "button";
-			open.className = "proactive-task-open";
-			open.textContent = "查看对话";
-			open.addEventListener("click", () => openConversation(task.conversationId));
-			card.append(open);
-		}
-		return card;
+	void loadProactiveHistory(task, proactiveTaskDetail);
 }
 
 function createProactiveTaskControls(task) {
@@ -426,7 +332,9 @@ async function performProactiveLifecycleAction(task, action, resumeAt, occurrenc
 	}
 }
 
-async function loadProactiveHistory(taskId, content) {
+async function loadProactiveHistory(task, content) {
+	const taskId = task.id;
+	const loadSequence = ++proactiveHistoryLoadSequence;
 	content.replaceChildren();
 	const loading = document.createElement("p");
 	loading.className = "proactive-history-message";
@@ -439,8 +347,14 @@ async function loadProactiveHistory(taskId, content) {
 		}));
 		if (!Array.isArray(history) || !history.every(isProactiveOccurrence))
 			throw new Error("服务返回的运行记录格式无效。");
-		renderProactiveHistory(content, history);
+		if (loadSequence !== proactiveHistoryLoadSequence || proactiveScreen !== "detail" || selectedProactiveTaskId !== taskId) return;
+		renderProactiveHistory(content, history, task);
+		requestAnimationFrame(() => {
+			if (proactiveScreen === "detail" && selectedProactiveTaskId === taskId)
+				conversationScroll.scrollTop = conversationScroll.scrollHeight;
+		});
 	} catch (error) {
+		if (loadSequence !== proactiveHistoryLoadSequence || proactiveScreen !== "detail" || selectedProactiveTaskId !== taskId) return;
 		const message = document.createElement("p");
 		message.className = "proactive-history-message proactive-history-error";
 		message.setAttribute("role", "status");
@@ -469,69 +383,57 @@ function isProactiveOccurrence(value) {
 		(value.conversationId === undefined || typeof value.conversationId === "string");
 }
 
-function renderProactiveHistory(content, history) {
+function renderProactiveHistory(content, history, task) {
 	content.replaceChildren();
-	if (history.length === 0) {
-		const empty = document.createElement("p");
-		empty.className = "proactive-history-message";
-		empty.textContent = "还没有运行记录";
-		content.append(empty);
-		return;
-	}
 	const messages = document.createElement("div");
 	messages.className = "proactive-history-messages";
-	for (const occurrence of history) {
-		const userMessage = createMessage("user", "", "proactive-history-message-row", occurrence.scheduledAt);
-		const request = document.createElement("div");
-		request.className = "message-text";
-		request.textContent = proactiveTasks.find((task) => task.id === selectedProactiveTaskId)?.request || "定时任务";
-		userMessage.body.replaceChildren(request, messageTimestamp(occurrence.scheduledAt));
-		messages.append(userMessage.row);
-		const assistantMessage = createMessage("assistant", "", "proactive-history-message-row");
-		const state = document.createElement("p");
-		state.className = "proactive-history-state";
-		state.textContent = occurrenceStateLabels[occurrence.state] || occurrence.state;
-		assistantMessage.body.append(state);
-		if (occurrence.summary) {
-			const result = document.createElement("p");
-			result.className = "message-text assistant-answer";
-			result.textContent = occurrence.summary;
-			assistantMessage.body.append(result);
-		}
-		if (occurrence.failure) {
-			const failure = document.createElement("p");
-			failure.className = "message-text proactive-task-failure";
-			failure.textContent = occurrence.failure;
-			assistantMessage.body.append(failure);
-		}
-		for (const source of occurrence.sources) {
-			const safeUrl = sourceUrl(source.url);
-			const link = document.createElement("a");
-			link.textContent = source.title || source.url;
-			if (safeUrl) {
-				link.href = safeUrl;
-				link.target = "_blank";
-				link.rel = "noopener noreferrer";
-			} else {
-				link.className = "source-link-invalid";
-			}
-			const source = document.createElement("p");
-			source.className = "proactive-history-source";
-			source.append(link);
-			assistantMessage.body.append(source);
-		}
-		assistantMessage.body.append(messageTimestamp(occurrence.completedAt || occurrence.startedAt || occurrence.scheduledAt));
-		if (occurrence.conversationId) {
-			const open = document.createElement("button");
-			open.type = "button";
-			open.className = "proactive-task-open";
-			open.textContent = "查看对话";
-			open.addEventListener("click", () => openConversation(occurrence.conversationId));
-			assistantMessage.body.append(open);
-		}
-		messages.append(assistantMessage.row);
-	}
 	content.append(messages);
+	if (history.length === 0) {
+		const userMessage = createMessage("user", task.request, "", task.createdAt);
+		const assistantMessage = createMessage("assistant", task.state === "scheduled"
+			? `已安排，将于 ${task.runAt ? localDateTimeLabel(task.runAt) : "计划时间"} 执行。`
+			: `当前状态：${proactiveStateLabels[task.state]}。`, "", task.updatedAt);
+		messages.append(userMessage.row, assistantMessage.row);
+	} else {
+		for (const occurrence of history) {
+			const userMessage = createMessage("user", task.request, "", occurrence.scheduledAt);
+			const assistantMessage = createMessage("assistant", "");
+			if (occurrence.summary) {
+				const result = document.createElement("div");
+				result.className = "message-text assistant-answer";
+				result.textContent = occurrence.summary;
+				assistantMessage.body.append(result);
+			}
+			if (occurrence.failure) {
+				const failure = document.createElement("div");
+				failure.className = "message-text proactive-task-failure";
+				failure.textContent = occurrence.failure;
+				assistantMessage.body.append(failure);
+			}
+			for (const source of occurrence.sources) {
+				const safeUrl = sourceUrl(source.url);
+				const link = document.createElement("a");
+				link.textContent = source.title || source.url;
+				if (safeUrl) {
+					link.href = safeUrl;
+					link.target = "_blank";
+					link.rel = "noopener noreferrer";
+				} else {
+					link.className = "source-link-invalid";
+				}
+				const sourceLine = document.createElement("p");
+				sourceLine.className = "proactive-history-source";
+				sourceLine.append(link);
+				assistantMessage.body.append(sourceLine);
+			}
+			assistantMessage.body.append(messageTimestamp(occurrence.completedAt || occurrence.startedAt || occurrence.scheduledAt));
+			messages.append(userMessage.row, assistantMessage.row);
+		}
+	}
+	for (const notification of task.notifications ?? [])
+		messages.append(createMessage("assistant", notification.summary, "", notification.createdAt).row);
+	if ((task.pendingNotificationCount ?? 0) > 0)
+		messages.append(createMessage("assistant", `${task.pendingNotificationCount} 条更新将在静默期结束后合并通知。`, "", task.updatedAt).row);
 }
 
 function isProactiveTask(value) {
@@ -570,6 +472,7 @@ function updateProactiveTask(updated) {
 	else proactiveTasks[index] = updated;
 	if (pendingProactiveSubmission?.requestId === updated.id) clearPendingProactiveSubmission();
 	renderProactiveTasks();
+	renderHistory();
 }
 
 function replaceProactiveTasks(snapshot) {
@@ -584,6 +487,7 @@ function replaceProactiveTasks(snapshot) {
 	});
 	proactiveTasks = [...latestTasks, ...proactiveTasks.filter((task) => !snapshotIds.has(task.id))];
 	proactiveLoadMessage.textContent = "";
+	renderHistory();
 	if (pendingProactiveSubmission && proactiveTasks.some((task) => task.id === pendingProactiveSubmission.requestId))
 		clearPendingProactiveSubmission();
 	renderProactiveTasks();
@@ -729,7 +633,7 @@ async function sendProactiveSubmission() {
 		updateProactiveTask(task);
 		proactiveForm.reset();
 		setProactiveFormDisabled(false);
-		navigateProactive("detail", task.id);
+		navigateProactive("home");
 	} catch {
 		scheduleProactiveSubmissionRetry();
 	} finally {
@@ -740,7 +644,8 @@ async function sendProactiveSubmission() {
 
 function conversations() {
 	const grouped = new Map();
-	for (const task of [...tasks].sort((left, right) => left.createdAt.localeCompare(right.createdAt))) {
+	const proactiveConversationIds = new Set(proactiveTasks.map((task) => task.conversationId).filter((id) => id !== undefined));
+	for (const task of [...tasks].filter((item) => !proactiveConversationIds.has(item.conversationId)).sort((left, right) => left.createdAt.localeCompare(right.createdAt))) {
 		const id = task.conversationId || task.id;
 		const conversation = grouped.get(id) ?? { id, turns: [] };
 		conversation.turns.push(task);
@@ -1233,10 +1138,15 @@ async function sendPendingSubmission() {
 		if (!isResearchTask(task)) throw new Error("服务未返回有效任务，正在使用相同请求编号重试。");
 		clearPendingSubmission();
 		selectedConversationId = task.conversationId;
-		updateUrlState("push");
+		const continuingFromProactiveHistory = activeView === "proactive" && proactiveScreen === "detail";
+		if (continuingFromProactiveHistory) {
+			proactiveScreen = "home";
+			selectedProactiveTaskId = undefined;
+			openConversation(task.conversationId);
+		} else updateUrlState("push");
 		updateTask(task);
 		if (requestInput.value.trim() === submission.request) requestInput.value = "";
-		connectConversationStream(task.conversationId);
+		if (!continuingFromProactiveHistory) connectConversationStream(task.conversationId);
 		formMessage.textContent = task.mode === "research" ? "已发送，pi 将调用公开网页搜索插件。" : "已发送给 pi。";
 	} catch (error) {
 		setConnection(false, "消息待重试");

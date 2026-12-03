@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { startPersonalAgentServer } from "../src/server/server.ts";
+import type { ProactiveTask } from "../src/shared/contracts.ts";
 import { findChromium, startChromium, type ChromiumPage } from "./chromium.ts";
 
 const chromium = findChromium();
@@ -89,16 +90,26 @@ test(
 			runAt.dispatchEvent(new Event("input", { bubbles: true }));
 		})()`);
 		await browser.click("#proactive-submit");
-		await browser.waitFor(`document.querySelector('.proactive-detail-card [data-state="scheduled"]') !== null`);
-		assert.equal(await browser.evaluate<string>(`document.querySelector("#proactive-detail-title")?.textContent`), request);
-		await browser.waitFor(`new URL(location.href).searchParams.get("proactiveTask") !== "create"`);
+		await browser.waitFor(`document.querySelector("#proactive-home-screen:not([hidden])") !== null`);
+		await browser.waitFor(`new URL(location.href).searchParams.has("proactiveTask") === false`);
+		await browser.waitFor(`!document.querySelector("#task-list")?.textContent.includes("正在加载")`);
+		assert.equal(await browser.evaluate<boolean>(`[...document.querySelectorAll("#proactive-task-list .proactive-action-card")].some((button) => button.textContent.includes(${JSON.stringify(request)}))`), true);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#task-list")?.textContent.includes(${JSON.stringify(request)}) ?? false`), false);
+		const tasks = await fetch(`${origin}/api/proactive-tasks`).then((response) => response.json()) as ProactiveTask[];
+		const task = tasks.find((item) => item.request === request);
+		assert.ok(task);
+		await browser.evaluate(`(() => [...document.querySelectorAll("#proactive-task-list .proactive-action-card")]
+			.find((button) => button.textContent.includes(${JSON.stringify(request)})).click())()`);
+		await browser.waitFor(`document.querySelector("#proactive-detail-screen:not([hidden])") !== null`);
 
 		// Advance the injected clock after the UI has accepted and displayed the future local time.
 		simulatedNow = executionAt + 1;
-		await browser.waitFor(`document.querySelector('.proactive-detail-card [data-state="succeeded"]') !== null`, 30_000);
-		await browser.waitFor(`document.querySelector(".proactive-detail-card .proactive-task-result")?.textContent === "Scheduled work completed."`);
+		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Scheduled work completed.")`, 30_000);
 		assert.equal(model.callCount(), 1, "the scheduled occurrence should invoke the model once");
-		assert.equal(await browser.evaluate<string>(`document.querySelector(".proactive-detail-card .proactive-task-result")?.textContent`), "Scheduled work completed.");
+		assert.equal(await browser.evaluate<string>(`[...document.querySelectorAll("#proactive-task-detail .message-assistant .message-text")].map((item) => item.textContent).find((value) => value === "Scheduled work completed.")`), "Scheduled work completed.");
+		await browser.navigate(`${origin}/?view=proactive&conversation=${encodeURIComponent(task.conversationId ?? "")}&proactiveTask=${encodeURIComponent(task.id)}`);
+		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Scheduled work completed.")`);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-detail-screen")?.hidden === false && document.querySelector(".proactive-page-scroll")?.hidden === true`), true);
 	},
 );
 

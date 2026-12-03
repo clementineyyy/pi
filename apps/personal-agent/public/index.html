@@ -115,12 +115,14 @@
 									<div class="proactive-create-actions"><button class="back-to-chat" type="button" data-proactive-screen="home">取消</button><button class="proactive-submit" id="proactive-submit" type="submit">安排任务</button></div>
 								</form>
 							</section>
-							<section id="proactive-detail-screen" class="proactive-subview" aria-labelledby="proactive-detail-title" hidden>
-								<button class="back-to-chat proactive-back" type="button" data-proactive-screen="home">返回定时任务</button>
-								<div id="proactive-task-detail" class="proactive-detail-content" aria-live="polite"></div>
-							</section>
 						</div>
 					</div>
+					<section id="proactive-detail-screen" class="proactive-chat-screen" aria-label="定时任务对话记录" hidden>
+						<div class="conversation-scroll proactive-conversation-scroll">
+							<div id="proactive-task-detail" class="conversation-content" aria-live="polite"></div>
+						</div>
+						<div id="proactive-composer-slot"></div>
+					</section>
 				</section>
 
 				<section id="plugins-view" class="view secondary-view" aria-labelledby="plugins-title" hidden>

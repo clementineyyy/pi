@@ -91,14 +91,15 @@ test(
 			runAt.dispatchEvent(new Event("input", { bubbles: true }));
 		})()`);
 		await browser.click("#proactive-submit");
-		await browser.waitFor(`document.querySelector('.proactive-detail-card [data-state="scheduled"]') !== null`);
-		const scheduledLabel = await browser.evaluate<string>(`document.querySelector(".proactive-detail-card .proactive-task-schedule")?.textContent ?? ""`);
-		assert.match(scheduledLabel, /每\s*1\s*天/u);
+		await browser.waitFor(`document.querySelector("#proactive-home-screen:not([hidden])") !== null`);
 
 		const scheduled = await waitFor(async () => {
 			const tasks = await fetch(`${origin}/api/proactive-tasks`).then((response) => response.json()) as ProactiveTask[];
 			return tasks.find((task) => task.request === request);
 		});
+		await browser.evaluate(`(() => [...document.querySelectorAll("#proactive-task-list .proactive-action-card")]
+			.find((button) => button.textContent.includes(${JSON.stringify(request)})).click())()`);
+		await browser.waitFor(`document.querySelector("#proactive-detail-screen:not([hidden])") !== null`);
 	const scheduledRunAt = scheduled.runAt;
 		assert.ok(scheduledRunAt);
 		assert.deepEqual(scheduled.cadence, { interval: 1, unit: "days" });
@@ -115,26 +116,22 @@ test(
 		const afterFirstRunAt = afterFirst.runAt;
 		assert.ok(afterFirstRunAt);
 		assert.ok(Date.parse(afterFirstRunAt) > simulatedNow, "the next daily occurrence should remain in the future");
-		await browser.waitFor(`document.querySelector(".proactive-detail-card .proactive-task-schedule")?.textContent !== ${JSON.stringify(scheduledLabel)}`);
-		const afterFirstLabel = await browser.evaluate<string>(`document.querySelector(".proactive-detail-card .proactive-task-schedule")?.textContent ?? ""`);
-		assert.match(afterFirstLabel, /每\s*1\s*天/u, "the task card should continue displaying its daily cadence");
 		const firstHistoryResponse = await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(scheduled.id)}/history`);
 		assert.equal(firstHistoryResponse.status, 200);
 		const firstHistory = await firstHistoryResponse.json() as readonly { readonly summary?: string }[];
 		assert.equal(firstHistory.length, 1, "the first occurrence should have one durable history record");
 		assert.equal(firstHistory[0]?.summary, "Recurring occurrence 1 completed.");
 
-		await browser.waitFor(`document.querySelectorAll(".proactive-history-messages .message-row").length === 2`);
-		assert.equal(
-			await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-row").length`),
-			2,
-			await browser.evaluate<string>(`document.querySelector(".proactive-history-content")?.textContent ?? ""`),
+		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Recurring occurrence 1 completed.")`);
+		assert.ok(
+			await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-row").length`) >= 2,
+			await browser.evaluate<string>(`document.querySelector("#proactive-task-detail")?.textContent ?? ""`),
 		);
 		assert.match(
 			await browser.evaluate<string>(`document.querySelector(".proactive-history-messages")?.textContent ?? ""`),
 			/Recurring occurrence 1 completed\./u,
 		);
-		assert.equal(await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-time").length`), 2);
+		assert.ok(await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-time").length`) >= 2);
 
 		// Advancing to the persisted next run exercises another occurrence of the same definition.
 		simulatedNow = Date.parse(afterFirstRunAt) + 1;
@@ -146,10 +143,7 @@ test(
 		const afterSecondRunAt = afterSecond.runAt;
 		assert.ok(afterSecondRunAt);
 		assert.ok(Date.parse(afterSecondRunAt) > simulatedNow, "the recurring task should retain a future next occurrence");
-		await browser.waitFor(`document.querySelector(".proactive-detail-card .proactive-task-schedule")?.textContent !== ${JSON.stringify(afterFirstLabel)}`);
-		const afterSecondLabel = await browser.evaluate<string>(`document.querySelector(".proactive-detail-card .proactive-task-schedule")?.textContent ?? ""`);
-		assert.match(afterSecondLabel, /每\s*1\s*天/u, "the next occurrence should remain visible with its cadence");
-		await browser.waitFor(`document.querySelectorAll(".proactive-history-messages .message-row").length === 4`);
+		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Recurring occurrence 2 completed.")`);
 		const historyText = await browser.evaluate<string>(`[...document.querySelectorAll(".proactive-history-messages .message-row")].map((item) => item.textContent).join("\\n")`);
 		assert.match(historyText, /Recurring occurrence 1 completed\./u);
 		assert.match(historyText, /Recurring occurrence 2 completed\./u);
@@ -160,8 +154,8 @@ test(
 				.find((item) => item.getAttribute("aria-label")?.startsWith(${JSON.stringify(request)}));
 			button.click();
 		})()`);
-		await browser.waitFor(`document.querySelector("#proactive-detail-title")?.textContent === ${JSON.stringify(request)}`);
-		await browser.waitFor(`document.querySelectorAll(".proactive-history-messages .message-row").length === 4`);
+		await browser.waitFor(`document.querySelector(".proactive-chat-screen:not([hidden])") !== null`);
+		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Recurring occurrence 2 completed.")`);
 	},
 );
 

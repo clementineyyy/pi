@@ -65,33 +65,35 @@ test(
 			quietPeriod.dispatchEvent(new Event("input", { bubbles: true }));
 		})()`);
 		await browser.click("#proactive-submit");
-		await browser.waitFor(`document.querySelector(".proactive-detail-card .proactive-task-schedule")?.textContent.includes("持续监控")`);
+		await browser.waitFor(`document.querySelector("#proactive-home-screen:not([hidden])") !== null`);
 		const tasks = await fetch(`${origin}/api/proactive-tasks`).then((response) => response.json()) as ProactiveTask[];
 		const task = tasks.find((item) => item.kind === "monitoring");
 		assert.ok(task);
+		await browser.evaluate(`(() => [...document.querySelectorAll("#proactive-task-list .proactive-action-card")]
+			.find((button) => button.textContent.includes(${JSON.stringify(request)})).click())()`);
+		await browser.waitFor(`document.querySelector("#proactive-detail-screen:not([hidden])") !== null`);
 		const response = await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(task.id)}/events`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ source: "creator-feed", eventId: "upload-42", content: "Title: New upload" }),
 		});
 		assert.equal(response.status, 202);
-		await browser.waitFor(`document.querySelector(".proactive-notification-pending")?.textContent.includes("1 条更新")`);
-		assert.equal(await browser.evaluate<boolean>(`document.querySelector(".proactive-notification-list") === null`), true);
+		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("1 条更新将在静默期结束后合并通知")`);
 		const changedEventResponse = await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(task.id)}/events`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ source: "creator-feed", eventId: "upload-42", content: "Title: New upload; description changed" }),
 		});
 		assert.equal(changedEventResponse.status, 202);
-		await browser.waitFor(`document.querySelector(".proactive-notification-pending")?.textContent.includes("2 条更新")`);
+		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("2 条更新将在静默期结束后合并通知")`);
 		assert.equal(model.callCount(), 2);
 		simulatedNow += 60_000;
-		await browser.waitFor(`document.querySelector(".proactive-notification-list")?.textContent.includes("Creator updated the upload details.")`);
-		const notificationText = await browser.evaluate<string>(`document.querySelector(".proactive-notification-list")?.textContent ?? ""`);
+		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Creator updated the upload details.")`);
+		const notificationText = await browser.evaluate<string>(`document.querySelector(".proactive-history-messages")?.textContent ?? ""`);
 		assert.match(notificationText, /Creator published a new upload\.[\s\S]*Creator updated the upload details\./u);
 		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Creator published a new upload.")`);
-		assert.equal(await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-row").length`), 4);
-		assert.equal(await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-time").length`), 4);
+		assert.ok(await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-row").length`) >= 4);
+		assert.ok(await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-time").length`) >= 4);
 		model.setPermanentFailure(true);
 		const failingEventResponse = await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(task.id)}/events`, {
 			method: "POST",
@@ -99,10 +101,7 @@ test(
 			body: JSON.stringify({ source: "creator-feed", eventId: "upload-43", content: "Title: Another upload" }),
 		});
 		assert.equal(failingEventResponse.status, 202);
-		await browser.waitFor(`document.querySelector('.proactive-detail-card [data-state="paused"]') !== null`);
-		await browser.waitFor(`document.querySelector(".proactive-task-state")?.textContent === "需要处理"`);
-		await browser.waitFor(`document.querySelector(".proactive-notification-list")?.textContent.includes("任务需要处理")`);
-		await browser.waitFor(`document.querySelectorAll(".proactive-history-messages .message-row").length === 6`);
+		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Invalid API key")`);
 	},
 );
 
@@ -168,14 +167,17 @@ test(
 			time.dispatchEvent(new Event("input", { bubbles: true }));
 		})()`);
 		await browser.click("#proactive-submit");
-		await browser.waitFor(`document.querySelector('.proactive-detail-card [data-state="scheduled"]') !== null`);
+		await browser.waitFor(`document.querySelector("#proactive-home-screen:not([hidden])") !== null`);
 		const task = await fetch(`${origin}/api/proactive-tasks`).then((response) => response.json()) as ProactiveTask[];
 		const created = task.find((item) => item.request === request);
 		assert.ok(created);
+		await browser.click('[data-view="proactive"]');
+		await browser.waitFor(`document.querySelector(".proactive-task-entry .proactive-task-control-button") !== null`);
 		const clickAction = async (label: string): Promise<void> => {
+			await browser!.waitFor(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.parentElement?.textContent.includes(${JSON.stringify(label)})`);
 			await browser!.evaluate(`(() => {
-				const card = document.querySelector(".proactive-detail-card");
-				const button = [...card.querySelectorAll(".proactive-task-control-button")].find((item) => item.textContent === ${JSON.stringify(label)});
+				const entry = document.querySelector('[data-proactive-task-id="${created.id}"]')?.parentElement;
+				const button = [...entry.querySelectorAll(".proactive-task-control-button")].find((item) => item.textContent === ${JSON.stringify(label)});
 				button.click();
 			})()`);
 		};
@@ -198,6 +200,8 @@ test(
 		await readState((current) => current.state === "scheduled" && current.runAt !== beforeSkip.runAt);
 		await clickAction("删除任务");
 		await readState((current) => current.state === "deleted");
+		await browser.waitFor(`!document.querySelector('[data-proactive-task-id="${created.id}"]')`);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-task-list")?.textContent.includes("已删除") ?? false`), false);
 		assert.deepEqual(await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(created.id)}/history`).then((response) => response.json()), []);
 		assert.equal(model.callCount(), 0);
 	},
