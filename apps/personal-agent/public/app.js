@@ -209,7 +209,10 @@ function renderProactiveTasks() {
 		button.addEventListener("click", () => navigateProactive("detail", task.id));
 		const entry = document.createElement("div");
 		entry.className = "proactive-task-entry";
-		entry.append(button);
+		const cardRow = document.createElement("div");
+		cardRow.className = "proactive-task-card-row";
+		cardRow.append(button, createProactiveTaskMenu(task));
+		entry.append(cardRow);
 		const controls = createProactiveTaskControls(task);
 		if (controls) entry.append(controls);
 		const feedback = proactiveLifecycleFeedback.get(task.id);
@@ -241,6 +244,40 @@ function renderProactiveTasks() {
 		return;
 	}
 	void loadProactiveHistory(task, proactiveTaskDetail);
+}
+
+function createProactiveTaskMenu(task) {
+	const menu = document.createElement("div");
+	menu.className = "proactive-task-menu";
+	const trigger = document.createElement("button");
+	trigger.type = "button";
+	trigger.className = "proactive-task-menu-trigger";
+	trigger.setAttribute("aria-label", `${task.request} 的更多操作`);
+	trigger.setAttribute("aria-haspopup", "menu");
+	trigger.setAttribute("aria-expanded", "false");
+	trigger.title = "更多操作";
+	trigger.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="16" cy="10" r="1"/></svg>';
+	const popup = document.createElement("div");
+	popup.className = "proactive-task-menu-popup";
+	popup.id = `proactive-task-menu-${task.id}`;
+	popup.setAttribute("role", "menu");
+	popup.hidden = true;
+	trigger.setAttribute("aria-controls", popup.id);
+	trigger.addEventListener("click", () => {
+		popup.hidden = !popup.hidden;
+		trigger.setAttribute("aria-expanded", String(!popup.hidden));
+	});
+	const remove = document.createElement("button");
+	remove.type = "button";
+	remove.className = "proactive-task-menu-item";
+	remove.dataset.proactiveAction = "delete";
+	remove.setAttribute("role", "menuitem");
+	remove.textContent = "删除定时任务";
+	remove.disabled = proactiveLifecyclePending.has(task.id);
+	remove.addEventListener("click", () => void performProactiveLifecycleAction(task, "delete"));
+	popup.append(remove);
+	menu.append(trigger, popup);
+	return menu;
 }
 
 function createProactiveTaskControls(task) {
@@ -284,7 +321,6 @@ function createProactiveTaskControls(task) {
 	}
 	if (task.state === "paused")
 		controls.append(createProactiveControlButton("恢复", pending, () => performProactiveLifecycleAction(task, "resume")));
-	controls.append(createProactiveControlButton("删除任务", pending, () => performProactiveLifecycleAction(task, "delete")));
 	return controls;
 }
 
@@ -1305,6 +1341,12 @@ document.addEventListener("click", (event) => {
 		document.querySelector("#plugin-menu").hidden = true;
 		document.querySelector("#plugin-picker").setAttribute("aria-expanded", "false");
 	}
+	if (!event.target.closest(".proactive-task-menu")) {
+		for (const trigger of document.querySelectorAll(".proactive-task-menu-trigger[aria-expanded='true']")) {
+			trigger.setAttribute("aria-expanded", "false");
+			trigger.nextElementSibling.hidden = true;
+		}
+	}
 });
 window.addEventListener("popstate", () => {
 	const query = new URLSearchParams(location.search);
@@ -1354,6 +1396,14 @@ window.addEventListener("keydown", (event) => {
 	if (event.key === "Escape" && !document.querySelector("#plugin-menu").hidden) {
 		document.querySelector("#plugin-menu").hidden = true;
 		document.querySelector("#plugin-picker").setAttribute("aria-expanded", "false");
+	}
+	if (event.key === "Escape") {
+		const trigger = document.querySelector(".proactive-task-menu-trigger[aria-expanded='true']");
+		if (trigger) {
+			trigger.setAttribute("aria-expanded", "false");
+			trigger.nextElementSibling.hidden = true;
+			trigger.focus();
+		}
 	}
 });
 

@@ -179,9 +179,9 @@ test(
 		await browser.click('[data-view="proactive"]');
 		await browser.waitFor(`document.querySelector(".proactive-task-entry .proactive-task-control-button") !== null`);
 		const clickAction = async (label: string): Promise<void> => {
-			await browser!.waitFor(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.parentElement?.textContent.includes(${JSON.stringify(label)})`);
+			await browser!.waitFor(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry")?.textContent.includes(${JSON.stringify(label)})`);
 			await browser!.evaluate(`(() => {
-				const entry = document.querySelector('[data-proactive-task-id="${created.id}"]')?.parentElement;
+				const entry = document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry");
 				const button = [...entry.querySelectorAll(".proactive-task-control-button")].find((item) => item.textContent === ${JSON.stringify(label)});
 				button.click();
 			})()`);
@@ -203,7 +203,9 @@ test(
 		const beforeSkip = await readState(() => true);
 		await clickAction("跳过下一次");
 		await readState((current) => current.state === "scheduled" && current.runAt !== beforeSkip.runAt);
-		await clickAction("删除任务");
+		await browser.evaluate(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry")?.querySelector(".proactive-task-menu-trigger")?.click()`);
+		await browser.waitFor(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry")?.querySelector("[role=menu]:not([hidden])") !== null`);
+		await browser.evaluate(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry")?.querySelector('[data-proactive-action="delete"]')?.click()`);
 		await readState((current) => current.state === "deleted");
 		await browser.waitFor(`!document.querySelector('[data-proactive-task-id="${created.id}"]')`);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-task-list")?.textContent.includes("已删除") ?? false`), false);

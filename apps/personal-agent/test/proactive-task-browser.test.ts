@@ -95,6 +95,13 @@ test(
 		await browser.waitFor(`!document.querySelector("#task-list")?.textContent.includes("正在加载")`);
 		assert.equal(await browser.evaluate<boolean>(`[...document.querySelectorAll("#proactive-task-list .proactive-action-card")].some((button) => button.textContent.includes(${JSON.stringify(request)}))`), true);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#task-list")?.textContent.includes(${JSON.stringify(request)}) ?? false`), false);
+		assert.equal(await browser.evaluate<boolean>(`(() => {
+			const card = [...document.querySelectorAll("#proactive-task-list .proactive-action-card")]
+				.find((button) => button.textContent.includes(${JSON.stringify(request)}));
+			const cardBounds = card.getBoundingClientRect();
+			const menuBounds = card.parentElement.querySelector(".proactive-task-menu-trigger").getBoundingClientRect();
+			return menuBounds.left >= cardBounds.left && menuBounds.right <= cardBounds.right;
+		})()`), true);
 		const tasks = await fetch(`${origin}/api/proactive-tasks`).then((response) => response.json()) as ProactiveTask[];
 		const task = tasks.find((item) => item.request === request);
 		assert.ok(task);
