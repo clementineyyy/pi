@@ -10,6 +10,7 @@
 		"start": "node --env-file-if-exists=.env --experimental-strip-types src/server/main.ts",
 		"companion": "node --env-file-if-exists=.env --experimental-strip-types src/companion/main.ts",
 		"check": "tsc --noEmit -p tsconfig.json",
+		"test:browser": "node --experimental-strip-types --test test/proactive-task-browser.test.ts test/proactive-monitoring-browser.test.ts test/recurring-task-browser.test.ts",
 		"test:live": "node --experimental-strip-types --test test/live-acceptance.test.ts"
 	},
 	"dependencies": {
