@@ -112,6 +112,8 @@ type ProactiveOccurrenceRecord = {
 	failure: string;
 };
 
+type DeletedConversationRecord = { deleted: boolean };
+
 const PersonalAgentTaskMetadata = defineDocFamily<PersonalAgentTaskMetadata, string>({
 	kind: "personal-agent.task",
 	version: 1,
@@ -191,6 +193,15 @@ const ProactiveOccurrenceDocuments = defineDocFamily<ProactiveOccurrenceRecord, 
 		sources: [],
 		failure: "",
 	}),
+	checkpointWhen: () => true,
+});
+
+const DeletedConversationDocuments = defineDocFamily<DeletedConversationRecord, string>({
+	kind: "personal-agent.deleted-conversation",
+	version: 1,
+	family: true,
+	scope: "session",
+	initial: () => ({ deleted: false }),
 	checkpointWhen: () => true,
 });
 
@@ -728,6 +739,7 @@ export class DurableTaskService {
 
 	/** Lists one conversation's tasks in creation order. */
 	async listConversation(conversationId: string): Promise<readonly ResearchTask[]> {
+		if (await this.isConversationDeleted(conversationId)) return [];
 		const conversation = await this.conversation(conversationId);
 		if (!conversation) return [];
 		const entries = await this.scanEntries(conversation);
@@ -753,6 +765,18 @@ export class DurableTaskService {
 		const conversation = await this.conversation(conversationId);
 		if (!conversation) return false;
 		await conversation.abort(BACKGROUND_CONTEXT);
+		return true;
+	}
+
+	/** Hides a conversation and its tasks from all personal-agent APIs after stopping active work. */
+	async deleteConversation(conversationId: string): Promise<boolean> {
+		const conversation = await this.conversation(conversationId);
+		if (!conversation || await this.isConversationDeleted(conversationId)) return false;
+		await conversation.abort(BACKGROUND_CONTEXT);
+		await this.harness.commit(async (tx) => {
+			const deleted = await tx.doc(DeletedConversationDocuments, conversationId, conversationId);
+			deleted.deleted = true;
+		}, BACKGROUND_CONTEXT);
 		return true;
 	}
 
@@ -1231,6 +1255,7 @@ export class DurableTaskService {
 
 	private async findRequest(requestId: string): Promise<{ readonly task: ResearchTask } | undefined> {
 		for (const record of await this.scanConversations()) {
+			if (await this.isConversationDeleted(String(record.id))) continue;
 			const conversation = await this.harness.conversation(record.id, BACKGROUND_CONTEXT);
 			if (!conversation) continue;
 			const submission = await this.harness.commit(
@@ -1244,6 +1269,11 @@ export class DurableTaskService {
 			return task ? { task } : undefined;
 		}
 		return undefined;
+	}
+
+	private async isConversationDeleted(conversationId: string): Promise<boolean> {
+		const deleted = await this.harness.snapshot(DeletedConversationDocuments, conversationId, BACKGROUND_CONTEXT);
+		return deleted?.deleted === true;
 	}
 
 	private async taskFromMetadata(

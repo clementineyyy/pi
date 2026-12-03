@@ -750,6 +750,7 @@ function conversations() {
 }
 
 function renderHistory() {
+	for (const popup of document.querySelectorAll(".conversation-menu-popup")) popup.remove();
 	taskList.replaceChildren();
 	const items = conversations();
 	if (!items.length) {
@@ -773,7 +774,70 @@ function renderHistory() {
 		meta.textContent = latest.state === "queued" || latest.state === "running" ? "处理中" : dateLabel(latest.updatedAt);
 		button.append(meta);
 		button.addEventListener("click", () => openConversation(conversation.id));
-		taskList.append(button);
+		const row = document.createElement("div");
+		row.className = "history-item-row";
+		row.append(button, createConversationMenu(conversation));
+		taskList.append(row);
+	}
+}
+
+function createConversationMenu(conversation) {
+	const menu = document.createElement("div");
+	menu.className = "proactive-task-menu history-item-menu";
+	const trigger = document.createElement("button");
+	trigger.type = "button";
+	trigger.className = "proactive-task-menu-trigger";
+	trigger.setAttribute("aria-label", `${conversation.turns[0].request} 的更多操作`);
+	trigger.setAttribute("aria-haspopup", "menu");
+	trigger.setAttribute("aria-expanded", "false");
+	trigger.title = "更多操作";
+	trigger.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="16" cy="10" r="1"/></svg>';
+	const popup = document.createElement("div");
+	popup.className = "proactive-task-menu-popup conversation-menu-popup";
+	popup.setAttribute("role", "menu");
+	popup.hidden = true;
+	trigger.setAttribute("aria-controls", `conversation-menu-${conversation.id}`);
+	popup.id = `conversation-menu-${conversation.id}`;
+	document.body.append(popup);
+	trigger.addEventListener("click", (event) => {
+		event.stopPropagation();
+		popup.hidden = !popup.hidden;
+		trigger.setAttribute("aria-expanded", String(!popup.hidden));
+		if (!popup.hidden) positionConversationMenuPopup(trigger, popup);
+	});
+	const remove = document.createElement("button");
+	remove.type = "button";
+	remove.className = "proactive-task-menu-item";
+	remove.setAttribute("role", "menuitem");
+	remove.textContent = "永久删除";
+	remove.addEventListener("click", () => void deleteConversation(conversation.id, remove));
+	popup.append(remove);
+	menu.append(trigger);
+	return menu;
+}
+
+function positionConversationMenuPopup(trigger, popup) {
+	const triggerBounds = trigger.getBoundingClientRect();
+	const popupBounds = popup.getBoundingClientRect();
+	const left = triggerBounds.right + 6 + popupBounds.width <= window.innerWidth
+		? triggerBounds.right + 6
+		: triggerBounds.left - popupBounds.width - 6;
+	const top = Math.min(triggerBounds.top, window.innerHeight - popupBounds.height - 8);
+	popup.style.left = `${Math.max(8, left)}px`;
+	popup.style.top = `${Math.max(8, top)}px`;
+}
+
+async function deleteConversation(conversationId, button) {
+	button.disabled = true;
+	try {
+		await readJson(await fetch(`/api/conversations/${encodeURIComponent(conversationId)}`, { method: "DELETE" }));
+		tasks = tasks.filter((task) => (task.conversationId || task.id) !== conversationId);
+		pendingApprovals = pendingApprovals.filter((approval) => approval.conversationId !== conversationId);
+		if (selectedConversationId === conversationId) newConversation("replace");
+		renderHistory();
+	} catch (error) {
+		button.disabled = false;
+		formMessage.textContent = error instanceof Error ? error.message : "无法删除此对话。";
 	}
 }
 

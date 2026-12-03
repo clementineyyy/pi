@@ -329,6 +329,18 @@ async function handleRequest(
 	}
 	const conversationEvents = /^\/api\/conversations\/([^/]+)\/events$/u.exec(url.pathname);
 	const conversationCancel = /^\/api\/conversations\/([^/]+)\/cancel$/u.exec(url.pathname);
+	const conversationDelete = /^\/api\/conversations\/([^/]+)$/u.exec(url.pathname);
+	if (request.method === "DELETE" && conversationDelete) {
+		let id: string;
+		try {
+			id = decodeURIComponent(conversationDelete[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid conversation id." });
+		}
+		return await tasks.deleteConversation(id)
+			? writeJson(response, 200, { deleted: true })
+			: writeJson(response, 404, { error: "Conversation not found." });
+	}
 	if (request.method === "POST" && conversationCancel) {
 		let id: string;
 		try {

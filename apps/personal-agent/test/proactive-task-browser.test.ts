@@ -150,6 +150,42 @@ test(
 		);
 		await browser.click(`#proactive-history-task-list [data-proactive-task-id="${secondTask.id}"]`);
 		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Scheduled work completed.")`);
+
+		// Regression for issue #2: deleting a recent conversation removes every turn and leaves no stale route.
+		const firstTurn = await fetch(`${origin}/api/tasks`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ requestId: randomUUID(), request: "First turn to delete", mode: "chat" }),
+		});
+		assert.equal(firstTurn.status, 202);
+		const createdTurn = await firstTurn.json() as { readonly id: string; readonly conversationId: string };
+		await waitForResearchTask(origin, createdTurn.id, "succeeded");
+		const secondTurn = await fetch(`${origin}/api/tasks`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ requestId: randomUUID(), request: "Second turn to delete", mode: "chat", conversationId: createdTurn.conversationId }),
+		});
+		assert.equal(secondTurn.status, 202);
+		const secondCreatedTurn = await secondTurn.json() as { readonly id: string };
+		await waitForResearchTask(origin, secondCreatedTurn.id, "succeeded");
+		await browser.navigate(origin);
+		await browser.waitFor(`document.querySelector("#task-list")?.textContent.includes("First turn to delete")`);
+		assert.equal(await browser.evaluate<boolean>(`[...document.querySelectorAll("#task-list .history-item")].filter((item) => item.textContent.includes("First turn to delete")).length === 1`), true);
+		await browser.click("#task-list .history-item-menu .proactive-task-menu-trigger");
+		await browser.waitFor(`document.querySelector(".conversation-menu-popup[role=menu]:not([hidden])") !== null`);
+		const popupPosition = await browser.evaluate<{ readonly besideTrigger: boolean; readonly top: number; readonly bottom: number; readonly height: number; readonly position: string; readonly inlineTop: string; readonly trigger: { readonly left: number; readonly right: number } }>(`(() => {
+			const trigger = document.querySelector("#task-list .history-item-menu .proactive-task-menu-trigger").getBoundingClientRect();
+			const popup = document.querySelector(".conversation-menu-popup[role=menu]").getBoundingClientRect();
+			const besideTrigger = popup.left >= trigger.right || popup.right <= trigger.left;
+			const popupElement = document.querySelector(".conversation-menu-popup[role=menu]");
+			return { besideTrigger, top: popup.top, bottom: popup.bottom, height: window.innerHeight, position: getComputedStyle(popupElement).position, inlineTop: popupElement.style.top, trigger: { left: trigger.left, right: trigger.right } };
+		})()`);
+		assert.equal(popupPosition.besideTrigger && popupPosition.top >= 0 && popupPosition.bottom <= popupPosition.height, true, JSON.stringify(popupPosition));
+		await browser.click(".conversation-menu-popup [role=menuitem]");
+		await browser.waitFor(`!document.querySelector("#task-list")?.textContent.includes("First turn to delete")`);
+		assert.equal(new URL(await browser.evaluate<string>("location.href")).searchParams.has("conversation"), false);
+		const remainingTasks = await fetch(`${origin}/api/tasks`).then((response) => response.json()) as readonly { readonly conversationId: string }[];
+		assert.equal(remainingTasks.some((item) => item.conversationId === createdTurn.conversationId), false);
 	},
 );
 
@@ -215,6 +251,16 @@ async function waitForTaskState(origin: string, id: string, state: ProactiveTask
 	const deadline = Date.now() + 30_000;
 	while (Date.now() < deadline) {
 		const task = await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(id)}`).then((response) => response.json()) as ProactiveTask;
+		if (task.state === state) return;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	throw new Error(`Timed out waiting for task ${id} to enter state ${state}.`);
+}
+
+async function waitForResearchTask(origin: string, id: string, state: "succeeded"): Promise<void> {
+	const deadline = Date.now() + 30_000;
+	while (Date.now() < deadline) {
+		const task = await fetch(`${origin}/api/tasks/${encodeURIComponent(id)}`).then((response) => response.json()) as { readonly state: string };
 		if (task.state === state) return;
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
