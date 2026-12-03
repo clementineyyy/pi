@@ -134,6 +134,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      - name: Build workspace packages
+        run: npm run build
+
       - name: Check personal agent
         run: npm run check --workspace=pi-personal-agent
 
