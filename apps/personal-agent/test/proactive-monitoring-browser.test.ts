@@ -177,12 +177,26 @@ test(
 		const created = task.find((item) => item.request === request);
 		assert.ok(created);
 		await browser.click('[data-view="proactive"]');
-		await browser.waitFor(`document.querySelector(".proactive-task-entry .proactive-task-control-button") !== null`);
+		await browser.waitFor(`document.querySelector(".proactive-task-entry .proactive-task-menu-trigger") !== null`);
 		const clickAction = async (label: string): Promise<void> => {
 			await browser!.waitFor(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry")?.textContent.includes(${JSON.stringify(label)})`);
 			await browser!.evaluate(`(() => {
 				const entry = document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry");
-				const button = [...entry.querySelectorAll(".proactive-task-control-button")].find((item) => item.textContent === ${JSON.stringify(label)});
+				entry.querySelector(".proactive-task-menu-trigger").click();
+			})()`);
+			if (label === "暂停" || label === "跳过下一次") {
+				await browser!.evaluate(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry")?.querySelector(".proactive-task-submenu")?.dispatchEvent(new PointerEvent("pointerenter"))`);
+				await browser!.waitFor(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry")?.querySelector(".proactive-task-submenu-panel:not([hidden])") !== null`);
+			}
+			if (label === "暂停") {
+				assert.equal(await browser!.evaluate<boolean>(`[...document.querySelectorAll('[data-proactive-task-id="${created.id}"] ~ .proactive-task-menu .proactive-task-menu-item')]
+					.every((button) => getComputedStyle(button).color === "rgb(0, 0, 0)")`), true);
+				assert.equal(await browser!.evaluate<string>(`getComputedStyle(document.querySelector('[data-proactive-task-id="${created.id}"]')
+					?.closest(".proactive-task-entry").querySelector(".proactive-pause-until")).color`), "rgb(0, 0, 0)");
+			}
+			await browser!.evaluate(`(() => {
+				const entry = document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry");
+				const button = [...entry.querySelectorAll(".proactive-task-menu-item")].find((item) => item.textContent === ${JSON.stringify(label)});
 				button.click();
 			})()`);
 		};
@@ -198,7 +212,7 @@ test(
 		};
 		await clickAction("暂停");
 		await readState((current) => current.state === "paused");
-		await clickAction("恢复");
+		await clickAction("恢复任务");
 		await readState((current) => current.state === "scheduled");
 		const beforeSkip = await readState(() => true);
 		await clickAction("跳过下一次");

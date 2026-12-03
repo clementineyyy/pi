@@ -123,6 +123,11 @@ test(
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-task-list")?.textContent.includes(${JSON.stringify(request)}) ?? false`), false);
 		await browser.click("#proactive-task-list .proactive-action-card:nth-child(2)");
 		await browser.waitFor(`new URL(location.href).searchParams.get("proactiveTask") === "history"`);
+		assert.equal(await browser.evaluate<boolean>(`(() => {
+			const banner = document.querySelector("#proactive-view .topbar").getBoundingClientRect();
+			const history = document.querySelector("#proactive-history-screen").getBoundingClientRect();
+			return history.top >= banner.bottom && history.top - banner.bottom < 130;
+		})()`), true);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-task-list")?.textContent.includes(${JSON.stringify(request)}) ?? false`), true);
 		await browser.click(`#proactive-history-task-list [data-proactive-task-id="${task.id}"]`);
 		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Scheduled work completed.")`);

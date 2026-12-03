@@ -191,22 +191,24 @@ function renderProactiveTasks() {
 	historyButton.innerHTML = '<span class="suggestion-icon icon-think" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 3h12v14H4zM7 7h6M7 10h6M7 13h4"/></svg></span><span><strong>任务执行记录</strong><small>查看所有定时任务的问答历史</small></span>';
 	historyButton.addEventListener("click", () => navigateProactive("history"));
 	proactiveTaskList.append(historyButton);
-	for (const task of activeTasks) proactiveTaskList.append(createProactiveTaskEntry(task, true));
+	for (const task of activeTasks) proactiveTaskList.append(createProactiveTaskEntry(task));
 	if (allTasks.length === 0) {
 		const empty = document.createElement("p");
 		empty.className = "proactive-empty proactive-history-empty";
 		empty.textContent = "还没有定时任务记录。";
 		proactiveHistoryTaskList.append(empty);
 	} else {
-		for (const task of allTasks) proactiveHistoryTaskList.append(createProactiveTaskEntry(task, false));
+		for (const task of allTasks) proactiveHistoryTaskList.append(createProactiveTaskEntry(task));
 	}
 	const home = document.querySelector("#proactive-home-screen");
 	const pageScroll = document.querySelector(".proactive-page-scroll");
+	const pageContent = document.querySelector(".proactive-page-content");
 	const createScreen = document.querySelector("#proactive-create-screen");
 	const historyScreen = document.querySelector("#proactive-history-screen");
 	const detailScreen = document.querySelector("#proactive-detail-screen");
 	home.hidden = proactiveScreen !== "home";
 	pageScroll.hidden = proactiveScreen === "detail";
+	pageContent.classList.toggle("is-history", proactiveScreen === "history");
 	createScreen.hidden = proactiveScreen !== "create";
 	historyScreen.hidden = proactiveScreen !== "history";
 	detailScreen.hidden = proactiveScreen !== "detail";
@@ -228,7 +230,7 @@ function isActiveProactiveTask(task) {
 	return task.state !== "succeeded" || task.needsAttention === true || task.kind === "monitoring" || task.cadence !== undefined;
 }
 
-function createProactiveTaskEntry(task, showControls) {
+function createProactiveTaskEntry(task) {
 	const button = document.createElement("button");
 	button.type = "button";
 	button.className = "suggestion-card proactive-action-card";
@@ -260,10 +262,6 @@ function createProactiveTaskEntry(task, showControls) {
 	cardRow.className = "proactive-task-card-row";
 	cardRow.append(button, createProactiveTaskMenu(task));
 	entry.append(cardRow);
-	if (showControls) {
-		const controls = createProactiveTaskControls(task);
-		if (controls) entry.append(controls);
-	}
 	const feedback = proactiveLifecycleFeedback.get(task.id);
 	if (feedback) {
 		const status = document.createElement("p");
@@ -296,9 +294,78 @@ function createProactiveTaskMenu(task) {
 		popup.hidden = !popup.hidden;
 		trigger.setAttribute("aria-expanded", String(!popup.hidden));
 	});
+	const pending = proactiveLifecyclePending.has(task.id);
+	if (task.state === "scheduled") {
+		const submenu = document.createElement("div");
+		submenu.className = "proactive-task-submenu";
+		const pauseTrigger = document.createElement("button");
+		pauseTrigger.type = "button";
+		pauseTrigger.className = "proactive-task-menu-item proactive-task-submenu-trigger";
+		pauseTrigger.setAttribute("role", "menuitem");
+		pauseTrigger.setAttribute("aria-haspopup", "true");
+		pauseTrigger.setAttribute("aria-expanded", "false");
+		pauseTrigger.textContent = "暂停任务";
+		const panel = document.createElement("div");
+		panel.className = "proactive-task-submenu-panel";
+		panel.setAttribute("role", "group");
+		panel.hidden = true;
+		pauseTrigger.setAttribute("aria-controls", `proactive-task-pause-${task.id}`);
+		panel.id = `proactive-task-pause-${task.id}`;
+		const pauseLabel = document.createElement("label");
+		pauseLabel.className = "proactive-pause-until";
+		pauseLabel.textContent = "暂停到（留空则手动恢复）";
+		const pauseUntil = document.createElement("input");
+		pauseUntil.type = "datetime-local";
+		pauseUntil.min = localDateTimeInputValue(new Date().toISOString());
+		pauseUntil.disabled = pending;
+		pauseLabel.append(pauseUntil);
+		const actions = document.createElement("div");
+		actions.className = "proactive-task-submenu-actions";
+		const pause = createProactiveMenuAction("暂停", pending, () => {
+			const resumeAt = pauseUntil.value ? new Date(pauseUntil.value) : undefined;
+			if (resumeAt && (!Number.isFinite(resumeAt.getTime()) || resumeAt.getTime() <= Date.now())) {
+				pauseUntil.setCustomValidity("请选择未来的恢复时间。");
+				pauseUntil.reportValidity();
+				return;
+			}
+			pauseUntil.setCustomValidity("");
+			return performProactiveLifecycleAction(task, "pause", resumeAt?.toISOString());
+		}, "pause");
+		const skip = createProactiveMenuAction("跳过下一次", pending || !task.nextOccurrenceId, () =>
+			performProactiveLifecycleAction(task, "cancel-occurrence", undefined, task.nextOccurrenceId), "skip");
+		if (!task.nextOccurrenceId) skip.title = "当前没有可跳过的计划执行";
+		actions.append(pause, skip);
+		panel.append(pauseLabel, actions);
+		const showPanel = () => {
+			panel.hidden = false;
+			pauseTrigger.setAttribute("aria-expanded", "true");
+		};
+		const hidePanel = () => {
+			panel.hidden = true;
+			pauseTrigger.setAttribute("aria-expanded", "false");
+		};
+		submenu.addEventListener("pointerenter", showPanel);
+		submenu.addEventListener("pointerleave", () => {
+			if (!submenu.contains(document.activeElement)) hidePanel();
+		});
+		submenu.addEventListener("focusin", showPanel);
+		submenu.addEventListener("focusout", (event) => {
+			if (!submenu.contains(event.relatedTarget)) hidePanel();
+		});
+		pauseTrigger.addEventListener("click", showPanel);
+		submenu.append(pauseTrigger, panel);
+		popup.append(submenu);
+	} else if (task.state === "paused") {
+		popup.append(createProactiveMenuAction("恢复任务", pending, () => performProactiveLifecycleAction(task, "resume"), "resume"));
+	} else if (task.state === "queued" || task.state === "running") {
+		const cancel = createProactiveMenuAction("取消当前执行", pending || !task.nextOccurrenceId, () =>
+			performProactiveLifecycleAction(task, "cancel-occurrence", undefined, task.nextOccurrenceId), "cancel");
+		if (!task.nextOccurrenceId) cancel.title = "当前没有可取消的执行";
+		popup.append(cancel);
+	}
 	const remove = document.createElement("button");
 	remove.type = "button";
-	remove.className = "proactive-task-menu-item";
+	remove.className = "proactive-task-menu-item is-destructive";
 	remove.dataset.proactiveAction = "delete";
 	remove.setAttribute("role", "menuitem");
 	remove.textContent = "删除定时任务";
@@ -309,54 +376,12 @@ function createProactiveTaskMenu(task) {
 	return menu;
 }
 
-function createProactiveTaskControls(task) {
-	if (!(task.state === "scheduled" || task.state === "queued" || task.state === "running" || task.state === "paused"))
-		return undefined;
-	const controls = document.createElement("div");
-	controls.className = "proactive-task-controls";
-	const pending = proactiveLifecyclePending.has(task.id);
-	if (task.state === "scheduled") {
-		const pauseLabel = document.createElement("label");
-		pauseLabel.className = "proactive-pause-until";
-		pauseLabel.textContent = "暂停到（留空则手动恢复）";
-		const pauseUntil = document.createElement("input");
-		pauseUntil.type = "datetime-local";
-		pauseUntil.min = localDateTimeInputValue(new Date().toISOString());
-		pauseUntil.disabled = pending;
-		pauseLabel.append(pauseUntil);
-		controls.append(pauseLabel);
-		const pause = createProactiveControlButton("暂停", pending, () => {
-			const resumeAt = pauseUntil.value ? new Date(pauseUntil.value) : undefined;
-			if (resumeAt && (!Number.isFinite(resumeAt.getTime()) || resumeAt.getTime() <= Date.now())) {
-				pauseUntil.setCustomValidity("请选择未来的恢复时间。");
-				pauseUntil.reportValidity();
-				return;
-			}
-			pauseUntil.setCustomValidity("");
-			return performProactiveLifecycleAction(task, "pause", resumeAt?.toISOString());
-		});
-		const skip = createProactiveControlButton("跳过下一次", pending, () =>
-			performProactiveLifecycleAction(task, "cancel-occurrence", undefined, task.nextOccurrenceId));
-		skip.disabled = pending || !task.nextOccurrenceId;
-		if (!task.nextOccurrenceId) skip.title = "当前没有可跳过的计划执行";
-		controls.append(pause, skip);
-	}
-	if (task.state === "queued" || task.state === "running") {
-		const cancel = createProactiveControlButton("取消当前执行", pending, () =>
-			performProactiveLifecycleAction(task, "cancel-occurrence", undefined, task.nextOccurrenceId));
-		cancel.disabled = pending || !task.nextOccurrenceId;
-		if (!task.nextOccurrenceId) cancel.title = "当前没有可取消的执行";
-		controls.append(cancel);
-	}
-	if (task.state === "paused")
-		controls.append(createProactiveControlButton("恢复", pending, () => performProactiveLifecycleAction(task, "resume")));
-	return controls;
-}
-
-function createProactiveControlButton(label, disabled, action) {
+function createProactiveMenuAction(label, disabled, action, actionName) {
 	const button = document.createElement("button");
 	button.type = "button";
-	button.className = "proactive-task-control-button";
+	button.className = "proactive-task-menu-item";
+	button.setAttribute("role", "menuitem");
+	if (actionName) button.dataset.proactiveAction = actionName;
 	button.textContent = label;
 	button.disabled = disabled;
 	button.addEventListener("click", () => void action());
