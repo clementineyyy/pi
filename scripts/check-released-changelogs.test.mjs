@@ -41,6 +41,14 @@ test("passes when new entries are under [Unreleased]", (t) => {
 	assert.match(result.stdout, /match v1\.0\.0/);
 });
 
+test("passes when the repository has no release tags yet", (t) => {
+	const root = releasedRepository(t);
+	execFileSync("git", ["tag", "-d", "v1.0.0"], { cwd: root, stdio: "ignore" });
+	const result = check(root);
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /No release tag found; skipping released changelog comparison/);
+});
+
 // Entries of PR #11975, merged after v1.5.1, landed under [1.5.1].
 test("fails when an entry was added to a released section, naming the section", (t) => {
 	const root = releasedRepository(t);
