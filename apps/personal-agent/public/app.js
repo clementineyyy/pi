@@ -177,6 +177,8 @@ function renderProactiveTasks() {
 	const allTasks = proactiveTasks.filter((task) => task.state !== "deleted")
 		.sort((left, right) => (left.runAt ?? left.createdAt).localeCompare(right.runAt ?? right.createdAt));
 	const activeTasks = allTasks.filter(isActiveProactiveTask);
+	const completedTasks = allTasks.filter((task) => task.state === "succeeded")
+		.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 	proactiveNavCount.textContent = activeTasks.length ? String(activeTasks.length) : "";
 	proactiveNavCount.hidden = activeTasks.length === 0;
 	const create = document.createElement("button");
@@ -192,13 +194,13 @@ function renderProactiveTasks() {
 	historyButton.addEventListener("click", () => navigateProactive("history"));
 	proactiveTaskList.append(historyButton);
 	for (const task of activeTasks) proactiveTaskList.append(createProactiveTaskEntry(task));
-	if (allTasks.length === 0) {
+	if (completedTasks.length === 0) {
 		const empty = document.createElement("p");
 		empty.className = "proactive-empty proactive-history-empty";
-		empty.textContent = "还没有定时任务记录。";
+		empty.textContent = "还没有已完成的定时任务。";
 		proactiveHistoryTaskList.append(empty);
 	} else {
-		for (const task of allTasks) proactiveHistoryTaskList.append(createProactiveTaskEntry(task));
+		for (const task of completedTasks) proactiveHistoryTaskList.append(createProactiveTaskEntry(task));
 	}
 	const home = document.querySelector("#proactive-home-screen");
 	const pageScroll = document.querySelector(".proactive-page-scroll");

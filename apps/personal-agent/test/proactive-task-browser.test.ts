@@ -1,6 +1,7 @@
 // Real-browser acceptance for scheduling and completing a proactive personal-agent task (issue #2).
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -117,9 +118,18 @@ test(
 		await browser.navigate(`${origin}/?view=proactive&conversation=${encodeURIComponent(task.conversationId ?? "")}&proactiveTask=${encodeURIComponent(task.id)}`);
 		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Scheduled work completed.")`);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-detail-screen")?.hidden === false && document.querySelector(".proactive-page-scroll")?.hidden === true`), true);
+		const secondRequest = "A second completed scheduled task.";
+		const secondRunAt = new Date(simulatedNow + 300_000).toISOString();
+		const secondResponse = await fetch(`${origin}/api/proactive-tasks`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify({ requestId: randomUUID(), request: secondRequest, mode: "chat", runAt: secondRunAt, timeZone: "UTC" }),
+		});
+		assert.equal(secondResponse.status, 202);
+		const secondTask = await secondResponse.json() as ProactiveTask;
 		await browser.navigate(`${origin}/?view=proactive`);
 		await browser.waitFor(`document.querySelector("#proactive-home-screen:not([hidden])") !== null`);
-		await browser.waitFor(`!document.querySelector("#proactive-task-list")?.textContent.includes("正在加载")`);
+		await browser.waitFor(`document.querySelector("#proactive-task-list")?.textContent.includes(${JSON.stringify(secondRequest)})`);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-task-list")?.textContent.includes(${JSON.stringify(request)}) ?? false`), false);
 		await browser.click("#proactive-task-list .proactive-action-card:nth-child(2)");
 		await browser.waitFor(`new URL(location.href).searchParams.get("proactiveTask") === "history"`);
@@ -129,7 +139,16 @@ test(
 			return history.top >= banner.bottom && history.top - banner.bottom < 130;
 		})()`), true);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-task-list")?.textContent.includes(${JSON.stringify(request)}) ?? false`), true);
-		await browser.click(`#proactive-history-task-list [data-proactive-task-id="${task.id}"]`);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-task-list")?.textContent.includes(${JSON.stringify(secondRequest)}) ?? false`), false);
+		simulatedNow = Date.parse(secondRunAt) + 1;
+		await waitForTaskState(origin, secondTask.id, "succeeded");
+		await browser.waitFor(`document.querySelector("#proactive-history-task-list")?.textContent.includes(${JSON.stringify(secondRequest)})`);
+		assert.deepEqual(
+			await browser.evaluate<string[]>(`[...document.querySelectorAll("#proactive-history-task-list [data-proactive-task-id]")].map((item) => item.dataset.proactiveTaskId)`),
+			[secondTask.id, task.id],
+			"completed tasks should appear newest first",
+		);
+		await browser.click(`#proactive-history-task-list [data-proactive-task-id="${secondTask.id}"]`);
 		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Scheduled work completed.")`);
 	},
 );
@@ -190,4 +209,14 @@ async function closeServer(server: Server): Promise<void> {
 	await new Promise<void>((resolve, reject) => {
 		server.close((error) => (error ? reject(error) : resolve()));
 	});
+}
+
+async function waitForTaskState(origin: string, id: string, state: ProactiveTask["state"]): Promise<void> {
+	const deadline = Date.now() + 30_000;
+	while (Date.now() < deadline) {
+		const task = await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(id)}`).then((response) => response.json()) as ProactiveTask;
+		if (task.state === state) return;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	throw new Error(`Timed out waiting for task ${id} to enter state ${state}.`);
 }
