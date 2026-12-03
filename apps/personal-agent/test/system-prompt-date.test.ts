@@ -1,0 +1,117 @@
+// Verifies the system instructions sent by the durable task path to the model.
+
+import assert from "node:assert/strict";
+import { createServer, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { startPersonalAgentServer } from "../src/server/server.ts";
+
+test("sends runtime date and time in chat system instructions", { timeout: 20_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-date-prompt-"));
+	let resolveModelRequest: (body: string) => void = () => {};
+	const modelRequest = new Promise<string>((resolve) => {
+		resolveModelRequest = resolve;
+	});
+	const endpoint = createServer((request, response) => {
+		void (async () => {
+			if (request.method !== "POST" || request.url !== "/chat/completions") {
+				response.writeHead(404).end();
+				return;
+			}
+			let body = "";
+			for await (const chunk of request) body += chunk.toString();
+			resolveModelRequest(body);
+			writeCompletion(response);
+		})();
+	});
+	await listen(endpoint);
+
+	const address = endpoint.address() as AddressInfo;
+	const server = await startPersonalAgentServer({
+		port: 0,
+		env: {
+			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
+			AGENT_MODEL_ID: "date-prompt-test-model",
+			AGENT_MODEL_API_KEY: "date-prompt-test-key",
+			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+		},
+	});
+	t.after(async () => {
+		await server.close();
+		await close(endpoint);
+		await rm(directory, { recursive: true, force: true });
+	});
+
+	const submission = await fetch(`http://${server.host}:${server.port}/api/tasks`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ requestId: "date-prompt-test", request: "今天日期？", mode: "chat" }),
+	});
+	assert.equal(submission.status, 202);
+	const body = await modelRequest;
+	const payload = JSON.parse(body) as {
+		readonly messages: readonly { readonly role: string; readonly content: string | null }[];
+	};
+	const systemMessage = payload.messages.find((message) => message.role === "system");
+	assert.ok(systemMessage?.content);
+	const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	const now = new Date();
+	const currentDate = new Intl.DateTimeFormat("en-CA", {
+		timeZone,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).format(now);
+	const currentTime = new Intl.DateTimeFormat("en-US", {
+		timeZone,
+		dateStyle: "full",
+		timeStyle: "long",
+	}).format(now);
+	assert.ok(systemMessage.content.includes(`Current date: ${currentDate}.`));
+	assert.ok(systemMessage.content.includes(`Current date and time: ${currentTime} (${timeZone}).`));
+	assert.ok(systemMessage.content.includes("answer from this runtime context rather than model training knowledge"));
+});
+
+function writeCompletion(response: ServerResponse): void {
+	response.writeHead(200, {
+		"Content-Type": "text/event-stream",
+		"Cache-Control": "no-cache",
+		Connection: "keep-alive",
+	});
+	response.write(`data: ${JSON.stringify({
+		id: "chatcmpl-personal-agent-date-prompt",
+		object: "chat.completion.chunk",
+		created: 0,
+		model: "date-prompt-test-model",
+		choices: [{ index: 0, delta: { role: "assistant", content: "Date context captured." }, finish_reason: null }],
+	})}\n\n`);
+	response.write(`data: ${JSON.stringify({
+		id: "chatcmpl-personal-agent-date-prompt",
+		object: "chat.completion.chunk",
+		created: 0,
+		model: "date-prompt-test-model",
+		choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+	})}\n\n`);
+	response.end("data: [DONE]\n\n");
+}
+
+async function listen(server: Server): Promise<void> {
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => {
+			server.off("error", reject);
+			resolve();
+		});
+	});
+}
+
+async function close(server: Server): Promise<void> {
+	if (!server.listening) return;
+	await new Promise<void>((resolve, reject) => {
+		server.close((error) => (error ? reject(error) : resolve()));
+		server.closeAllConnections();
+	});
+}
