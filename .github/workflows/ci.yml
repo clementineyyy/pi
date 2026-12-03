@@ -140,6 +140,12 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      - name: Hydrate the pinned model catalog
+        run: node scripts/update-model-catalog-pin.mjs --hydrate
+
+      - name: Build
+        run: npm run build:offline
+
       - name: Check personal agent
         run: npm run check --workspace=pi-personal-agent
 
