@@ -63,7 +63,7 @@ test(
 		const origin = `http://${service.host}:${service.port}`;
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
-		await browser.waitFor(`document.querySelector("#proactive-task-list")?.textContent !== "正在加载…"`);
+		await browser.waitFor(`document.querySelector("#proactive-task-list .proactive-action-card") !== null`);
 		await browser.click('[data-view="proactive"]');
 
 		const request = "Check my daily priorities and summarize the result.";

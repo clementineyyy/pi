@@ -49,7 +49,7 @@ test(
 		const origin = `http://${service.host}:${service.port}`;
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
-		await browser.waitFor(`document.querySelector("#proactive-task-list")?.textContent !== "正在加载…"`);
+		await browser.waitFor(`document.querySelector("#proactive-task-list .proactive-action-card") !== null`);
 		await browser.click('[data-view="proactive"]');
 		await browser.click("#proactive-task-list .proactive-action-card:first-child");
 		const request = "Watch the creator feed for new uploads.";
@@ -145,7 +145,7 @@ test(
 		const origin = `http://${service.host}:${service.port}`;
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
-		await browser.waitFor(`document.querySelector("#proactive-task-list")?.textContent !== "正在加载…"`);
+		await browser.waitFor(`document.querySelector("#proactive-task-list .proactive-action-card") !== null`);
 		await browser.click('[data-view="proactive"]');
 		await browser.click("#proactive-task-list .proactive-action-card:first-child");
 		const request = "Check my recurring priorities.";
