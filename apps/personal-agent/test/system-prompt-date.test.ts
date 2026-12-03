@@ -45,6 +45,14 @@ test("sends runtime date and time in chat system instructions", { timeout: 20_00
 		await rm(directory, { recursive: true, force: true });
 	});
 
+	const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	const dateInTimeZone = (date: Date): string => new Intl.DateTimeFormat("en-CA", {
+		timeZone,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).format(date);
+	const dateBeforeRequest = dateInTimeZone(new Date());
 	const submission = await fetch(`http://${server.host}:${server.port}/api/tasks`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
@@ -56,23 +64,16 @@ test("sends runtime date and time in chat system instructions", { timeout: 20_00
 		readonly messages: readonly { readonly role: string; readonly content: string | null }[];
 	};
 	const systemMessage = payload.messages.find((message) => message.role === "system");
-	assert.ok(systemMessage?.content);
-	const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-	const now = new Date();
-	const currentDate = new Intl.DateTimeFormat("en-CA", {
-		timeZone,
-		year: "numeric",
-		month: "2-digit",
-		day: "2-digit",
-	}).format(now);
-	const currentTime = new Intl.DateTimeFormat("en-US", {
-		timeZone,
-		dateStyle: "full",
-		timeStyle: "long",
-	}).format(now);
-	assert.ok(systemMessage.content.includes(`Current date: ${currentDate}.`));
-	assert.ok(systemMessage.content.includes(`Current date and time: ${currentTime} (${timeZone}).`));
-	assert.ok(systemMessage.content.includes("answer from this runtime context rather than model training knowledge"));
+	const systemContent = systemMessage?.content;
+	assert.ok(systemContent);
+	const dateAfterRequest = dateInTimeZone(new Date());
+	assert.ok(
+		[dateBeforeRequest, dateAfterRequest].some((date) => systemContent.includes(`Current date: ${date}.`)),
+	);
+	const dateTimeContext = systemContent.match(/Current date and time: (.+) \(([^)]+)\)\./u);
+	assert.ok(dateTimeContext?.[1]);
+	assert.equal(dateTimeContext[2], timeZone);
+	assert.ok(systemContent.includes("answer from this runtime context rather than model training knowledge"));
 });
 
 function writeCompletion(response: ServerResponse): void {

@@ -1,6 +1,5 @@
 // Adapts one configured MCP public search tool to pi's agent tool interface.
 
-import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { defineExtension, defineTool, type Extension, type ToolRegistration } from "@earendil-works/pi-durable";
 import { unsafe } from "@earendil-works/pi-schema";
 import {
@@ -35,49 +34,6 @@ export function readMcpSearchConfiguration(env: NodeJS.ProcessEnv = process.env)
 		...(token ? { token } : {}),
 		...(keyless ? { keyless } : {}),
 		...(toolName ? { toolName } : {}),
-	};
-}
-
-/** Creates an agent tool backed by a real configured MCP search server. */
-export async function createMcpPublicSearchTool(
-	configuration: McpSearchConfiguration,
-	onSources: (sources: readonly TaskSource[]) => Promise<void>,
-	onInvoked: () => void,
-	onFailure: (error: unknown) => void,
-): Promise<AgentTool<Record<string, unknown>, { sources: readonly TaskSource[] }>> {
-	const endpoint = new URL(configuration.url);
-	if (endpoint.protocol !== "https:" && endpoint.protocol !== "http:")
-		throw new Error("AGENT_SEARCH_MCP_URL must use HTTP or HTTPS.");
-	const search = await withClient(configuration, async (client) =>
-		selectTool(await client.listTools(), configuration.toolName),
-	);
-	return {
-		name: "public_web_search",
-		label: "Search public web",
-		description:
-			"Search current public web information relevant to the user's request. Use this for factual research. Do not use it to access private accounts.",
-		parameters: unsafe<Record<string, unknown>>(normalizeMcpInputSchema(search.inputSchema)),
-		executionMode: "sequential",
-		execute: async (_toolCallId, args, signal): Promise<AgentToolResult<{ sources: readonly TaskSource[] }>> => {
-			if (signal?.aborted) throw signal.reason;
-			onInvoked();
-			try {
-				return await withClient(configuration, async (client) => {
-					const result = await client.callTool(search.name, searchArguments(args), { signal });
-					if (result.isError) throw new Error(readMcpText(result) || "The configured public search tool failed.");
-					const sources = extractTaskSources(result);
-					await onSources(sources);
-					const text = readMcpText(result);
-					return {
-						content: [{ type: "text", text: text || JSON.stringify(result.structuredContent ?? result).slice(0, 24_000) }],
-						details: { sources },
-					};
-				});
-			} catch (error) {
-				onFailure(error);
-				throw error;
-			}
-		},
 	};
 }
 

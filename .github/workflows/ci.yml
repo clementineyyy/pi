@@ -137,6 +137,9 @@ jobs:
       - name: Check personal agent
         run: npm run check --workspace=pi-personal-agent
 
+      - name: Test personal-agent unit flows
+        run: npm run test:unit --workspace=pi-personal-agent
+
       - name: Locate Chromium
         run: |
           browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)"
