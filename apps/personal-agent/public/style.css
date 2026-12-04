@@ -235,6 +235,19 @@ a { color: inherit; }
 .message-body { min-width: 0; }
 .message-text { color: #303136; font-size: 14px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 .assistant-answer { color: #28292d; }
+.assistant-answer > :first-child { margin-top: 0; }
+.assistant-answer > :last-child { margin-bottom: 0; }
+.assistant-answer h1, .assistant-answer h2, .assistant-answer h3, .assistant-answer h4, .assistant-answer h5, .assistant-answer h6 { margin: 1.1em 0 .45em; color: #25262b; line-height: 1.4; }
+.assistant-answer h1 { font-size: 1.45em; }
+.assistant-answer h2 { font-size: 1.3em; }
+.assistant-answer h3, .assistant-answer h4, .assistant-answer h5, .assistant-answer h6 { font-size: 1.12em; }
+.assistant-answer p, .assistant-answer ul, .assistant-answer ol, .assistant-answer blockquote, .assistant-answer pre { margin: .65em 0; }
+.assistant-answer ul, .assistant-answer ol { padding-left: 1.6em; }
+.assistant-answer blockquote { padding-left: 1em; border-left: 3px solid #dedbf4; color: #65666d; }
+.assistant-answer pre { overflow-x: auto; padding: 12px 14px; border: 1px solid #e9e8ed; border-radius: 9px; background: #f7f7f9; white-space: pre; }
+.assistant-answer pre code, .assistant-answer :not(pre) > code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.assistant-answer :not(pre) > code { padding: .12em .35em; border-radius: 4px; background: #f0eff4; }
+.assistant-answer a { color: #5e50bd; text-decoration: underline; text-underline-offset: 2px; }
 .assistant-avatar { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 10px; background: var(--accent); color: #fff; }
 .assistant-avatar svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
 .tool-use { display: inline-flex; min-height: 38px; align-items: center; gap: 8px; margin-bottom: 12px; padding: 5px 10px 5px 6px; border: 1px solid #e5e5e9; border-radius: 10px; background: #fff; }
