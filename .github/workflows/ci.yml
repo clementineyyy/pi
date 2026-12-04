@@ -29,8 +29,11 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      - name: Hydrate the pinned model catalog
+        run: node scripts/update-model-catalog-pin.mjs --hydrate
+
       - name: Build
-        run: npm run build
+        run: npm run build:offline
 
       # Previews are published for main, release tags and PRs from branches of this repo only (see preview-packages.yml).
       - name: Pack preview packages
@@ -52,11 +55,15 @@ jobs:
       - name: Check
         run: npm run check
 
-      # The checkout has no tags; the released changelog sections are compared with the newest release tag.
+      # The checkout has no tags; compare released changelog sections when a release tag exists.
       - name: Fetch the newest release tag
         run: |
           tag=$(git ls-remote --tags --sort=-v:refname origin 'v*.*.*' | grep -v '\^{}' | head -1 | sed 's#.*refs/tags/##')
-          git fetch --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+          if [ -n "$tag" ]; then
+            git fetch --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+          else
+            echo "No release tag found; skipping released changelog comparison."
+          fi
 
       - name: Check released changelog sections
         run: npm run check:released-changelogs
@@ -94,8 +101,11 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      - name: Hydrate the pinned model catalog
+        run: node scripts/update-model-catalog-pin.mjs --hydrate
+
       - name: Build
-        run: npm run build
+        run: npm run build:offline
 
       - name: Build the pi-env daemon
         if: matrix.name == 'other'
@@ -133,6 +143,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --ignore-scripts
+
+      - name: Hydrate the pinned model catalog
+        run: node scripts/update-model-catalog-pin.mjs --hydrate
+
+      - name: Build
+        run: npm run build:offline
 
       - name: Check personal agent
         run: npm run check --workspace=pi-personal-agent

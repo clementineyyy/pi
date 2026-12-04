@@ -49,7 +49,7 @@ test(
 		const origin = `http://${service.host}:${service.port}`;
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
-		await browser.waitFor(`document.querySelector("#proactive-task-list")?.textContent !== "正在加载…"`);
+		await browser.waitFor(`document.querySelector("#proactive-task-list .proactive-action-card") !== null`);
 		await browser.click('[data-view="proactive"]');
 		await browser.click("#proactive-task-list .proactive-action-card:first-child");
 		const request = "Watch the creator feed for new uploads.";
@@ -145,7 +145,7 @@ test(
 		const origin = `http://${service.host}:${service.port}`;
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
-		await browser.waitFor(`document.querySelector("#proactive-task-list")?.textContent !== "正在加载…"`);
+		await browser.waitFor(`document.querySelector("#proactive-task-list .proactive-action-card") !== null`);
 		await browser.click('[data-view="proactive"]');
 		await browser.click("#proactive-task-list .proactive-action-card:first-child");
 		const request = "Check my recurring priorities.";
@@ -217,6 +217,8 @@ test(
 		const beforeSkip = await readState(() => true);
 		await clickAction("跳过下一次");
 		await readState((current) => current.state === "scheduled" && current.runAt !== beforeSkip.runAt);
+		await browser.waitFor(`document.querySelector('[data-proactive-task-id="${created.id}"]')
+			?.closest(".proactive-task-entry")?.textContent.includes("任务状态已更新。")`);
 		await browser.evaluate(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry")?.querySelector(".proactive-task-menu-trigger")?.click()`);
 		await browser.waitFor(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry")?.querySelector("[role=menu]:not([hidden])") !== null`);
 		await browser.evaluate(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry")?.querySelector('[data-proactive-action="delete"]')?.click()`);
