@@ -40,6 +40,17 @@ $installDirectory = Join-Path $env:ProgramData "pi-personal-agent"
 $appDirectory = Join-Path $installDirectory "app"
 $stateDirectory = Join-Path $installDirectory "state"
 New-Item -ItemType Directory -Path $appDirectory, $stateDirectory -Force | Out-Null
+$serviceUser = $credential.UserName
+$serviceUserSid = ([Security.Principal.NTAccount]::new($serviceUser)).Translate([Security.Principal.SecurityIdentifier]).Value
+$installAcl = @(
+	"*S-1-5-18:(OI)(CI)F",
+	"*S-1-5-32-544:(OI)(CI)F",
+	"*$($serviceUserSid):(OI)(CI)F"
+)
+& icacls.exe $installDirectory /inheritance:r /grant:r $installAcl /C | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Could not set the companion installation directory ACL." }
+& icacls.exe (Join-Path $installDirectory "*") /reset /T /C | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Could not reset permissions on existing companion files." }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\src\companion\main.ts") -Destination $appDirectory -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\src\companion\processes.ts") -Destination $appDirectory -Force
 $serviceSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\src\companion\windows-service.cs") -Raw
@@ -59,9 +70,6 @@ $config = @(
 ) -join "`n"
 $configPath = Join-Path $installDirectory "companion.config"
 [IO.File]::WriteAllText($configPath, $config, [Text.UTF8Encoding]::new($false))
-$serviceUser = $credential.UserName
-& icacls.exe $installDirectory /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "$($serviceUser):(OI)(CI)F" /T /C | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "Could not restrict the companion installation directory ACL." }
 New-Service -Name "PiPersonalAgentCompanion" -DisplayName "pi Personal Agent PC Companion" -Description "Runs cloud-authorized PowerShell commands for the owner." -BinaryPathName "`"$serviceExecutable`"" -Credential $credential -StartupType Automatic | Out-Null
 try {
 	Start-Service -Name "PiPersonalAgentCompanion"

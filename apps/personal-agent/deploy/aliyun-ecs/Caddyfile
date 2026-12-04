@@ -1,10 +1,19 @@
 {$AGENT_DOMAIN} {
-	basic_auth {
-		{$AGENT_BASIC_AUTH_USER} {$AGENT_BASIC_AUTH_HASH}
+	@companion path /api/companion/*
+	handle @companion {
+		reverse_proxy personal-agent:4317 {
+			header_up X-Personal-Agent-Proxy-Token {$AGENT_PROXY_TOKEN}
+		}
 	}
 
-	reverse_proxy personal-agent:4317 {
-		header_up -Authorization
-		header_up X-Personal-Agent-Proxy-Token {$AGENT_PROXY_TOKEN}
+	handle {
+		basic_auth {
+			{$AGENT_BASIC_AUTH_USER} {$AGENT_BASIC_AUTH_HASH}
+		}
+
+		reverse_proxy personal-agent:4317 {
+			header_up -Authorization
+			header_up X-Personal-Agent-Proxy-Token {$AGENT_PROXY_TOKEN}
+		}
 	}
 }
