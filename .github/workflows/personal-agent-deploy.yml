@@ -17,15 +17,22 @@ jobs:
     runs-on: [self-hosted, Linux, X64, personal-agent-deploy]
     timeout-minutes: 45
     steps:
+      - name: Record deployment start
+        id: deployment-start
+        shell: bash
+        run: echo "unix=$(date +%s)" >> "$GITHUB_OUTPUT"
+
       - name: Check out pushed commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Sync source and rebuild the service
+      - name: Sync source
+        id: sync
         shell: bash
         run: |
           set -Eeuo pipefail
+          started=$SECONDS
           rsync -a --delete \
             --exclude='/.git/' \
             --include='**/.env.example' \
@@ -34,9 +41,27 @@ jobs:
             --exclude='/.personal-agent-data/' \
             --exclude='/apps/personal-agent/deploy/aliyun-ecs/.env' \
             "$GITHUB_WORKSPACE/" /srv/personal-agent/app/
+          echo "seconds=$((SECONDS - started))" >> "$GITHUB_OUTPUT"
 
+      - name: Build Personal Agent image
+        id: build
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          started=$SECONDS
           cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
-          docker compose --env-file .env up -d --build --wait --wait-timeout 180
+          docker compose --env-file .env build --progress plain personal-agent
+          echo "seconds=$((SECONDS - started))" >> "$GITHUB_OUTPUT"
+
+      - name: Restart services and check readiness
+        id: restart
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          started=$SECONDS
+          cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
+          docker compose --env-file .env up -d --no-build --wait --wait-timeout 180
+          ready=0
           for attempt in $(seq 1 30); do
             if docker compose --env-file .env exec -T personal-agent node --input-type=module -e '
               try {
@@ -51,9 +76,35 @@ jobs:
                 process.exitCode = 1;
               }
             '; then
-              exit 0
+              ready=1
+              break
             fi
             sleep 2
           done
-          echo "Personal Agent API did not become ready within 60 seconds" >&2
-          exit 1
+          if [[ "$ready" != 1 ]]; then
+            echo "Personal Agent API did not become ready within 60 seconds" >&2
+            exit 1
+          fi
+          echo "seconds=$((SECONDS - started))" >> "$GITHUB_OUTPUT"
+
+      - name: Report deployment timings
+        if: always()
+        env:
+          SYNC_SECONDS: ${{ steps.sync.outputs.seconds }}
+          BUILD_SECONDS: ${{ steps.build.outputs.seconds }}
+          RESTART_SECONDS: ${{ steps.restart.outputs.seconds }}
+          DEPLOYMENT_START: ${{ steps.deployment-start.outputs.unix }}
+        shell: bash
+        run: |
+          total_seconds=$(( $(date +%s) - DEPLOYMENT_START ))
+          {
+            echo "## Personal Agent deployment timing"
+            echo
+            echo "Total elapsed time after job start: ${total_seconds}s (includes checkout)."
+            echo
+            echo "| Phase | Seconds |"
+            echo "| --- | ---: |"
+            echo "| Source sync | ${SYNC_SECONDS:-failed} |"
+            echo "| Image build | ${BUILD_SECONDS:-failed} |"
+            echo "| Restart and readiness | ${RESTART_SECONDS:-failed} |"
+          } >> "$GITHUB_STEP_SUMMARY"

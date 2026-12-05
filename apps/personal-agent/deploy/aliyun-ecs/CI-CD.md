@@ -5,11 +5,18 @@ self-hosted GitHub Actions runner on the ECS, so the workflow does not connect t
 require opening SSH to GitHub-hosted runner address ranges. The runner connects to GitHub over outbound HTTPS.
 
 The workflow checks out the pushed commit, synchronizes it to `/srv/personal-agent/app`, preserves server-only `.env`
-files and `.personal-agent-data`, rebuilds the Compose services, and retries the application API readiness check for up
-to 60 seconds. Checked-in `.env.example` templates are still synchronized. The MySQL data directory remains
+files and `.personal-agent-data`, builds the Personal Agent image, restarts the Compose services, and checks API
+readiness for up to 60 seconds. Checked-in `.env.example` templates are still synchronized. The MySQL data directory remains
 `/srv/personal-agent/mysql`. Model credentials stay in the ECS `.env`; they are not added to GitHub. If pushes arrive
 during an active deployment, GitHub keeps only the latest pending deployment, so the newest `main` state is deployed
 after the current run.
+
+The Dockerfile orders dependency installation and the monorepo build before the Personal Agent source copy. The ECS
+runner's persistent Docker daemon can therefore reuse those image layers for changes limited to `apps/personal-agent`
+source. Changes to package manifests, the lockfile, shared `packages/` sources, or the Dockerfile invalidate relevant
+layers and may take longer. The workflow prints BuildKit cache status and records sync, image build, restart/readiness,
+and total job elapsed time in the Actions run summary. The under-one-minute target applies to warm-cache application
+source deployments; it is measured by subsequent GitHub Actions runs and cannot be guaranteed for cache misses.
 
 ## One-time runner setup
 
