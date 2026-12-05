@@ -67,10 +67,16 @@ A temporary state in which a proactive task keeps its configuration and progress
 The user's decision to skip one scheduled occurrence; canceling an in-progress occurrence stops that occurrence without disabling its recurring task, retains prior execution records, and appends a canceled record.
 
 **Task deletion**:
-The user's decision to stop future scheduled occurrences or monitoring; execution history remains as an append-only record.
+The user's decision to stop a proactive task and permanently remove its definition, execution history, and dedicated conversation. This applies to scheduled and monitoring tasks.
 
 **Execution history**:
-The append-only record of a proactive task's completed, attempted, or canceled executions, retained when the task is deleted.
+The record of a proactive task's completed, attempted, or canceled executions, retained only while the task exists and removed with it; an individual execution cannot be deleted while its task remains.
+
+**Session archive**:
+The durable record of a session's conversation history, configuration, and metadata, including content included in model requests.
+
+**Context management**:
+The selection and handling of information included in a model request; source data that has not been included in a request may be fetched again instead of being part of the session archive.
 
 **Notification preferences**:
 Per-task user settings for the task schedule and quiet periods; notify after an execution with a result or meaningful change, while executions with no change remain silent.
