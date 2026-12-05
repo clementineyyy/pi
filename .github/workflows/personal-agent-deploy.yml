@@ -1,0 +1,59 @@
+name: Deploy Personal Agent
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-agent-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'clementineyyy/pi'
+    runs-on: [self-hosted, Linux, X64, personal-agent-deploy]
+    timeout-minutes: 45
+    steps:
+      - name: Check out pushed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Sync source and rebuild the service
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          rsync -a --delete \
+            --exclude='/.git/' \
+            --include='**/.env.example' \
+            --exclude='**/.env' \
+            --exclude='**/.env.*' \
+            --exclude='/.personal-agent-data/' \
+            --exclude='/apps/personal-agent/deploy/aliyun-ecs/.env' \
+            "$GITHUB_WORKSPACE/" /srv/personal-agent/app/
+
+          cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
+          docker compose --env-file .env up -d --build --wait --wait-timeout 180
+          for attempt in $(seq 1 30); do
+            if docker compose --env-file .env exec -T personal-agent node --input-type=module -e '
+              try {
+                const response = await fetch("http://127.0.0.1:4317/api/config", {
+                  headers: { "X-Personal-Agent-Proxy-Token": process.env.AGENT_PROXY_TOKEN },
+                });
+                if (!response.ok) throw new Error();
+                const configuration = await response.json();
+                if (!configuration.modelCredentialConfigured) throw new Error();
+                console.log("Personal Agent API is ready");
+              } catch {
+                process.exitCode = 1;
+              }
+            '; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Personal Agent API did not become ready within 60 seconds" >&2
+          exit 1

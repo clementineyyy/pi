@@ -90,6 +90,9 @@ The MySQL bind mount must remain `/srv/personal-agent/mysql`. Take an ECS system
 or upgrading the system. The MySQL container has a 512 MiB memory limit; monitor the host before enabling heavier tools
 or concurrent tasks.
 
+For automatic deployment on pushes to `main`, see [GitHub Actions deployment](deploy/aliyun-ecs/CI-CD.md). It requires
+a repository-scoped self-hosted runner installed on the ECS once.
+
 ## Local run
 
 Copy or edit `apps/personal-agent/.env` and fill in model and optional MCP values. Set `AGENT_DATABASE_URL` to a local

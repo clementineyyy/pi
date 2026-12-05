@@ -1,0 +1,71 @@
+# GitHub Actions deployment
+
+`.github/workflows/personal-agent-deploy.yml` deploys pushes to `main` to the ECS. It uses a repository-scoped
+self-hosted GitHub Actions runner on the ECS, so the workflow does not connect to a hard-coded public IP and does not
+require opening SSH to GitHub-hosted runner address ranges. The runner connects to GitHub over outbound HTTPS.
+
+The workflow checks out the pushed commit, synchronizes it to `/srv/personal-agent/app`, preserves server-only `.env`
+files and `.personal-agent-data`, rebuilds the Compose services, and retries the application API readiness check for up
+to 60 seconds. Checked-in `.env.example` templates are still synchronized. The MySQL data directory remains
+`/srv/personal-agent/mysql`. Model credentials stay in the ECS `.env`; they are not added to GitHub. If pushes arrive
+during an active deployment, GitHub keeps only the latest pending deployment, so the newest `main` state is deployed
+after the current run.
+
+## One-time runner setup
+
+The workflow will remain queued until a runner with the `personal-agent-deploy` label is online.
+
+1. In this repository, open **Settings → Actions → Runners → New self-hosted runner**. Choose **Linux** and **x64**.
+   Use a repository-level runner, not an organization-wide runner.
+2. On the ECS, install `rsync` if needed, create a dedicated runner account, and grant it access to Docker and the
+   deployed source directory:
+
+   ```sh
+   sudo apt-get update
+   sudo apt-get install -y git rsync
+   if ! id -u pi-deploy >/dev/null 2>&1; then sudo useradd --create-home --shell /bin/bash pi-deploy; fi
+   sudo usermod -aG docker pi-deploy
+   sudo chown -R pi-deploy:pi-deploy /srv/personal-agent/app
+   ```
+
+3. Create the directory where the runner package will be extracted and switch to `pi-deploy`:
+
+   ```sh
+   sudo install -d -o pi-deploy -g pi-deploy /opt/pi-personal-agent-runner/actions-runner
+   sudo -iu pi-deploy
+   cd /opt/pi-personal-agent-runner/actions-runner
+   ```
+
+4. Follow GitHub's displayed runner download and extraction commands in that directory. Read the short-lived
+   registration token without putting it in shell history, then configure the repository runner and label:
+
+   ```sh
+   read -rsp 'Runner registration token: ' RUNNER_TOKEN
+   echo
+   ./config.sh --url https://github.com/clementineyyy/pi --token "$RUNNER_TOKEN" --name personal-agent-ecs --labels personal-agent-deploy --unattended --work _work
+   unset RUNNER_TOKEN
+   exit
+   ```
+
+   Do not commit or save the registration token in the repository.
+
+5. Install and start the runner service as root from the same directory that contains `svc.sh`:
+
+   ```sh
+   cd /opt/pi-personal-agent-runner/actions-runner
+   sudo ./svc.sh install pi-deploy
+   sudo ./svc.sh start
+   ```
+
+6. Confirm the runner appears as **Idle** in the repository's runner settings. A push to `main` should then queue a
+   deployment and leave the runner **Active** while it builds.
+
+The runner needs Docker access to rebuild and restart the service. Membership in the `docker` group grants root-equivalent
+control of the ECS, so this runner is restricted to this repository and the workflow only runs on trusted pushes to
+`main`. Protect `main` so only trusted maintainers can push or merge to it. Do not add pull-request or fork workflows, or
+workflows from other repositories, to this runner. The sync deletes repository-path files that are absent from the
+checkout; keep server-only configuration in `.env` files or outside `/srv/personal-agent/app`.
+
+Changing the ECS public IP does not affect deployments because the runner maintains its outbound connection to GitHub.
+The public website still requires `personalagent.dpdns.org` to resolve to the current ECS IP; update that DNS record or
+use a separate dynamic-DNS updater when the address changes.
