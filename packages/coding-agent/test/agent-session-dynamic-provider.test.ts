@@ -70,7 +70,7 @@ describe("AgentSession dynamic provider registration", () => {
 		const { session } = await createAgentSession({
 			cwd: tempDir,
 			agentDir,
-			model: createTestModel(),
+			model: { ...createTestModel(), baseUrl: "https://api.anthropic.com" },
 			settingsManager,
 			sessionManager,
 			modelRuntime,
