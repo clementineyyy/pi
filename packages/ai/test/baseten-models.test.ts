@@ -13,9 +13,9 @@ afterEach(() => {
 });
 
 describe("Baseten models", () => {
-	it("keeps both GLM 5.2 endpoints text-only", () => {
+	it("keeps text-only model metadata for current Baseten models", () => {
 		expect(getModel("baseten", "zai-org/GLM-5.2").input).toEqual(["text"]);
-		expect(getModel("baseten", "zai-org/GLM-5.2-Fast").input).toEqual(["text"]);
+		expect(getModel("baseten", "deepseek-ai/DeepSeek-V4-Pro-0813").input).toEqual(["text"]);
 	});
 
 	it("sends Baseten chat_template_args with reasoning effort", async () => {

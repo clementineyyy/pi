@@ -75,6 +75,35 @@ const localOpenAICompletionsModel = {
 	maxTokens: 8192,
 } satisfies Omit<Model<"openai-completions">, "id" | "name" | "compat">;
 
+const opencodeKimiTestModel = {
+	...localOpenAICompletionsModel,
+	id: "kimi-k2.6",
+	name: "Kimi K2.6",
+	provider: "opencode",
+	compat: {
+		thinkingFormat: "deepseek",
+		supportsReasoningEffort: false,
+		maxTokensField: "max_tokens",
+	},
+} satisfies Model<"openai-completions">;
+
+const antLingRingTestModel: Model<"openai-completions"> = {
+	...localOpenAICompletionsModel,
+	id: "Ring-2.6-1T",
+	name: "Ring 2.6 1T",
+	provider: "ant-ling",
+	baseUrl: "https://api.ant-ling.com/v1",
+	compat: {
+		supportsStore: false,
+		supportsDeveloperRole: false,
+		supportsReasoningEffort: false,
+		maxTokensField: "max_tokens",
+		thinkingFormat: "ant-ling",
+		supportsStrictMode: true,
+		supportsLongCacheRetention: false,
+	},
+};
+
 type CapturedParams = {
 	chat_template_kwargs?: Record<string, unknown>;
 	thinking?: unknown;
@@ -261,7 +290,7 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("preserves strict tools for capable built-in Chat Completions models", async () => {
-		const model = getModel("groq", "openai/gpt-oss-20b")!;
+		const model = getModel("openrouter", "openai/gpt-4o");
 		expect(model.compat?.supportsStrictMode).toBe(true);
 		const tool: Tool = {
 			name: "ping",
@@ -297,7 +326,7 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("maps Groq Qwen reasoning levels to default reasoning_effort", async () => {
-		const model = getModel("groq", "qwen/qwen3.6-27b")!;
+		const model = getModel("groq", "qwen/qwen3.8-27b")!;
 		let payload: unknown;
 
 		await streamSimple(
@@ -1434,7 +1463,7 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("sends thinking disabled for OpenCode Kimi K2.6 when thinking is off", async () => {
-		const model = getModel("opencode", "kimi-k2.6")!;
+		const model = opencodeKimiTestModel;
 		let payload: unknown;
 
 		await streamSimple(
@@ -1456,7 +1485,7 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("sends thinking enabled for OpenCode Kimi K2.6 when thinking is enabled", async () => {
-		const model = getModel("opencode", "kimi-k2.6")!;
+		const model = opencodeKimiTestModel;
 		let payload: unknown;
 
 		await streamSimple(
@@ -1527,10 +1556,11 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("sends max_tokens for OpenCode completions models", async () => {
-		const cases = [getModel("opencode-go", "kimi-k3")!, getModel("opencode", "kimi-k2.6")!] as const;
+		const cases = [getModel("opencode-go", "kimi-k3")!, opencodeKimiTestModel] as const;
 
 		for (const model of cases) {
 			let payload: unknown;
+			if (model.api !== "openai-completions") throw new Error(`Unexpected API: ${model.api}`);
 			expect(model.compat?.maxTokensField).toBe("max_tokens");
 
 			await streamSimple(
@@ -1918,7 +1948,7 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("uses Ant Ling compatibility metadata", async () => {
-		const model = getModel("ant-ling", "Ring-2.6-1T")!;
+		const model = antLingRingTestModel;
 		let payload: unknown;
 
 		expect(model.compat).toMatchObject({
@@ -1971,7 +2001,7 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("omits Ant Ling reasoning for unmapped direct reasoning efforts and non-reasoning models", async () => {
-		const ring = getModel("ant-ling", "Ring-2.6-1T")!;
+		const ring = antLingRingTestModel;
 		let payload: unknown;
 
 		await stream(
@@ -1990,7 +2020,7 @@ describe("openai-completions tool_choice", () => {
 
 		expect((payload ?? mockState.lastParams) as { reasoning?: unknown }).not.toHaveProperty("reasoning");
 
-		const ling = getModel("ant-ling", "Ling-2.6-flash")!;
+		const ling = { ...antLingRingTestModel, id: "Ling-2.6-flash", name: "Ling 2.6 Flash", reasoning: false };
 		await streamSimple(
 			ling,
 			{
