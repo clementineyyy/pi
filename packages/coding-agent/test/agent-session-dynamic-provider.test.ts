@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Provider } from "@earendil-works/pi-ai";
@@ -55,10 +55,33 @@ describe("AgentSession dynamic provider registration", () => {
 		const sessionManager = SessionManager.inMemory();
 		const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
 		await authStorage.modify("anthropic", async () => ({ type: "api_key", key: "test-key" }));
+		const modelsPath = join(agentDir, "models.json");
+		writeFileSync(
+			modelsPath,
+			JSON.stringify({
+				providers: {
+					anthropic: {
+						models: [
+							{
+								id: "test-model",
+								name: "Test Model",
+								reasoning: true,
+								input: ["text"],
+								cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+								contextWindow: 200_000,
+								maxTokens: 8192,
+							},
+						],
+					},
+				},
+			}),
+		);
 		const modelRuntime = await ModelRuntime.create({
 			credentials: authStorage,
-			modelsPath: join(agentDir, "models.json"),
+			modelsPath,
 		});
+		const model = modelRuntime.getModel("anthropic", "test-model");
+		if (!model) throw new Error("Expected test model to be registered");
 		const resourceLoader = new DefaultResourceLoader({
 			cwd: tempDir,
 			agentDir,
@@ -70,7 +93,7 @@ describe("AgentSession dynamic provider registration", () => {
 		const { session } = await createAgentSession({
 			cwd: tempDir,
 			agentDir,
-			model: { ...createTestModel(), baseUrl: "https://api.anthropic.com" },
+			model,
 			settingsManager,
 			sessionManager,
 			modelRuntime,
