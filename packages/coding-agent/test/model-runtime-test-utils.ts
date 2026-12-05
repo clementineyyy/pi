@@ -1,9 +1,25 @@
-import type { CredentialStore } from "@earendil-works/pi-ai";
+import type { Api, CredentialStore, Model } from "@earendil-works/pi-ai";
 import { ModelRegistry } from "../src/core/model-registry.ts";
 import { ModelRuntime } from "../src/core/model-runtime.ts";
 import { InMemoryCodingAgentModelsStore } from "../src/core/models-store.ts";
 
 const runtimes = new WeakMap<ModelRegistry, ModelRuntime>();
+
+/** Create a catalog-independent model fixture for runtime tests. */
+export function createTestModel(id = "test-model", provider = "anthropic"): Model<Api> {
+	return {
+		id,
+		name: id,
+		api: "anthropic-messages",
+		provider,
+		baseUrl: "https://example.invalid",
+		reasoning: true,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 200_000,
+		maxTokens: 8192,
+	};
+}
 
 function wrap(runtime: ModelRuntime): ModelRegistry {
 	const registry = new ModelRegistry(runtime);

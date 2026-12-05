@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgentSession } from "../src/core/sdk.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
+import { createTestModel } from "./model-runtime-test-utils.ts";
 
 describe("createAgentSession session manager defaults", () => {
 	let tempDir: string;
@@ -26,13 +26,12 @@ describe("createAgentSession session manager defaults", () => {
 	});
 
 	it("uses agentDir for the default persisted session path", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
-		expect(model).toBeTruthy();
+		const model = createTestModel();
 
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
-			model: model!,
+			model,
 		});
 
 		const safePath = `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
@@ -47,14 +46,13 @@ describe("createAgentSession session manager defaults", () => {
 	});
 
 	it("keeps an explicit sessionManager override", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
-		expect(model).toBeTruthy();
+		const model = createTestModel();
 
 		const sessionManager = SessionManager.inMemory(cwd);
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
-			model: model!,
+			model,
 			sessionManager,
 		});
 
@@ -65,15 +63,14 @@ describe("createAgentSession session manager defaults", () => {
 	});
 
 	it("derives cwd from an explicit sessionManager when cwd is omitted", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
-		expect(model).toBeTruthy();
+		const model = createTestModel();
 
 		const sessionCwd = join(tempDir, "session-project");
 		mkdirSync(sessionCwd, { recursive: true });
 		const sessionManager = SessionManager.inMemory(sessionCwd);
 		const { session } = await createAgentSession({
 			agentDir,
-			model: model!,
+			model,
 			sessionManager,
 		});
 
@@ -94,13 +91,12 @@ describe("createAgentSession session manager defaults", () => {
 	});
 
 	it("exposes current session state to the built-in bash tool", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
-		expect(model).toBeTruthy();
+		const model = createTestModel();
 
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
-			model: model!,
+			model,
 			thinkingLevel: "high",
 		});
 		expect(session.sessionFile).toBeTruthy();
@@ -121,8 +117,8 @@ describe("createAgentSession session manager defaults", () => {
 		expect(output.trim().split("\n")).toEqual([
 			session.sessionId,
 			session.sessionFile,
-			model!.provider,
-			model!.id,
+			model.provider,
+			model.id,
 			session.thinkingLevel,
 		]);
 
