@@ -21,6 +21,7 @@ services:
             start_period: 30s
 
     personal-agent:
+        image: pi-personal-agent:latest
         build:
             context: ../../../..
             dockerfile: apps/personal-agent/deploy/aliyun-ecs/Dockerfile
@@ -53,9 +54,7 @@ services:
             - database
 
     session-backup:
-        build:
-            context: ../../../..
-            dockerfile: apps/personal-agent/deploy/aliyun-ecs/Dockerfile
+        image: pi-personal-agent:latest
         restart: unless-stopped
         init: true
         mem_limit: 128m

@@ -11,6 +11,9 @@ readiness for up to 60 seconds. Checked-in `.env.example` templates are still sy
 during an active deployment, GitHub keeps only the latest pending deployment, so the newest `main` state is deployed
 after the current run.
 
+The `personal-agent` and `session-backup` services share the same explicitly tagged image. The workflow builds that
+image once before `docker compose up --no-build`, so the backup service never requires a separate, unbuilt image tag.
+
 The Dockerfile orders dependency installation and the monorepo build before the Personal Agent source copy. The ECS
 runner's persistent Docker daemon can therefore reuse those image layers for changes limited to `apps/personal-agent`
 source. Changes to package manifests, the lockfile, shared `packages/` sources, or the Dockerfile invalidate relevant
