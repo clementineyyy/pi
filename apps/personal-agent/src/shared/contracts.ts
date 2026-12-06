@@ -9,6 +9,11 @@ export type TaskSource = {
 	readonly snippet: string;
 };
 
+export type TaskFileReference = {
+	readonly cloudPath?: string;
+	readonly pcPath?: string;
+};
+
 export type ResearchTask = {
 	readonly id: string;
 	readonly conversationId: string;
@@ -20,6 +25,7 @@ export type ResearchTask = {
 	readonly summary?: string;
 	readonly sources: readonly TaskSource[];
 	readonly failure?: string;
+	readonly fileReferences?: readonly TaskFileReference[];
 };
 
 export type RuntimeConfiguration = {
@@ -35,6 +41,7 @@ export type CreateTaskRequest = {
 	readonly request: string;
 	readonly mode?: TaskMode;
 	readonly conversationId?: string;
+	readonly fileReferences?: readonly TaskFileReference[];
 };
 
 export type ProactiveTaskState = "scheduled" | "queued" | "running" | "succeeded" | "failed" | "paused" | "cancelled" | "deleted";
@@ -66,6 +73,7 @@ export type ProactiveTask = {
 	readonly quietPeriodMs?: number;
 	readonly notifications?: readonly ProactiveNotification[];
 	readonly pendingNotificationCount?: number;
+	readonly fileReferences?: readonly TaskFileReference[];
 };
 
 export type ProactiveNotification = {
@@ -84,6 +92,7 @@ export type CreateProactiveTaskRequest = {
 	readonly cadence?: ProactiveCadence;
 	readonly timeZone?: string;
 	readonly quietPeriodMs?: number;
+	readonly fileReferences?: readonly TaskFileReference[];
 };
 
 export type ProactiveSourceEventRequest = {

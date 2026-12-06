@@ -8,6 +8,7 @@ import { createModelRuntime, type ModelRuntime } from "./model.ts";
 import { readMcpSearchConfiguration } from "./search.ts";
 import { DurableTaskService, openDurableTaskService, type DurableTaskServiceOptions } from "./durable-tasks.ts";
 import { PcCommandBroker, type PcCommandResult } from "./pc-companion.ts";
+import { isTaskFileReferences } from "./task-file-references.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 
@@ -48,6 +49,8 @@ export async function startPersonalAgentServer(
 		{
 			...(env.AGENT_DATABASE_URL ? { databaseUrl: env.AGENT_DATABASE_URL } : {}),
 			...(env.AGENT_STORAGE_PATH ? { storagePath: env.AGENT_STORAGE_PATH } : {}),
+			...(env.AGENT_SESSION_ARCHIVE_DIR ? { sessionArchiveDir: env.AGENT_SESSION_ARCHIVE_DIR } : {}),
+			...(env.AGENT_CLOUD_OUTPUT_DIR ? { generatedCloudFilesDir: env.AGENT_CLOUD_OUTPUT_DIR } : {}),
 			...(pcCommandBroker ? { pcCommandBroker } : {}),
 			...options.taskServiceOptions,
 		},
@@ -163,7 +166,10 @@ async function handleRequest(
 	}
 	if (!(await authorize(request))) return writeJson(response, 401, { error: "Sign in to use this personal agent." });
 	if (request.method === "GET" && url.pathname === "/api/approvals")
-		return writeJson(response, 200, pcCommandBroker?.pendingApprovals() ?? []);
+		return writeJson(response, 200, (pcCommandBroker?.pendingApprovals() ?? []).map((approval) => ({
+			...approval,
+			conversationId: tasks.publicConversationId(approval.conversationId),
+		})));
 	const approvalPath = /^\/api\/approvals\/([^/]+)$/u.exec(url.pathname);
 	if (request.method === "POST" && approvalPath && pcCommandBroker) {
 		let commandId: string;
@@ -207,7 +213,7 @@ async function handleRequest(
 			return writeJson(response, 400, { error: "The execution time must be an ISO date with a timezone." });
 		if (input.kind === "monitoring") {
 			try {
-				return writeJson(response, 202, await tasks.createMonitoring(input.request.trim(), input.mode ?? "chat", input.requestId, input.quietPeriodMs ?? 0));
+				return writeJson(response, 202, await tasks.createMonitoring(input.request.trim(), input.mode ?? "chat", input.requestId, input.quietPeriodMs ?? 0, input.fileReferences));
 			} catch (error) {
 				const message = errorText(error);
 				return writeJson(response, message.includes("already belongs") ? 409 : 503, { error: message });
@@ -224,6 +230,7 @@ async function handleRequest(
 				input.cadence,
 				input.timeZone ?? "UTC",
 				input.quietPeriodMs ?? 0,
+				input.fileReferences,
 			);
 			return writeJson(response, 202, task);
 		} catch (error) {
@@ -319,7 +326,7 @@ async function handleRequest(
 		if (input.requestId.length === 0 || input.requestId.length > 200)
 			return writeJson(response, 400, { error: "The request id is invalid." });
 		try {
-			const task = await tasks.create(input.request.trim(), input.mode ?? "chat", input.requestId, input.conversationId);
+			const task = await tasks.create(input.request.trim(), input.mode ?? "chat", input.requestId, input.conversationId, input.fileReferences);
 			return writeJson(response, 202, task);
 		} catch (error) {
 			const message = errorText(error);
@@ -327,6 +334,10 @@ async function handleRequest(
 			return writeJson(response, status, { error: message });
 		}
 	}
+	if (request.method === "GET" && url.pathname === "/api/conversations")
+		return writeJson(response, 200, tasks.listConversations());
+	if (request.method === "GET" && url.pathname === "/api/export")
+		return writeJson(response, 200, await tasks.exportSessions());
 	const conversationEvents = /^\/api\/conversations\/([^/]+)\/events$/u.exec(url.pathname);
 	const conversationCancel = /^\/api\/conversations\/([^/]+)\/cancel$/u.exec(url.pathname);
 	const conversationDelete = /^\/api\/conversations\/([^/]+)$/u.exec(url.pathname);
@@ -432,7 +443,8 @@ function isCreateTaskRequest(value: unknown): value is CreateTaskRequest {
 		"requestId" in value &&
 		typeof value.requestId === "string" &&
 		(!("mode" in value) || value.mode === "chat" || value.mode === "research") &&
-		(!("conversationId" in value) || typeof value.conversationId === "string")
+		(!("conversationId" in value) || typeof value.conversationId === "string") &&
+		(!("fileReferences" in value) || value.fileReferences === undefined || isTaskFileReferences(value.fileReferences))
 	);
 }
 
@@ -447,7 +459,8 @@ function isCreateProactiveTaskRequest(value: unknown): value is CreateProactiveT
 		(!("mode" in value) || value.mode === "chat" || value.mode === "research") &&
 		(!("cadence" in value) || isProactiveCadence(value.cadence)) &&
 		(!("timeZone" in value) || typeof value.timeZone === "string")
-		&& (!("quietPeriodMs" in value) || (typeof value.quietPeriodMs === "number" && Number.isSafeInteger(value.quietPeriodMs) && value.quietPeriodMs >= 0 && value.quietPeriodMs <= 2_592_000_000))
+		&& (!("quietPeriodMs" in value) || (typeof value.quietPeriodMs === "number" && Number.isSafeInteger(value.quietPeriodMs) && value.quietPeriodMs >= 0 && value.quietPeriodMs <= 2_592_000_000)) &&
+		(!("fileReferences" in value) || value.fileReferences === undefined || isTaskFileReferences(value.fileReferences))
 	);
 }
 

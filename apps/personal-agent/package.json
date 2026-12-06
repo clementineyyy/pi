@@ -8,6 +8,7 @@
 	},
 	"scripts": {
 		"start": "node --env-file-if-exists=.env --experimental-strip-types src/server/main.ts",
+		"backup:sessions": "node --experimental-strip-types scripts/backup-sessions.ts",
 		"companion": "node --env-file-if-exists=.env --experimental-strip-types src/companion/main.ts",
 		"check": "tsc --noEmit -p tsconfig.json",
 		"test:unit": "node --conditions=source --experimental-strip-types --test test/system-prompt-date.test.ts",
@@ -18,6 +19,7 @@
 		"@earendil-works/chord": "1.5.2",
 		"@earendil-works/pi-agent-core": "1.5.2",
 		"@earendil-works/pi-ai": "1.5.2",
+		"@earendil-works/pi-coding-agent": "1.5.2",
 		"@earendil-works/pi-durable": "1.5.2",
 		"@earendil-works/pi-mcp": "1.5.2",
 		"@earendil-works/pi-schema": "1.5.2",

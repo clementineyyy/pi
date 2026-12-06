@@ -2,6 +2,7 @@
 
 import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { limitMcpContent } from "@earendil-works/pi-mcp";
 import { num, obj, opt, str } from "@earendil-works/pi-schema";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { PcApprovalRequest, PcCommandBroker, PcCommandResult } from "./pc-companion.ts";
@@ -187,12 +188,16 @@ function approvalText(command: string, cwd: string | undefined): string {
 	return cwd === undefined ? command : `${command}\nWorking directory: ${cwd}`;
 }
 
-function commandToolResult(result: PcCommandResult) {
+export async function commandToolResult(result: PcCommandResult) {
 	const process = result.processId ? `\nprocess_id: ${result.processId}` : "";
 	const output = `stdout:\n${result.stdout}\nstderr:\n${result.stderr}${process}${result.exitCode === undefined ? "" : `\nexit code: ${result.exitCode}`}`;
+	const status = result.state === "exited" && result.exitCode === 0
+		? ""
+		: `${result.state === "not_started" ? "Command was not executed." : result.state === "unknown" ? "Command outcome is unknown." : result.state === "running" ? "Command started and is still running." : `Command exited with code ${result.exitCode ?? "unknown"}.`}\n`;
+	const limited = await limitMcpContent([{ type: "text", text: `${status}${output}` }]);
 	return result.state === "exited" && result.exitCode === 0
-		? { output: [{ type: "text" as const, text: output }] }
-		: { output: [{ type: "text" as const, text: `${result.state === "not_started" ? "Command was not executed." : result.state === "unknown" ? "Command outcome is unknown." : result.state === "running" ? "Command started and is still running." : `Command exited with code ${result.exitCode ?? "unknown"}.`}\n${output}` }], isError: result.state !== "running" || result.exitCode !== 0 };
+		? { output: limited.content.filter((block) => block.type === "text") }
+		: { output: limited.content.filter((block) => block.type === "text"), isError: result.state !== "running" || result.exitCode !== 0 };
 }
 
 function toolError(message: string) {

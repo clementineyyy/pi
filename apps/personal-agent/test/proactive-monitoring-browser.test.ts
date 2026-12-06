@@ -13,6 +13,7 @@ import type { ProactiveTask } from "../src/shared/contracts.ts";
 
 const chromium = findChromium();
 
+// Regression coverage for GitHub issue #9.
 test(
 	"the PC UI creates a monitoring task and shows its event notification and history",
 	{ skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 60_000 },
@@ -37,6 +38,7 @@ test(
 				AGENT_MODEL_ID: "controlled-monitor-browser-model",
 				AGENT_MODEL_API_KEY: "controlled-monitor-browser-key",
 				AGENT_STORAGE_PATH: join(directory, "personal-agent.sqlite"),
+				AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 			},
 			staticAssets: {
 				"index.html": (await readFile(new URL("../public/index.html", import.meta.url), "utf8"))
@@ -111,6 +113,7 @@ test(
 );
 
 // issue #2: verify the user-facing pause, resume, skip, and deletion controls.
+// Regression coverage for GitHub issue #9.
 test(
 	"the PC UI pauses, resumes, skips, and deletes a recurring task while retaining history",
 	{ skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 60_000 },
@@ -133,6 +136,7 @@ test(
 				AGENT_MODEL_ID: "controlled-monitor-browser-model",
 				AGENT_MODEL_API_KEY: "controlled-monitor-browser-key",
 				AGENT_STORAGE_PATH: join(directory, "personal-agent.sqlite"),
+				AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 			},
 			staticAssets: {
 				"index.html": (await readFile(new URL("../public/index.html", import.meta.url), "utf8"))
@@ -222,10 +226,11 @@ test(
 		await browser.evaluate(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry")?.querySelector(".proactive-task-menu-trigger")?.click()`);
 		await browser.waitFor(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry")?.querySelector("[role=menu]:not([hidden])") !== null`);
 		await browser.evaluate(`document.querySelector('[data-proactive-task-id="${created.id}"]')?.closest(".proactive-task-entry")?.querySelector('[data-proactive-action="delete"]')?.click()`);
-		await readState((current) => current.state === "deleted");
 		await browser.waitFor(`!document.querySelector('[data-proactive-task-id="${created.id}"]')`);
+		const deletedResponse = await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(created.id)}`);
+		assert.equal(deletedResponse.status, 404);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-task-list")?.textContent.includes("已删除") ?? false`), false);
-		assert.deepEqual(await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(created.id)}/history`).then((response) => response.json()), []);
+		assert.equal((await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(created.id)}/history`)).status, 404);
 		assert.equal(model.callCount(), 0);
 	},
 );

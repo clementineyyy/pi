@@ -40,12 +40,38 @@ services:
             AGENT_SEARCH_MCP_KEYLESS: ${AGENT_SEARCH_MCP_KEYLESS:-false}
             AGENT_SEARCH_MCP_TOOL: ${AGENT_SEARCH_MCP_TOOL:-}
             AGENT_DATABASE_URL: ${AGENT_DATABASE_URL:?Set AGENT_DATABASE_URL in .env}
+            AGENT_SESSION_ARCHIVE_DIR: /var/lib/personal-agent/sessions
+            AGENT_SESSION_BACKUP_DIR: /var/lib/personal-agent/backups
+        volumes:
+            - /srv/personal-agent/sessions:/var/lib/personal-agent/sessions
+            - /srv/personal-agent/backups:/var/lib/personal-agent/backups
         depends_on:
             mysql:
                 condition: service_healthy
         networks:
             - proxy
             - database
+
+    session-backup:
+        build:
+            context: ../../../..
+            dockerfile: apps/personal-agent/deploy/aliyun-ecs/Dockerfile
+        restart: unless-stopped
+        init: true
+        mem_limit: 128m
+        network_mode: none
+        environment:
+            AGENT_SESSION_ARCHIVE_DIR: /var/lib/personal-agent/sessions
+            AGENT_SESSION_BACKUP_DIR: /var/lib/personal-agent/backups
+        volumes:
+            - /srv/personal-agent/sessions:/var/lib/personal-agent/sessions:ro
+            - /srv/personal-agent/backups:/var/lib/personal-agent/backups
+        entrypoint: ["/bin/sh", "-c"]
+        command:
+            - while true; do node --experimental-strip-types /workspace/apps/personal-agent/scripts/backup-sessions.ts || echo "Session archive backup failed; will retry in 24 hours." >&2; sleep 86400; done
+        depends_on:
+            personal-agent:
+                condition: service_started
 
     caddy:
         image: public.ecr.aws/docker/library/caddy:2-alpine

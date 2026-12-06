@@ -38,6 +38,7 @@ import type {
 	EntryId,
 	EntryQuery,
 	EntryRecord,
+	ErasedConversation,
 	Id,
 	JsonObject,
 	Observation,
@@ -279,6 +280,24 @@ export class SessionImpl implements Session {
 
 	get closed(): Promise<SessionEnd> {
 		return this.#closed.promise;
+	}
+
+	/** Erase a settled conversation subtree through the Session mutation line. */
+	eraseConversation(id: ConversationId, context: Context): Promise<ErasedConversation> {
+		return this.readOnLine(async (storage) => {
+			await this.#storeHolds(() => [...this.#holds.values()], context);
+			if (storage.eraseConversation === undefined)
+				throw new StorageRequestError("Storage does not support conversation erasure");
+			const erased = await storage.eraseConversation(id, context);
+			this.#cached?.erased(erased);
+			this.#tails?.erased(erased.conversations);
+			const documentIds = new Set(erased.documents);
+			for (const [addressId, loaded] of this.#documents) {
+				if (documentIds.has(loaded.record.id)) this.#dropDocument(addressId);
+			}
+			for (const taskId of erased.tasks) this.#taskDocuments.delete(taskId);
+			return erased;
+		});
 	}
 
 	/** Internal: the error that failed the Session, if one did. */
@@ -1930,6 +1949,15 @@ class GuardedStorage implements Storage {
 	constructor(storage: Storage, latch: FailureLatch) {
 		this.#storage = storage;
 		this.#latch = latch;
+	}
+
+	/** Erase through the failure guard so an unknown backend outcome fails this Session. */
+	eraseConversation(id: ConversationId, context: Context): Promise<ErasedConversation> {
+		return this.#call(context, () => {
+			if (this.#storage.eraseConversation === undefined)
+				throw new StorageRequestError("Storage does not support conversation erasure");
+			return this.#storage.eraseConversation(id, context);
+		});
 	}
 
 	/** The backend's own scope for a publication (`Storage.publishing`), when it has one; not a call to guard. */

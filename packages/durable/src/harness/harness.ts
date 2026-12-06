@@ -18,6 +18,7 @@ import {
 } from "@earendil-works/pi-telemetry";
 import { ResetEntry } from "../entries.ts";
 import type { ExecutionEnv } from "../env/index.ts";
+import { StorageRequestError } from "../errors.ts";
 import { contained, SessionImpl } from "../session/session.ts";
 import type { Transaction } from "../session/transaction.ts";
 import type { SignalResult, SignalToken } from "../signals.ts";
@@ -426,6 +427,16 @@ class HarnessImpl<Tool extends ToolRegistration> extends SessionImpl implements 
 
 	createConversation(options: ConversationCreateOptions, context: Context): Promise<Conversation> {
 		return this.#create({ kind: "independent", ownership: options.ownership }, options, context);
+	}
+
+	/** Abort all work in the subtree, wait for it to settle, and erase its durable records. */
+	async deleteConversation(id: ConversationId, context: Context): Promise<void> {
+		this.assertUsable();
+		if (id === ROOT_CONVERSATION_ID) throw new StorageRequestError("The root conversation cannot be erased");
+		this.#tasks.resume();
+		await this.#tasks.abortConversation(id, true, context);
+		const erased = await this.eraseConversation(id, context);
+		this.#tasks.erased(erased);
 	}
 
 	override report(error: unknown, info: ReportInfo = { kind: "listener_error" }, context?: Context): void {
