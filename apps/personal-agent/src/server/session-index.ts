@@ -186,7 +186,6 @@ export class PersonalAgentSessionIndex {
 				const archive = openPersonalAgentSessionArchiveAtPath(file.path, this.cwd, this.sessionDir);
 				if (!archive) continue;
 				const snapshot = archive.snapshot();
-				if (await this.removeDeletedArchive(file.path, snapshot)) continue;
 				this.writeSnapshot(snapshot);
 			}
 			this.database.exec("COMMIT");
@@ -208,10 +207,6 @@ export class PersonalAgentSessionIndex {
 			const archive = openPersonalAgentSessionArchiveAtPath(file.path, this.cwd, this.sessionDir);
 		if (!archive) continue;
 		const snapshot = archive.snapshot();
-		if (await this.removeDeletedArchive(file.path, snapshot)) {
-			this.deleteConversation(snapshot.conversationId);
-			continue;
-		}
 		this.writeSnapshot(snapshot);
 		}
 		for (const row of indexed) {
@@ -227,13 +222,6 @@ export class PersonalAgentSessionIndex {
 			return { path: resolve(path), size: stats.size, modifiedAt: stats.mtimeMs };
 		}));
 		return files;
-	}
-
-	private async removeDeletedArchive(path: string, snapshot: PersonalAgentSessionSnapshot): Promise<boolean> {
-		const deleted = snapshot.tasks.some((task) => task.kind === "proactive" && this.deletedProactiveTaskIds.has(task.taskId));
-		if (!deleted) return false;
-		await rm(path, { force: true });
-		return true;
 	}
 
 	private writeSnapshot(snapshot: PersonalAgentSessionSnapshot): void {
@@ -269,7 +257,11 @@ export class PersonalAgentSessionIndex {
 			INSERT INTO session_task_state (conversation_id, task_id, kind, request, accepted_at, state, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?)
 		`);
-		for (const task of snapshot.tasks) this.writeTask(snapshot.conversationId, insertTask, task);
+		for (const task of snapshot.tasks) {
+			// The JSONL remains indexed until tombstone recovery removes its generated files and Durable docs.
+			if (task.kind === "proactive" && this.deletedProactiveTaskIds.has(task.taskId)) continue;
+			this.writeTask(snapshot.conversationId, insertTask, task);
+		}
 	}
 
 	private writeTask(
