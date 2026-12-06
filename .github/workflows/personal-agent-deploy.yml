@@ -126,11 +126,41 @@ jobs:
           set -Eeuo pipefail
           cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
           docker compose --env-file .env up -d --no-build --remove-orphans --wait --wait-timeout 180
-          mysql_containers=$(docker ps -aq --filter ancestor=public.ecr.aws/docker/library/mysql:8.4)
-          if [[ -n "$mysql_containers" ]]; then
-            echo "A container still uses the MySQL image; refusing to delete MySQL data or image" >&2
+          legacy_compose_file=/srv/personal-agent/app/apps/personal-agent/deploy/aliyun-swas/compose.yaml
+          if [[ -f "$legacy_compose_file" ]]; then
+            echo "The legacy aliyun-swas Compose file still exists; refusing to delete its database" >&2
             exit 1
           fi
+          for container in $(docker ps -q --filter label=com.docker.compose.project=aliyun-swas); do
+            service=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' "$container")
+            if [[ "$service" != mysql ]]; then
+              docker inspect --format '{{.Name}} project={{index .Config.Labels "com.docker.compose.project"}} service={{index .Config.Labels "com.docker.compose.service"}} status={{.State.Status}}' "$container" >&2
+              echo "A legacy aliyun-swas service is still running; refusing to delete its database" >&2
+              exit 1
+            fi
+          done
+          legacy_mysql_containers=$(docker ps -aq \
+            --filter label=com.docker.compose.project=aliyun-swas \
+            --filter label=com.docker.compose.service=mysql)
+          for container in $legacy_mysql_containers; do
+            status=$(docker inspect --format '{{.State.Status}}' "$container")
+            if [[ "$status" != exited ]]; then
+              docker inspect --format '{{.Name}} project={{index .Config.Labels "com.docker.compose.project"}} service={{index .Config.Labels "com.docker.compose.service"}} status={{.State.Status}}' "$container" >&2
+              echo "The legacy MySQL container is not stopped; refusing to remove it" >&2
+              exit 1
+            fi
+            docker inspect --format 'Retired container {{.Name}} image={{.Config.Image}} status={{.State.Status}} compose_dir={{index .Config.Labels "com.docker.compose.project.working_dir"}} compose_files={{index .Config.Labels "com.docker.compose.project.config_files"}}' "$container"
+          done
+          for container in $(docker ps -aq); do
+            if [[ "$(docker inspect --format '{{range .Mounts}}{{if eq .Source "/srv/personal-agent/mysql"}}yes{{end}}{{end}}' "$container")" == *yes* ]]; then
+              if [[ " $legacy_mysql_containers " != *" $container "* ]]; then
+                docker inspect --format '{{.Name}} project={{index .Config.Labels "com.docker.compose.project"}} service={{index .Config.Labels "com.docker.compose.service"}} status={{.State.Status}}' "$container" >&2
+                echo "Another container still mounts the retired MySQL data directory; refusing to delete it" >&2
+                exit 1
+              fi
+            fi
+          done
+          if [[ -n "$legacy_mysql_containers" ]]; then docker rm $legacy_mysql_containers; fi
           sed -i -E '/^(AGENT_MYSQL_DATABASE|AGENT_MYSQL_USER|AGENT_MYSQL_PASSWORD|MYSQL_ROOT_PASSWORD|AGENT_DATABASE_URL)=/d' .env
           docker run --rm --network none --volume /srv/personal-agent:/host pi-personal-agent:latest \
             node --input-type=module -e '
@@ -148,7 +178,11 @@ jobs:
                 console.log("The retired MySQL data directory is already absent");
               }
             '
-          if docker image inspect public.ecr.aws/docker/library/mysql:8.4 >/dev/null 2>&1; then
+          mysql_containers=$(docker ps -aq --filter ancestor=public.ecr.aws/docker/library/mysql:8.4)
+          if [[ -n "$mysql_containers" ]]; then
+            echo "Retaining the shared MySQL image because these containers still use it:"
+            docker inspect --format '{{.Name}} project={{index .Config.Labels "com.docker.compose.project"}} service={{index .Config.Labels "com.docker.compose.service"}}' $mysql_containers
+          elif docker image inspect public.ecr.aws/docker/library/mysql:8.4 >/dev/null 2>&1; then
             docker image rm public.ecr.aws/docker/library/mysql:8.4
           else
             echo "The MySQL image is already absent"
