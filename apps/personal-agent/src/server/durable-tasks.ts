@@ -41,7 +41,7 @@ import { nextOccurrenceAt } from "./recurrence.ts";
 import { isPermanentProactiveFailure, MAX_PROACTIVE_RETRIES, proactiveRepairRequest, proactiveResultFingerprint } from "./proactive-reliability.ts";
 import { openPersonalAgentSessionArchive, openPersonalAgentSessionArchiveAtPath, type PersonalAgentSessionArchive, type PersonalAgentSessionEvent } from "./session-archive.ts";
 import { openPersonalAgentSessionIndex, type PersonalAgentConversationSummary, type PersonalAgentSessionIndex } from "./session-index.ts";
-import { readDeletedProactiveTasks, recordDeletedProactiveTask } from "./session-deletions.ts";
+import { readDeletedProactiveTasks, recordDeletedProactiveTask, type DeletionRecord } from "./session-deletions.ts";
 import { createGeneratedCloudFileReference, removeGeneratedCloudFiles, type GeneratedCloudFileReference } from "./generated-cloud-files.ts";
 import { formatTaskRequestForModel, isTaskFileReferences } from "./task-file-references.ts";
 
@@ -240,7 +240,7 @@ export async function openDurableTaskService(
 	options: DurableTaskServiceOptions = {},
 ): Promise<DurableTaskService> {
 	const sessionArchiveDir = resolve(options.sessionArchiveDir ?? ".personal-agent-data/sessions");
-	const deletedProactiveTasks = await readDeletedProactiveTasks(sessionArchiveDir);
+	const deletedProactiveTasks = new Map(await readDeletedProactiveTasks(sessionArchiveDir));
 	const deletedProactiveTaskIds = new Set(deletedProactiveTasks.keys());
 	let sessionIndex = await openPersonalAgentSessionIndex(sessionArchiveDir, process.cwd(), deletedProactiveTaskIds);
 	const registry = createRegistry();
@@ -278,8 +278,10 @@ export async function openDurableTaskService(
 			pcCompanionExtension,
 			sessionIndex,
 			deletedProactiveTaskIds,
+			deletedProactiveTasks,
 			options,
 		);
+		await service.restoreDeletedConversations();
 		await service.restoreJsonlState();
 		await service.restoreProactiveTasks();
 		harness.resume();
@@ -309,6 +311,8 @@ export class DurableTaskService {
 	private readonly generatedCloudFilesDir: string | undefined;
 	private readonly sessionIndex: PersonalAgentSessionIndex;
 	private readonly deletedProactiveTaskIds: Set<string>;
+	private readonly deletedProactiveTasks: Map<string, DeletionRecord>;
+	private readonly completedConversationDeletions = new Set<string>();
 	private readonly sessionArchives = new Map<string, PersonalAgentSessionArchive>();
 	private readonly durableConversationIds = new Map<string, string>();
 	private readonly recoveredSubmissionTimes = new Map<string, string>();
@@ -334,6 +338,7 @@ export class DurableTaskService {
 		pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined,
 		sessionIndex: PersonalAgentSessionIndex,
 		deletedProactiveTaskIds: Set<string>,
+		deletedProactiveTasks: Map<string, DeletionRecord>,
 		options: DurableTaskServiceOptions,
 	) {
 		this.harness = harness;
@@ -354,6 +359,7 @@ export class DurableTaskService {
 		if (this.generatedCloudFileExtension) this.registry.install(this.generatedCloudFileExtension);
 		this.sessionIndex = sessionIndex;
 		this.deletedProactiveTaskIds = deletedProactiveTaskIds;
+		this.deletedProactiveTasks = deletedProactiveTasks;
 		this.searchExtension = searchExtension;
 		if (searchConfiguration && !searchExtension) {
 			this.searchRetryTimer = setInterval(() => {
@@ -728,10 +734,34 @@ export class DurableTaskService {
 		const latest = await this.readStoredProactiveTask(id);
 		if (!latest) return undefined;
 		const deletedAt = new Date(this.now()).toISOString();
-		await recordDeletedProactiveTask(this.sessionArchiveDir, { taskId: id, conversationId: latest.conversationId, deletedAt });
+		const deletion = { taskId: id, conversationId: latest.conversationId, deletedAt };
+		await recordDeletedProactiveTask(this.sessionArchiveDir, deletion);
+		this.deletedProactiveTasks.set(id, deletion);
 		this.deletedProactiveTaskIds.add(id);
 		await this.purgeProactiveTaskData(latest);
 		return publicProactiveTask({ ...latest, state: "deleted", updatedAt: deletedAt });
+	}
+
+	/** Retries Durable deletions before restoring visible session state. */
+	async restoreDeletedConversations(): Promise<void> {
+		const markers = await scanPages((cursor: Cursor | undefined) =>
+			this.storage.scanDocuments(
+				{ scope: { kind: "session" }, at: "current", kind: "personal-agent.deleted-conversation" },
+				PAGE_SIZE,
+				cursor,
+				BACKGROUND_CONTEXT,
+			),
+		);
+		const durableConversationIds = new Set((await this.scanConversations()).map((record) => String(record.id)));
+		for (const record of markers) {
+			if (!record.key) continue;
+			const marker = await this.harness.snapshot(DeletedConversationDocuments, record.key, BACKGROUND_CONTEXT);
+			if (marker?.deleted !== true) continue;
+			if (durableConversationIds.has(record.key)) this.durableConversationIds.set(record.key, record.key);
+			if (await this.deleteConversation(record.key)) continue;
+			this.sessionIndex.removeConversation(record.key);
+			this.completedConversationDeletions.add(record.key);
+		}
 	}
 
 	/** Rebuilds disposable execution state and resumes unfinished work from indexed JSONL archives. */
@@ -883,8 +913,11 @@ export class DurableTaskService {
 
 	/** Restores persisted due and future proactive tasks before the service starts accepting requests. */
 	async restoreProactiveTasks(): Promise<void> {
-		for (const task of await this.readStoredProactiveTasks()) {
-			if (this.deletedProactiveTaskIds.has(task.id)) await this.purgeProactiveTaskData(task);
+		for (const [taskId, deletion] of this.deletedProactiveTasks) {
+			const task = await this.readStoredProactiveTask(taskId);
+			const archivePath = this.sessionIndex.sessionPath(deletion.conversationId);
+			const archive = archivePath ? openPersonalAgentSessionArchiveAtPath(archivePath, process.cwd(), this.sessionArchiveDir) : undefined;
+			await this.purgeProactiveTaskDataById(taskId, deletion.conversationId, archive, task);
 		}
 		await this.processProactiveTasks();
 	}
@@ -1167,25 +1200,48 @@ export class DurableTaskService {
 	/** Hides a conversation and its tasks from all personal-agent APIs after stopping active work. */
 	async deleteConversation(conversationId: string): Promise<boolean> {
 		const conversation = await this.conversation(conversationId);
-		if (!conversation || await this.isConversationDeleted(conversationId)) return false;
-		await conversation.abort(BACKGROUND_CONTEXT);
-		const archive = this.sessionArchive(conversationId);
-		if (this.generatedCloudFilesDir) {
+		const archivePath = this.sessionIndex.sessionPath(conversationId);
+		const archive = this.sessionArchives.get(conversationId) ?? (archivePath ? openPersonalAgentSessionArchiveAtPath(archivePath, process.cwd(), this.sessionArchiveDir) : undefined);
+		const deleted = await this.isConversationDeleted(conversationId);
+		if (!conversation && !archive) return this.completedConversationDeletions.has(conversationId);
+		if (conversation) await conversation.abort(BACKGROUND_CONTEXT);
+		const proactiveTasks = (await this.readStoredProactiveTasks()).filter((task) => task.conversationId === conversationId);
+		const archivedTaskIds = new Set(archive?.events().flatMap((event) => event.type === "proactive.record" && event.recordType === "task"
+			? [event.taskId]
+			: event.type === "proactive.definition" ? [event.taskId] : []));
+		const ledgerTaskIds = [...this.deletedProactiveTasks]
+			.filter(([, deletion]) => deletion.conversationId === conversationId)
+			.map(([taskId]) => taskId);
+		const taskIds = new Set([...proactiveTasks.map((task) => task.id), ...archivedTaskIds, ...ledgerTaskIds]);
+		for (const taskId of taskIds) {
+			if (this.deletedProactiveTaskIds.has(taskId)) continue;
+			const record = { taskId, conversationId, deletedAt: new Date(this.now()).toISOString() };
+			await recordDeletedProactiveTask(this.sessionArchiveDir, record);
+			this.deletedProactiveTasks.set(taskId, record);
+			this.deletedProactiveTaskIds.add(taskId);
+		}
+		const monitorEvents = (await Promise.all([...taskIds].map((taskId) => this.readMonitorEvents(taskId)))).flat();
+		const occurrences = (await Promise.all([...taskIds].map((taskId) => this.readProactiveOccurrences(taskId)))).flat();
+		if (archive && this.generatedCloudFilesDir) {
 			const generatedFiles = archive.events().filter((event) => event.type === "cloud-file.generated");
 			for (const taskId of new Set(generatedFiles.map((event) => event.taskId))) {
 				await removeGeneratedCloudFiles(generatedFiles, taskId, this.generatedCloudFilesDir);
 			}
 		}
 		await this.harness.commit(async (tx) => {
-			const deleted = await tx.doc(DeletedConversationDocuments, conversationId, conversationId);
-			deleted.deleted = true;
+			for (const taskId of taskIds) await tx.retireDoc(ProactiveTaskDocuments, taskId);
+			for (const event of monitorEvents) await tx.retireDoc(ProactiveMonitorEventDocuments, event.key);
+			for (const occurrence of occurrences) await tx.retireDoc(ProactiveOccurrenceDocuments, occurrence.id);
+			if (deleted) return;
+			const marker = await tx.doc(DeletedConversationDocuments, conversationId, conversationId);
+			marker.deleted = true;
 		}, BACKGROUND_CONTEXT);
-		const archivePath = archive.getSessionFile() ?? this.sessionIndex.sessionPath(conversationId);
-		await this.harness.deleteConversation(conversation.id, BACKGROUND_CONTEXT);
+		if (conversation) await this.harness.deleteConversation(conversation.id, BACKGROUND_CONTEXT);
 		this.durableConversationIds.delete(conversationId);
 		this.sessionArchives.delete(conversationId);
 		this.sessionIndex.removeConversation(conversationId);
 		if (archivePath) await rm(archivePath, { force: true });
+		this.completedConversationDeletions.add(conversationId);
 		return true;
 	}
 
@@ -1702,25 +1758,32 @@ export class DurableTaskService {
 	}
 
 	private async purgeProactiveTaskData(task: ProactiveTaskRecord): Promise<void> {
-		const monitorEvents = await this.readMonitorEvents(task.id);
-		const occurrenceRecords = await this.readProactiveOccurrences(task.id);
-		if (this.generatedCloudFilesDir) {
-			const generatedFiles = this.sessionArchive(task.conversationId).events().filter((event) => event.type === "cloud-file.generated");
-			await removeGeneratedCloudFiles(generatedFiles, task.id, this.generatedCloudFilesDir);
+		await this.purgeProactiveTaskDataById(task.id, task.conversationId, this.sessionArchives.get(task.conversationId), task);
+	}
+
+	private async purgeProactiveTaskDataById(taskId: string, conversationId: string, archive?: PersonalAgentSessionArchive, task?: ProactiveTaskRecord): Promise<void> {
+		const monitorEvents = await this.readMonitorEvents(taskId);
+		const occurrenceRecords = await this.readProactiveOccurrences(taskId);
+		const activeArchive = archive ?? this.sessionArchives.get(conversationId);
+		if (this.generatedCloudFilesDir && activeArchive) {
+			const generatedFiles = activeArchive.events().filter((event) => event.type === "cloud-file.generated");
+			await removeGeneratedCloudFiles(generatedFiles, taskId, this.generatedCloudFilesDir);
 		}
-		const archivePath = this.sessionArchives.get(task.conversationId)?.getSessionFile() ?? this.sessionIndex.sessionPath(task.conversationId);
+		const archivePath = activeArchive?.getSessionFile() ?? this.sessionIndex.sessionPath(conversationId);
 		await this.harness.commit(async (tx) => {
-			await tx.retireDoc(ProactiveTaskDocuments, task.id);
+			await tx.retireDoc(ProactiveTaskDocuments, taskId);
 			for (const event of monitorEvents) await tx.retireDoc(ProactiveMonitorEventDocuments, event.key);
 			for (const occurrence of occurrenceRecords) await tx.retireDoc(ProactiveOccurrenceDocuments, occurrence.id);
-			const deleted = await tx.doc(DeletedConversationDocuments, task.conversationId, task.conversationId);
-			deleted.deleted = true;
+			if (task) {
+				const deleted = await tx.doc(DeletedConversationDocuments, conversationId, conversationId);
+				deleted.deleted = true;
+			}
 		}, BACKGROUND_CONTEXT);
-		const conversation = await this.conversation(task.conversationId);
+		const conversation = await this.conversation(conversationId);
 		if (conversation) await this.harness.deleteConversation(conversation.id, BACKGROUND_CONTEXT);
-		this.durableConversationIds.delete(task.conversationId);
-		this.sessionArchives.delete(task.conversationId);
-		this.sessionIndex.removeConversation(task.conversationId);
+		this.durableConversationIds.delete(conversationId);
+		this.sessionArchives.delete(conversationId);
+		this.sessionIndex.removeConversation(conversationId);
 		if (archivePath) await rm(archivePath, { force: true });
 	}
 

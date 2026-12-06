@@ -209,3 +209,4 @@ jobs:
             echo "| Image build | ${BUILD_SECONDS:-failed} |"
             echo "| Restart and readiness | ${RESTART_SECONDS:-failed} |"
           } >> "$GITHUB_STEP_SUMMARY"
+
