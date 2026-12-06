@@ -48,6 +48,7 @@ export async function startPersonalAgentServer(
 		{
 			...(env.AGENT_DATABASE_URL ? { databaseUrl: env.AGENT_DATABASE_URL } : {}),
 			...(env.AGENT_STORAGE_PATH ? { storagePath: env.AGENT_STORAGE_PATH } : {}),
+			...(env.AGENT_SESSION_ARCHIVE_DIR ? { sessionArchiveDir: env.AGENT_SESSION_ARCHIVE_DIR } : {}),
 			...(pcCommandBroker ? { pcCommandBroker } : {}),
 			...options.taskServiceOptions,
 		},
@@ -327,6 +328,8 @@ async function handleRequest(
 			return writeJson(response, status, { error: message });
 		}
 	}
+	if (request.method === "GET" && url.pathname === "/api/conversations")
+		return writeJson(response, 200, tasks.listConversations());
 	const conversationEvents = /^\/api\/conversations\/([^/]+)\/events$/u.exec(url.pathname);
 	const conversationCancel = /^\/api\/conversations\/([^/]+)\/cancel$/u.exec(url.pathname);
 	const conversationDelete = /^\/api\/conversations\/([^/]+)$/u.exec(url.pathname);

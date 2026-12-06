@@ -35,6 +35,8 @@ import { PcCommandBroker } from "./pc-companion.ts";
 import { createPcCompanionExtension } from "./pc-companion-tool.ts";
 import { nextOccurrenceAt } from "./recurrence.ts";
 import { isPermanentProactiveFailure, MAX_PROACTIVE_RETRIES, proactiveRepairRequest, proactiveResultFingerprint } from "./proactive-reliability.ts";
+import { openPersonalAgentSessionArchive, type PersonalAgentSessionArchive } from "./session-archive.ts";
+import { openPersonalAgentSessionIndex, type PersonalAgentConversationSummary, type PersonalAgentSessionIndex } from "./session-index.ts";
 
 const USER_ENTRY_KIND = "personal-agent.user";
 const PAGE_SIZE = 256;
@@ -209,6 +211,7 @@ export type DurableTaskServiceOptions = {
 	readonly storage?: Storage;
 	readonly storagePath?: string;
 	readonly databaseUrl?: string;
+	readonly sessionArchiveDir?: string;
 	readonly pcCommandBroker?: PcCommandBroker;
 	readonly now?: () => number;
 	readonly schedulerIntervalMs?: number;
@@ -221,6 +224,8 @@ export async function openDurableTaskService(
 	searchConfiguration: McpSearchConfiguration | undefined,
 	options: DurableTaskServiceOptions = {},
 ): Promise<DurableTaskService> {
+	const sessionArchiveDir = resolve(options.sessionArchiveDir ?? ".personal-agent-data/sessions");
+	const sessionIndex = await openPersonalAgentSessionIndex(sessionArchiveDir, process.cwd());
 	const registry = createRegistry();
 	let searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined;
 	if (searchConfiguration) {
@@ -233,32 +238,41 @@ export async function openDurableTaskService(
 	if (searchExtension) registry.install(searchExtension);
 	const pcCompanionExtension = options.pcCommandBroker ? createPcCompanionExtension(options.pcCommandBroker) : undefined;
 	if (pcCompanionExtension) registry.install(pcCompanionExtension);
-	const storage = options.storage ?? (options.databaseUrl
-		? await openMysqlStorage(options.databaseUrl, BACKGROUND_CONTEXT)
-		: await openSqliteStorage(options.storagePath));
-	const harness = await Harness.open(
-		storage,
-		{
-			models: modelRuntime.models,
+	let harness: Harness | undefined;
+	try {
+		const storage = options.storage ?? (options.databaseUrl
+			? await openMysqlStorage(options.databaseUrl, BACKGROUND_CONTEXT)
+			: await openSqliteStorage(options.storagePath));
+		harness = await Harness.open(
+			storage,
+			{
+				models: modelRuntime.models,
+				registry,
+				settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 2_000 } },
+			},
+			BACKGROUND_CONTEXT,
+		);
+		const service = new DurableTaskService(
+			harness,
+			storage,
+			modelRuntime,
 			registry,
-			settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 2_000 } },
-		},
-		BACKGROUND_CONTEXT,
-	);
-	harness.resume();
-	const service = new DurableTaskService(
-		harness,
-		storage,
-		modelRuntime,
-		registry,
-		searchConfiguration,
-		searchExtension,
-		options.pcCommandBroker,
-		pcCompanionExtension,
-		options,
-	);
-	await service.restoreProactiveTasks();
-	return service;
+			searchConfiguration,
+			searchExtension,
+			options.pcCommandBroker,
+			pcCompanionExtension,
+			sessionIndex,
+			options,
+		);
+		await service.restoreProactiveTasks();
+		harness.resume();
+		service.startScheduler();
+		return service;
+	} catch (error) {
+		if (harness) await harness.close(BACKGROUND_CONTEXT).catch(() => {});
+		sessionIndex.close();
+		throw error;
+	}
 }
 
 /** Executes and reads browser tasks through the durable conversation store. */
@@ -273,6 +287,9 @@ export class DurableTaskService {
 	private readonly now: () => number;
 	private readonly schedulerIntervalMs: number;
 	private readonly proactiveTimeoutMs: Record<TaskMode, number>;
+	private readonly sessionArchiveDir: string;
+	private readonly sessionIndex: PersonalAgentSessionIndex;
+	private readonly sessionArchives = new Map<string, PersonalAgentSessionArchive>();
 	private readonly activeProactiveTasks = new Set<string>();
 	private readonly activeProactiveSchedules = new Map<string, { readonly signature: string; readonly task: Promise<ProactiveTask> }>();
 	private schedulerTimer: NodeJS.Timeout | undefined;
@@ -290,6 +307,7 @@ export class DurableTaskService {
 		searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined,
 		pcCommandBroker: PcCommandBroker | undefined,
 		pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined,
+		sessionIndex: PersonalAgentSessionIndex,
 		options: DurableTaskServiceOptions,
 	) {
 		this.harness = harness;
@@ -302,10 +320,8 @@ export class DurableTaskService {
 		this.now = options.now ?? Date.now;
 		this.schedulerIntervalMs = options.schedulerIntervalMs ?? 1_000;
 		this.proactiveTimeoutMs = { chat: options.proactiveTimeoutMs?.chat ?? 120_000, research: options.proactiveTimeoutMs?.research ?? 300_000 };
-		this.schedulerTimer = setInterval(() => {
-			void this.processProactiveTasks().catch((error: unknown) => console.error("Personal agent proactive task scheduler failed:", error));
-		}, this.schedulerIntervalMs);
-		this.schedulerTimer.unref();
+		this.sessionArchiveDir = resolve(options.sessionArchiveDir ?? ".personal-agent-data/sessions");
+		this.sessionIndex = sessionIndex;
 		this.searchExtension = searchExtension;
 		if (searchConfiguration && !searchExtension) {
 			this.searchRetryTimer = setInterval(() => {
@@ -313,6 +329,14 @@ export class DurableTaskService {
 			}, 30_000);
 			this.searchRetryTimer.unref();
 		}
+	}
+
+	/** Starts proactive scheduling after session indexing and task recovery have completed. */
+	startScheduler(): void {
+		this.schedulerTimer = setInterval(() => {
+			void this.processProactiveTasks().catch((error: unknown) => console.error("Personal agent proactive task scheduler failed:", error));
+		}, this.schedulerIntervalMs);
+		this.schedulerTimer.unref();
 	}
 
 	/** Persists a one-time task definition before acknowledging it and returns its current state. */
@@ -688,8 +712,10 @@ export class DurableTaskService {
 				task?.request === request &&
 				task.mode === mode &&
 				(requestedConversationId === undefined || task.conversationId === requestedConversationId)
-			)
+			) {
+				await this.archiveAcceptedTask(task);
 				return task;
+			}
 			throw new Error("This request id already belongs to a different message.");
 		}
 		if (mode === "research") await this.ensureSearchExtension();
@@ -706,6 +732,7 @@ export class DurableTaskService {
 			BACKGROUND_CONTEXT,
 		);
 		const submittedAt = new Date().toISOString();
+		await this.archiveAcceptedSubmission(String(conversation.id), requestId, request, mode, submittedAt);
 		await conversation.commit(async (tx) => {
 			const metadata = await tx.doc(PersonalAgentTaskMetadata, conversation.id, requestId, requestId);
 			metadata.request = request;
@@ -723,6 +750,43 @@ export class DurableTaskService {
 		const task = found?.task;
 		if (!task) throw new Error("The durable submission was accepted but its task record could not be read.");
 		return task;
+	}
+
+	private async archiveAcceptedTask(task: ResearchTask): Promise<void> {
+		await this.archiveAcceptedSubmission(task.conversationId, task.id, task.request, task.mode, task.createdAt);
+	}
+
+	private async archiveAcceptedSubmission(
+		conversationId: string,
+		requestId: string,
+		request: string,
+		mode: TaskMode,
+		submittedAt: string,
+	): Promise<void> {
+		let archive = this.sessionArchives.get(conversationId);
+		if (!archive) {
+			archive = openPersonalAgentSessionArchive({
+				cwd: process.cwd(),
+				sessionDir: this.sessionArchiveDir,
+				conversationId,
+				sessionPath: this.sessionIndex.sessionPath(conversationId),
+			});
+			this.sessionArchives.set(conversationId, archive);
+		}
+		archive.append({
+			type: "submission.accepted",
+			eventId: `submission:${requestId}`,
+			requestId,
+			mode,
+			request,
+			submittedAt,
+		});
+		this.sessionIndex.upsert(archive.snapshot());
+	}
+
+	/** Lists the session metadata currently available in the rebuildable SQLite projection. */
+	listConversations(): readonly PersonalAgentConversationSummary[] {
+		return this.sessionIndex.list();
 	}
 
 	/** Returns one task by its stable browser request id. */
@@ -780,11 +844,12 @@ export class DurableTaskService {
 		return true;
 	}
 
-	/** Closes the durable harness and its SQLite storage. */
-	close(): Promise<void> {
+	/** Closes the durable harness, its storage, and the disposable session index. */
+	async close(): Promise<void> {
 		if (this.schedulerTimer) clearInterval(this.schedulerTimer);
 		if (this.searchRetryTimer) clearInterval(this.searchRetryTimer);
-		return this.harness.close(BACKGROUND_CONTEXT);
+		await this.harness.close(BACKGROUND_CONTEXT);
+		this.sessionIndex.close();
 	}
 
 	private async processProactiveTasks(): Promise<void> {

@@ -40,6 +40,9 @@ services:
             AGENT_SEARCH_MCP_KEYLESS: ${AGENT_SEARCH_MCP_KEYLESS:-false}
             AGENT_SEARCH_MCP_TOOL: ${AGENT_SEARCH_MCP_TOOL:-}
             AGENT_DATABASE_URL: ${AGENT_DATABASE_URL:?Set AGENT_DATABASE_URL in .env}
+            AGENT_SESSION_ARCHIVE_DIR: /var/lib/personal-agent/sessions
+        volumes:
+            - /srv/personal-agent/sessions:/var/lib/personal-agent/sessions
         depends_on:
             mysql:
                 condition: service_healthy

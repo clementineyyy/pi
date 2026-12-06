@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -24,6 +24,7 @@ test(
 	async (t) => {
 		const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-recovery-"));
 		const databasePath = join(directory, "agent.sqlite");
+		const sessionArchiveDir = join(directory, "sessions");
 		const responses: ModelResponse[] = [];
 		const calls: ModelCall[] = [];
 		const endpoint = createServer(async (request, response) => {
@@ -80,6 +81,7 @@ test(
 			AGENT_MODEL_ID: "controlled-test-model",
 			AGENT_MODEL_API_KEY: "controlled-test-key",
 			AGENT_STORAGE_PATH: databasePath,
+			AGENT_SESSION_ARCHIVE_DIR: sessionArchiveDir,
 		};
 		let service = await startPersonalAgentServer({ env });
 		let origin = `http://${service.host}:${service.port}`;
@@ -90,6 +92,13 @@ test(
 				request: "Finish even when the browser closes.",
 			};
 			const firstTask = await submit(origin, firstRequest);
+			const archiveFiles = (await readdir(sessionArchiveDir)).filter((file) => file.endsWith(".jsonl"));
+			assert.equal(archiveFiles.length, 1);
+			const archivedEntries = (await readFile(join(sessionArchiveDir, archiveFiles[0]!), "utf8"))
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as { type: string; customType?: string; data?: { event?: { requestId?: string; type?: string } } });
+			assert.ok(archivedEntries.some((entry) => entry.type === "custom" && entry.customType === "personal-agent.state.v1" && entry.data?.event?.type === "submission.accepted" && entry.data.event.requestId === firstRequest.requestId));
 			await waitFor(() => calls.length >= 1);
 
 			const disconnectedClient = new SseReader(await fetch(conversationEventsUrl(origin, firstTask.conversationId)));
@@ -158,6 +167,77 @@ test(
 	},
 );
 
+test("the service does not start when its session archive directory cannot host the index", { timeout: 15_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-archive-failure-"));
+	const archivePath = join(directory, "archive-is-a-file");
+	await writeFile(archivePath, "not a directory");
+	let modelCalls = 0;
+	const endpoint = createServer((_request, response) => {
+		modelCalls++;
+		response.writeHead(500).end("The model must not be called for an unarchived task.");
+	});
+	await listen(endpoint);
+	const address = endpoint.address() as AddressInfo;
+	t.after(async () => {
+		await close(endpoint);
+		await rm(directory, { recursive: true, force: true });
+	});
+	await assert.rejects(() => startPersonalAgentServer({
+		env: {
+			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
+			AGENT_MODEL_ID: "controlled-test-model",
+			AGENT_MODEL_API_KEY: "controlled-test-key",
+			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+			AGENT_SESSION_ARCHIVE_DIR: archivePath,
+		},
+	}));
+	assert.equal(modelCalls, 0);
+	assert.equal(endpoint.listening, true);
+});
+
+test("conversation metadata is rebuilt from JSONL when the SQLite index is missing or corrupt", { timeout: 20_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-index-recovery-"));
+	const sessionArchiveDir = join(directory, "sessions");
+	const endpoint = createServer((_request, response) => writeCompletion(response, "A durable preview from the assistant."));
+	await listen(endpoint);
+	const modelAddress = endpoint.address() as AddressInfo;
+	const env: NodeJS.ProcessEnv = {
+		AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+		AGENT_MODEL_ID: "indexed-test-model",
+		AGENT_MODEL_API_KEY: "controlled-test-key",
+		AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+		AGENT_SESSION_ARCHIVE_DIR: sessionArchiveDir,
+	};
+	let service = await startPersonalAgentServer({ env });
+	let origin = `http://${service.host}:${service.port}`;
+	t.after(async () => {
+		await service.close();
+		await close(endpoint);
+		await rm(directory, { recursive: true, force: true });
+	});
+
+	const accepted = await submit(origin, {
+		requestId: "indexed-request-1",
+		request: "Find this conversation from its indexed metadata.",
+	});
+	await waitFor(async () => (await getTask(origin, accepted.id)).state === "succeeded" ? true : undefined);
+	const beforeRestart = await listConversations(origin);
+	assert.equal(beforeRestart.length, 1);
+	assert.equal(beforeRestart[0]?.conversationId, accepted.conversationId);
+	assert.equal(beforeRestart[0]?.preview, "Find this conversation from its indexed metadata.");
+
+	await service.close();
+	service = await startPersonalAgentServer({ env });
+	origin = `http://${service.host}:${service.port}`;
+	assert.deepEqual(await listConversations(origin), beforeRestart);
+
+	await service.close();
+	await writeFile(join(sessionArchiveDir, "session-index.sqlite"), "not a SQLite database");
+	service = await startPersonalAgentServer({ env });
+	origin = `http://${service.host}:${service.port}`;
+	assert.deepEqual(await listConversations(origin), beforeRestart);
+});
+
 class SseReader {
 	private readonly reader: ReadableStreamDefaultReader<Uint8Array>;
 	private readonly decoder = new TextDecoder();
@@ -205,6 +285,24 @@ async function getTask(origin: string, id: string): Promise<ResearchTask> {
 	const response = await fetch(`${origin}/api/tasks/${encodeURIComponent(id)}`);
 	assert.equal(response.status, 200);
 	return await response.json() as ResearchTask;
+}
+
+async function listConversations(origin: string): Promise<readonly {
+	readonly conversationId: string;
+	readonly sessionId: string;
+	readonly preview: string;
+	readonly modelId?: string;
+	readonly recency: string;
+}[]> {
+	const response = await fetch(`${origin}/api/conversations`);
+	assert.equal(response.status, 200);
+	return await response.json() as readonly {
+		readonly conversationId: string;
+		readonly sessionId: string;
+		readonly preview: string;
+		readonly modelId?: string;
+		readonly recency: string;
+	}[];
 }
 
 function conversationEventsUrl(origin: string, conversationId: string): string {
