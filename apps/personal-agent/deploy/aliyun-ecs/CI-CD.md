@@ -4,10 +4,13 @@
 self-hosted GitHub Actions runner on the ECS, so the workflow does not connect to a hard-coded public IP and does not
 require opening SSH to GitHub-hosted runner address ranges. The runner connects to GitHub over outbound HTTPS.
 
-The workflow checks out the pushed commit, synchronizes it to `/srv/personal-agent/app`, preserves server-only `.env`
-files and `.personal-agent-data`, builds the Personal Agent image, restarts the Compose services, and checks API
-readiness for up to 60 seconds. Checked-in `.env.example` templates are still synchronized. The MySQL data directory remains
-`/srv/personal-agent/mysql`. Model credentials stay in the ECS `.env`; they are not added to GitHub. If pushes arrive
+The workflow checks out the pushed commit and verifies the MySQL migration marker before changing the server. It then
+synchronizes source to `/srv/personal-agent/app`, preserves server-only `.env` files and `.personal-agent-data`, and
+builds the Personal Agent image. Before removing MySQL, it stops the app and backup loop, creates a fresh JSONL backup,
+and verifies its manifest hashes and exact match with the current session archives. It starts the app without removing
+the MySQL container, checks API readiness, and only then removes the MySQL container, data directory, and image. A failed
+backup check restarts the app and leaves MySQL and its data in place. Checked-in `.env.example` templates are still
+synchronized. Model credentials stay in the ECS `.env`; they are not added to GitHub. If pushes arrive
 during an active deployment, GitHub keeps only the latest pending deployment, so the newest `main` state is deployed
 after the current run.
 

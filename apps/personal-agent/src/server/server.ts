@@ -47,7 +47,6 @@ export async function startPersonalAgentServer(
 		modelRuntime,
 		readMcpSearchConfiguration(env),
 		{
-			...(env.AGENT_DATABASE_URL ? { databaseUrl: env.AGENT_DATABASE_URL } : {}),
 			...(env.AGENT_STORAGE_PATH ? { storagePath: env.AGENT_STORAGE_PATH } : {}),
 			...(env.AGENT_SESSION_ARCHIVE_DIR ? { sessionArchiveDir: env.AGENT_SESSION_ARCHIVE_DIR } : {}),
 			...(env.AGENT_CLOUD_OUTPUT_DIR ? { generatedCloudFilesDir: env.AGENT_CLOUD_OUTPUT_DIR } : {}),

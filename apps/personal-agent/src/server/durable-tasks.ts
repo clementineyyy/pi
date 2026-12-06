@@ -16,8 +16,8 @@ import {
 	type SubmissionRecord,
 } from "@earendil-works/pi-durable";
 import { createHash } from "node:crypto";
-import { readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { readFile, rm } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
 import type {
 	ProactiveCadence,
@@ -34,7 +34,6 @@ import {
 	createDurableMcpPublicSearchExtension,
 	type McpSearchConfiguration,
 } from "./search.ts";
-import { openMysqlStorage } from "./mysql-storage.ts";
 import { PcCommandBroker } from "./pc-companion.ts";
 import { createPcCompanionExtension } from "./pc-companion-tool.ts";
 import { createGeneratedCloudFileExtension, type GeneratedCloudFileRegistration } from "./generated-cloud-file-tool.ts";
@@ -226,7 +225,6 @@ const DeletedConversationDocuments = defineDocFamily<DeletedConversationRecord, 
 export type DurableTaskServiceOptions = {
 	readonly storage?: Storage;
 	readonly storagePath?: string;
-	readonly databaseUrl?: string;
 	readonly sessionArchiveDir?: string;
 	readonly generatedCloudFilesDir?: string;
 	readonly pcCommandBroker?: PcCommandBroker;
@@ -244,7 +242,6 @@ export async function openDurableTaskService(
 	const sessionArchiveDir = resolve(options.sessionArchiveDir ?? ".personal-agent-data/sessions");
 	const deletedProactiveTasks = await readDeletedProactiveTasks(sessionArchiveDir);
 	const deletedProactiveTaskIds = new Set(deletedProactiveTasks.keys());
-	const deletedConversationIds = new Set([...deletedProactiveTasks.values()].map((record) => record.conversationId));
 	let sessionIndex = await openPersonalAgentSessionIndex(sessionArchiveDir, process.cwd(), deletedProactiveTaskIds);
 	const registry = createRegistry();
 	let searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined;
@@ -260,37 +257,6 @@ export async function openDurableTaskService(
 	if (pcCompanionExtension) registry.install(pcCompanionExtension);
 	let harness: Harness | undefined;
 	try {
-		const migrationMarker = join(sessionArchiveDir, "legacy-mysql-migration.jsonl.complete");
-		const migrationComplete = await hasMysqlMigrationMarker(migrationMarker);
-		if (options.databaseUrl && !options.storage && !migrationComplete) {
-			const legacyStorage = await openMysqlStorage(options.databaseUrl, BACKGROUND_CONTEXT);
-			const legacyHarness = await Harness.open(
-				legacyStorage,
-				{ models: modelRuntime.models, registry, settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 2_000 } } },
-				BACKGROUND_CONTEXT,
-			);
-			const migrationService = new DurableTaskService(
-				legacyHarness,
-				legacyStorage,
-				modelRuntime,
-				registry,
-				searchConfiguration,
-				searchExtension,
-				options.pcCommandBroker,
-				pcCompanionExtension,
-				sessionIndex,
-				deletedProactiveTaskIds,
-				deletedConversationIds,
-				{ ...options, generatedCloudFilesDir: undefined },
-			);
-			try {
-				await migrationService.migrateLegacyMysqlHistory();
-			} finally {
-				await migrationService.close();
-			}
-			sessionIndex = await openPersonalAgentSessionIndex(sessionArchiveDir, process.cwd(), deletedProactiveTaskIds);
-			await writeMysqlMigrationMarker(migrationMarker, new Date().toISOString());
-		}
 		const storage = options.storage ?? new MemoryStorage();
 		harness = await Harness.open(
 			storage,
@@ -312,14 +278,9 @@ export async function openDurableTaskService(
 			pcCompanionExtension,
 			sessionIndex,
 			deletedProactiveTaskIds,
-			deletedConversationIds,
 			options,
 		);
 		await service.restoreJsonlState();
-		if (options.databaseUrl && options.storage && !migrationComplete) {
-			await service.migrateLegacyMysqlHistory();
-			await writeMysqlMigrationMarker(migrationMarker, new Date().toISOString());
-		}
 		await service.restoreProactiveTasks();
 		harness.resume();
 		service.startScheduler();
@@ -329,22 +290,6 @@ export async function openDurableTaskService(
 		sessionIndex.close();
 		throw error;
 	}
-}
-
-async function hasMysqlMigrationMarker(path: string): Promise<boolean> {
-	try {
-		const marker: unknown = JSON.parse(await readFile(path, "utf8"));
-		return isRecord(marker) && marker.format === "pi-personal-agent-mysql-migration-v1" && typeof marker.completedAt === "string";
-	} catch {
-		return false;
-	}
-}
-
-async function writeMysqlMigrationMarker(path: string, completedAt: string): Promise<void> {
-	await writeFile(path, `${JSON.stringify({ format: "pi-personal-agent-mysql-migration-v1", completedAt })}\n`, { encoding: "utf8", flag: "wx" }).catch(async (error: unknown) => {
-		if (!isRecord(error) || error.code !== "EEXIST") throw error;
-		if (!(await hasMysqlMigrationMarker(path))) throw new Error("The existing MySQL migration marker is invalid.");
-	});
 }
 
 /** Executes and reads browser tasks through the durable conversation store. */
@@ -364,7 +309,6 @@ export class DurableTaskService {
 	private readonly generatedCloudFilesDir: string | undefined;
 	private readonly sessionIndex: PersonalAgentSessionIndex;
 	private readonly deletedProactiveTaskIds: Set<string>;
-	private readonly deletedConversationIds: Set<string>;
 	private readonly sessionArchives = new Map<string, PersonalAgentSessionArchive>();
 	private readonly durableConversationIds = new Map<string, string>();
 	private readonly recoveredSubmissionTimes = new Map<string, string>();
@@ -390,7 +334,6 @@ export class DurableTaskService {
 		pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined,
 		sessionIndex: PersonalAgentSessionIndex,
 		deletedProactiveTaskIds: Set<string>,
-		deletedConversationIds: Set<string>,
 		options: DurableTaskServiceOptions,
 	) {
 		this.harness = harness;
@@ -411,7 +354,6 @@ export class DurableTaskService {
 		if (this.generatedCloudFileExtension) this.registry.install(this.generatedCloudFileExtension);
 		this.sessionIndex = sessionIndex;
 		this.deletedProactiveTaskIds = deletedProactiveTaskIds;
-		this.deletedConversationIds = deletedConversationIds;
 		this.searchExtension = searchExtension;
 		if (searchConfiguration && !searchExtension) {
 			this.searchRetryTimer = setInterval(() => {
@@ -1174,74 +1116,6 @@ export class DurableTaskService {
 			files: archives.map((archive) => archive.file),
 			manifest: archives.map((archive) => archive.manifestEntry),
 		};
-	}
-
-	/** Copies legacy Durable transcripts and proactive records into their owning JSONL sessions. */
-	async migrateLegacyMysqlHistory(): Promise<void> {
-		for (const record of await this.scanConversations()) {
-			const conversationId = String(record.id);
-			this.durableConversationIds.set(conversationId, conversationId);
-			if (this.deletedConversationIds.has(conversationId) || await this.isConversationDeleted(conversationId)) continue;
-			const conversation = await this.harness.conversation(record.id, BACKGROUND_CONTEXT);
-			if (!conversation) continue;
-			const archive = this.sessionArchive(conversationId);
-			for (const entry of await this.scanEntries(conversation)) {
-				const requestId = requestIdFrom(entry);
-				for (const [messageIndex, message] of (entry.model ?? []).entries()) {
-					const messageHash = createHash("sha256").update(JSON.stringify(message)).digest("hex");
-					archive.appendMigratedMessage({
-						type: "migration.message",
-						eventId: `migration:message:${entry.id}:${messageIndex}:${messageHash}`,
-						...(requestId !== undefined ? { requestId } : {}),
-						sourceEntryId: String(entry.id),
-						messageIndex,
-						message,
-					});
-				}
-			}
-			for (const submission of await scanPages((cursor: Cursor | undefined) => this.storage.scanSubmissions(
-				{ conversationId: record.id, order: "ascending" }, PAGE_SIZE, cursor, BACKGROUND_CONTEXT,
-			))) {
-				if (submission.type !== "input" || submission.requestId === undefined) continue;
-				const metadata = await this.harness.snapshot(PersonalAgentTaskMetadata, record.id, submission.requestId, BACKGROUND_CONTEXT);
-				if (!metadata) continue;
-				const submittedAt = metadata.submittedAt || new Date().toISOString();
-				await this.archiveAcceptedSubmission(conversationId, submission.requestId, metadata.request, metadata.mode, submittedAt, metadata.fileReferences);
-				await this.taskFromMetadata(conversation, submission.requestId, metadata, submission);
-			}
-			for (const task of await this.readProactiveTasks()) {
-				if (task.conversationId !== conversationId) continue;
-				archive.append({
-					type: "migration.document",
-					eventId: `migration:document:personal-agent.proactive-task:${task.id}`,
-					documentKind: "personal-agent.proactive-task",
-					documentKey: task.id,
-					document: task as unknown as JsonObject,
-					migratedAt: task.updatedAt,
-				});
-				for (const occurrence of await this.readProactiveOccurrences(task.id)) {
-					archive.append({
-						type: "migration.document",
-						eventId: `migration:document:personal-agent.proactive-occurrence:${occurrence.id}`,
-						documentKind: "personal-agent.proactive-occurrence",
-						documentKey: occurrence.id,
-						document: occurrence as unknown as JsonObject,
-						migratedAt: occurrence.completedAt || task.updatedAt,
-					});
-				}
-				for (const event of await this.readMonitorEvents(task.id)) {
-					archive.append({
-						type: "migration.document",
-						eventId: `migration:document:personal-agent.proactive-monitor-event:${event.key}`,
-						documentKind: "personal-agent.proactive-monitor-event",
-						documentKey: event.key,
-						document: event as unknown as JsonObject,
-						migratedAt: event.acceptedAt,
-					});
-				}
-			}
-			this.sessionIndex.upsert(archive.snapshot());
-		}
 	}
 
 	/** Returns one task by its stable browser request id. */

@@ -31,6 +31,21 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify MySQL migration marker before source changes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
+          docker compose --env-file .env exec -T personal-agent node --input-type=module -e '
+            import { readFile } from "node:fs/promises";
+            const markerPath = `${process.env.AGENT_SESSION_ARCHIVE_DIR}/legacy-mysql-migration.jsonl.complete`;
+            const marker = JSON.parse(await readFile(markerPath, "utf8"));
+            if (marker.format !== "pi-personal-agent-mysql-migration-v1" || typeof marker.completedAt !== "string" || Number.isNaN(Date.parse(marker.completedAt))) {
+              throw new Error("The legacy MySQL migration marker is missing or invalid");
+            }
+            console.log(`Legacy MySQL migration marker verified (${marker.completedAt})`);
+          '
+
       - name: Sync source
         id: sync
         shell: bash
@@ -64,6 +79,20 @@ jobs:
           set -Eeuo pipefail
           started=$SECONDS
           cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
+          recover_services() {
+            result=$?
+            trap - EXIT
+            if [[ "$result" != 0 ]]; then
+              docker compose --env-file .env up -d --no-build --wait --wait-timeout 180 || true
+            fi
+            exit "$result"
+          }
+          trap recover_services EXIT
+          docker compose --env-file .env stop personal-agent session-backup
+          docker compose --env-file .env run --rm --no-deps --entrypoint node session-backup \
+            --experimental-strip-types /workspace/apps/personal-agent/scripts/backup-sessions.ts
+          docker compose --env-file .env run --rm --no-deps --entrypoint node session-backup \
+            --experimental-strip-types /workspace/apps/personal-agent/scripts/backup-sessions.ts --verify
           docker compose --env-file .env up -d --no-build --wait --wait-timeout 180
           ready=0
           for attempt in $(seq 1 30); do
@@ -90,6 +119,40 @@ jobs:
             exit 1
           fi
           echo "seconds=$((SECONDS - started))" >> "$GITHUB_OUTPUT"
+
+      - name: Remove retired MySQL data and image
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
+          docker compose --env-file .env up -d --no-build --remove-orphans --wait --wait-timeout 180
+          mysql_containers=$(docker ps -aq --filter ancestor=public.ecr.aws/docker/library/mysql:8.4)
+          if [[ -n "$mysql_containers" ]]; then
+            echo "A container still uses the MySQL image; refusing to delete MySQL data or image" >&2
+            exit 1
+          fi
+          sed -i -E '/^(AGENT_MYSQL_DATABASE|AGENT_MYSQL_USER|AGENT_MYSQL_PASSWORD|MYSQL_ROOT_PASSWORD|AGENT_DATABASE_URL)=/d' .env
+          docker run --rm --network none --volume /srv/personal-agent:/host pi-personal-agent:latest \
+            node --input-type=module -e '
+              import { existsSync, lstatSync, realpathSync, rmSync } from "node:fs";
+              import { resolve } from "node:path";
+              const target = "/host/mysql";
+              if (existsSync(target)) {
+                const targetStats = lstatSync(target);
+                if (resolve(target) !== "/host/mysql" || !targetStats.isDirectory() || targetStats.isSymbolicLink() || realpathSync(target) !== target) {
+                  throw new Error("Unexpected MySQL data directory");
+                }
+                rmSync(target, { recursive: true, force: true });
+                console.log("Removed the verified, retired MySQL data directory");
+              } else {
+                console.log("The retired MySQL data directory is already absent");
+              }
+            '
+          if docker image inspect public.ecr.aws/docker/library/mysql:8.4 >/dev/null 2>&1; then
+            docker image rm public.ecr.aws/docker/library/mysql:8.4
+          else
+            echo "The MySQL image is already absent"
+          fi
 
       - name: Report deployment timings
         if: always()

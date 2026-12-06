@@ -1,25 +1,4 @@
 services:
-    mysql:
-        image: public.ecr.aws/docker/library/mysql:8.4
-        restart: unless-stopped
-        mem_limit: 512m
-        command: ["--innodb-buffer-pool-size=96M", "--max-connections=20"]
-        environment:
-            MYSQL_DATABASE: ${AGENT_MYSQL_DATABASE:?Set AGENT_MYSQL_DATABASE in .env}
-            MYSQL_USER: ${AGENT_MYSQL_USER:?Set AGENT_MYSQL_USER in .env}
-            MYSQL_PASSWORD: ${AGENT_MYSQL_PASSWORD:?Set AGENT_MYSQL_PASSWORD in .env}
-            MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
-        volumes:
-            - /srv/personal-agent/mysql:/var/lib/mysql
-        networks:
-            - database
-        healthcheck:
-            test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
-            interval: 10s
-            timeout: 5s
-            retries: 12
-            start_period: 30s
-
     personal-agent:
         image: pi-personal-agent:latest
         build:
@@ -40,18 +19,13 @@ services:
             AGENT_SEARCH_MCP_TOKEN: ${AGENT_SEARCH_MCP_TOKEN:-}
             AGENT_SEARCH_MCP_KEYLESS: ${AGENT_SEARCH_MCP_KEYLESS:-false}
             AGENT_SEARCH_MCP_TOOL: ${AGENT_SEARCH_MCP_TOOL:-}
-            AGENT_DATABASE_URL: ${AGENT_DATABASE_URL:?Set AGENT_DATABASE_URL in .env}
             AGENT_SESSION_ARCHIVE_DIR: /var/lib/personal-agent/sessions
             AGENT_SESSION_BACKUP_DIR: /var/lib/personal-agent/backups
         volumes:
             - /srv/personal-agent/sessions:/var/lib/personal-agent/sessions
             - /srv/personal-agent/backups:/var/lib/personal-agent/backups
-        depends_on:
-            mysql:
-                condition: service_healthy
         networks:
             - proxy
-            - database
 
     session-backup:
         image: pi-personal-agent:latest
@@ -97,9 +71,6 @@ services:
 networks:
     proxy:
         driver: bridge
-    database:
-        driver: bridge
-        internal: true
 
 volumes:
     caddy_data:

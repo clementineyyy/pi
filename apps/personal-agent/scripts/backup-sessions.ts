@@ -34,6 +34,13 @@ export type SessionArchiveBackup = {
 	readonly files: readonly BackupFile[];
 };
 
+export type SessionArchiveBackupVerification = {
+	readonly path: string;
+	readonly createdAt: string;
+	readonly sessionCount: number;
+	readonly fileCount: number;
+};
+
 /** Copies current JSONL sessions and the deletion ledger, then prunes backups older than 30 days. */
 export async function backupSessionArchives(options: BackupSessionArchivesOptions): Promise<SessionArchiveBackup> {
 	const now = options.now ?? Date.now;
@@ -69,6 +76,104 @@ export async function backupSessionArchives(options: BackupSessionArchivesOption
 	}
 	await pruneOldBackups(backupDir, now() - RETENTION_MS);
 	return { path: backupPath, createdAt, files };
+}
+
+/** Verifies the migration marker and that the latest backup contains the exact current session archives. */
+export async function verifySessionArchiveBackup(options: BackupSessionArchivesOptions): Promise<SessionArchiveBackupVerification> {
+	const sessionDir = resolve(options.sessionDir);
+	const backupDir = resolve(options.backupDir);
+	const markerPath = join(sessionDir, MYSQL_MIGRATION_MARKER);
+	let markerContents: string;
+	try {
+		markerContents = await readFile(markerPath, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("The MySQL migration marker is missing.");
+		throw error;
+	}
+	let marker: unknown;
+	try {
+		marker = JSON.parse(markerContents);
+	} catch {
+		throw new Error("The MySQL migration marker is invalid.");
+	}
+	if (!isRecord(marker) || marker.format !== "pi-personal-agent-mysql-migration-v1" || typeof marker.completedAt !== "string" || Number.isNaN(Date.parse(marker.completedAt))) {
+		throw new Error("The MySQL migration marker is invalid.");
+	}
+
+	const backupEntries = await readdir(backupDir, { withFileTypes: true }).catch((error: unknown) => {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("No complete session archive backup was found.");
+		throw error;
+	});
+	const latestBackup = backupEntries
+		.filter((entry) => entry.isDirectory() && timestampFromBackupName(entry.name) !== undefined)
+		.sort((left, right) => left.name.localeCompare(right.name))
+		.at(-1);
+	if (latestBackup === undefined) throw new Error("No complete session archive backup was found.");
+	const backupPath = join(backupDir, latestBackup.name);
+	const manifest: unknown = JSON.parse(await readFile(join(backupPath, "manifest.json"), "utf8"));
+	if (!isBackupManifest(manifest) || typeof manifest.createdAt !== "string" || Number.isNaN(Date.parse(manifest.createdAt))) {
+		throw new Error("The latest session archive backup has an invalid manifest.");
+	}
+
+	const manifestFiles = new Map<string, BackupFile>();
+	for (const file of manifest.files) {
+		if (file.path.length === 0 || file.path.startsWith("/") || file.path.includes("\\") || file.path.split("/").includes("..")) {
+			throw new Error(`The latest session archive backup contains an invalid file path: ${file.path}`);
+		}
+		if (manifestFiles.has(file.path)) throw new Error(`The latest session archive backup repeats a file path: ${file.path}`);
+		manifestFiles.set(file.path, file);
+		const backupFile = join(backupPath, ...file.path.split("/"));
+		const fileStats = await stat(backupFile);
+		if (fileStats.size !== file.size || await sha256(backupFile) !== file.sha256) {
+			throw new Error(`The latest session archive backup failed integrity verification: ${file.path}`);
+		}
+	}
+
+	const currentSessionNames = (await readdir(sessionDir, { withFileTypes: true }))
+		.filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl") && entry.name !== DELETION_LEDGER)
+		.map((entry) => entry.name)
+		.sort();
+	if (currentSessionNames.length === 0) throw new Error("No JSONL session archives were found to verify.");
+	const backedUpSessionNames = (await readdir(join(backupPath, "sessions"), { withFileTypes: true }))
+		.filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl"))
+		.map((entry) => entry.name)
+		.sort();
+	if (JSON.stringify(currentSessionNames) !== JSON.stringify(backedUpSessionNames)) {
+		throw new Error("The latest backup does not contain the same JSONL session file set as the current archive.");
+	}
+	for (const name of currentSessionNames) {
+		const currentPath = join(sessionDir, name);
+		const backupPathForSession = join(backupPath, "sessions", name);
+		const backupFile = manifestFiles.get(`sessions/${name}`);
+		if (backupFile === undefined) throw new Error(`The latest backup manifest omits the JSONL session: ${name}`);
+		const currentStats = await stat(currentPath);
+		if (currentStats.size !== backupFile.size || await sha256(currentPath) !== backupFile.sha256 || await sha256(backupPathForSession) !== backupFile.sha256) {
+			throw new Error(`The latest backup does not match the current JSONL session: ${name}`);
+		}
+	}
+
+	const markerBackup = manifestFiles.get(MYSQL_MIGRATION_MARKER_BACKUP_PATH);
+	if (markerBackup === undefined) throw new Error("The latest backup manifest omits the MySQL migration marker.");
+	if (await readFile(join(backupPath, "metadata", MYSQL_MIGRATION_MARKER), "utf8") !== markerContents) {
+		throw new Error("The latest backup does not contain the current MySQL migration marker.");
+	}
+
+	const deletionLedgerBackup = manifestFiles.get(DELETION_LEDGER);
+	if (deletionLedgerBackup === undefined) throw new Error("The latest backup manifest omits the deletion ledger.");
+	const currentDeletions = await readDeletionRecords(join(sessionDir, DELETION_LEDGER));
+	const backedUpDeletions = new Map((await readDeletionRecords(join(backupPath, DELETION_LEDGER))).map((record) => [record.taskId, record]));
+	for (const record of currentDeletions) {
+		if (JSON.stringify(backedUpDeletions.get(record.taskId)) !== JSON.stringify(record)) {
+			throw new Error(`The latest backup does not contain deletion record ${record.taskId}.`);
+		}
+	}
+
+	return {
+		path: backupPath,
+		createdAt: manifest.createdAt,
+		sessionCount: currentSessionNames.length,
+		fileCount: manifest.files.length,
+	};
 }
 
 /** Restores session JSONL while unioning current tombstones and rebuilding the disposable index. */
@@ -175,7 +280,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function isBackupManifest(value: unknown): value is { readonly format: string; readonly files: readonly BackupFile[] } {
+function isBackupManifest(value: unknown): value is { readonly format: string; readonly files: readonly BackupFile[]; readonly createdAt?: unknown } {
 	return isRecord(value) && value.format === "pi-personal-agent-backup-v1" && Array.isArray(value.files) && value.files.every(isBackupFile);
 }
 
@@ -240,6 +345,9 @@ async function main(): Promise<void> {
 	if (process.argv[2] === "--restore" && process.argv[3] !== undefined) {
 		await restoreSessionArchiveBackup({ backupPath: process.argv[3], backupDir, sessionDir });
 		process.stdout.write(`Restored session backup ${process.argv[3]}.\n`);
+	} else if (process.argv[2] === "--verify") {
+		const verification = await verifySessionArchiveBackup({ sessionDir, backupDir });
+		process.stdout.write(`Verified ${verification.sessionCount} JSONL session archives against ${verification.path}.\n`);
 	} else {
 		const backup = await backupSessionArchives({ sessionDir, backupDir });
 		process.stdout.write(`Created session backup ${backup.path} with ${backup.files.length} files.\n`);

@@ -7,11 +7,10 @@ startup. The pi-durable Harness runs in memory and is rehydrated from JSONL befo
 reconnects to a conversation event stream and receives a fresh snapshot before live updates. The browser does not receive
 provider credentials.
 
-The current host is an Alibaba Cloud ECS instance running one writable service instance. MySQL remains available for the
-one-time import of legacy history and is not used for live session or task state after the migration marker is written.
-Caddy terminates HTTPS and requires Basic Auth before forwarding traffic. The agent accepts API requests only from
-loopback or from Caddy's shared proxy token. Multi-instance work distribution and zero-downtime failover are outside this
-first runtime.
+The current host is an Alibaba Cloud ECS instance running one writable service instance. Session and task history is
+stored in per-session JSONL archives with a rebuildable SQLite metadata index. Caddy terminates HTTPS and requires Basic
+Auth before forwarding traffic. The agent accepts API requests only from loopback or from Caddy's shared proxy token.
+Multi-instance work distribution and zero-downtime failover are outside this first runtime.
 
 ## Runtime configuration
 
@@ -27,7 +26,6 @@ Set these values in the service's runtime secret/configuration mechanism before 
 - `AGENT_PC_COMPANION_TOKEN`: shared bearer token for the Windows PC companion. Use a unique random value with at least
   32 characters and configure the same value only on the cloud service and owner's PC.
 - `AGENT_HOST`: bind address. Use `0.0.0.0` inside Compose; local runs default to `127.0.0.1`.
-- `AGENT_DATABASE_URL`: optional MySQL connection URL used only until the one-time legacy-history migration completes.
 - `AGENT_SESSION_ARCHIVE_DIR`: directory for per-conversation coding-agent JSONL archives and the rebuildable SQLite
   index. The Compose deployment sets `/var/lib/personal-agent/sessions`.
 - `AGENT_SESSION_BACKUP_DIR`: destination for timestamped session backups. It defaults to a `backups` directory beside
@@ -40,10 +38,8 @@ call may repeat if the process stops before recording its result.
 
 The service writes accepted task state, model-facing messages, proactive definitions, events, and execution records to
 per-conversation coding-agent JSONL files. A SQLite index maps conversation IDs to archive paths and caches list
-metadata; deleting that index rebuilds it from JSONL before task scheduling starts. Legacy MySQL history is copied into
-the JSONL archives before the migration marker is written. Later service starts do not connect to MySQL for task or
-session recovery. `/api/export` returns the JSONL files with a path manifest. Scheduled session backups retain 30 days
-and exclude SQLite.
+metadata; deleting that index rebuilds it from JSONL before task scheduling starts. `/api/export` returns the JSONL files
+with a path manifest. Scheduled session backups retain 30 days and exclude SQLite.
 
 ## Deploy to the existing Alibaba Cloud server
 
@@ -65,12 +61,12 @@ To display the public key in PowerShell, run
 ### Install the service
 
 Connect over SSH, then install Docker Engine and Compose from Ubuntu's official package repository if they are not
-already installed. Create the persistent application and MySQL data directories:
+already installed. Create the persistent application directory:
 
 ```sh
 sudo apt-get update
 sudo apt-get install -y docker.io docker-compose-v2
-sudo mkdir -p /srv/personal-agent/app /srv/personal-agent/mysql
+sudo mkdir -p /srv/personal-agent/app
 sudo chown -R "$USER" /srv/personal-agent
 git clone <repository-url> /srv/personal-agent/app
 cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
@@ -78,33 +74,28 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-Edit `.env` with the domain, model provider, application MySQL password, root MySQL password, Basic Auth credentials,
-and a random proxy token. Keep the MySQL password URL-safe (letters and digits) so `AGENT_DATABASE_URL` can be entered
-without URL escaping. Generate the Basic Auth hash with
+Edit `.env` with the domain, model provider, Basic Auth credentials, and a random proxy token. Generate the Basic Auth hash with
 `docker run --rm -it public.ecr.aws/docker/library/caddy:2-alpine caddy hash-password`.
 Point the domain's DNS A record to the server's public IP. In the ECS security group allow inbound TCP 80 and 443; do not
-publish MySQL port 3306 or the application port 4317.
+publish the application port 4317.
 
 Start and inspect the containers:
 
 ```sh
 docker compose --env-file .env up -d --build
 docker compose --env-file .env ps
-docker compose --env-file .env logs --tail=100 personal-agent caddy mysql
+docker compose --env-file .env logs --tail=100 personal-agent caddy
 ```
 
-The MySQL bind mount must remain `/srv/personal-agent/mysql`. Take an ECS system-disk snapshot before changing the host
-or upgrading the system. The MySQL container has a 512 MiB memory limit; monitor the host before enabling heavier tools
-or concurrent tasks.
+Take an ECS system-disk snapshot before changing the host or upgrading the system.
 
 For automatic deployment on pushes to `main`, see [GitHub Actions deployment](deploy/aliyun-ecs/CI-CD.md). It requires
 a repository-scoped self-hosted runner installed on the ECS once.
 
 ## Local run
 
-Copy or edit `apps/personal-agent/.env` and fill in model and optional MCP values. Set `AGENT_DATABASE_URL` to a local
-MySQL database when validating MySQL mode. If it is unset, local development uses the SQLite file in
-`.personal-agent-data/`. Build workspace packages with `npm run build`, then run
+Copy or edit `apps/personal-agent/.env` and fill in model and optional MCP values. The JSONL session archives and SQLite
+metadata index are stored under `.personal-agent-data/` by default. Build workspace packages with `npm run build`, then run
 `npm run start --workspace=pi-personal-agent`.
 
 The live acceptance path requires a working OpenAI-compatible model endpoint and an MCP endpoint with a real public

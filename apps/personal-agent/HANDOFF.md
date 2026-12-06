@@ -1,6 +1,6 @@
 # Personal Agent 项目交接
 
-更新日期：2026-11-29
+更新日期：2026-12-06
 
 ## 下一会话目标
 
@@ -48,7 +48,7 @@
 
 ## 当前代码与工作区状态
 
-截至本交接，`apps/personal-agent` 已有 PC 浏览器 UI、任务 API、pi agent / durable 接入、MCP 公网搜索，以及 MySQL 持久化和 Alibaba Cloud SWAS 部署文件。README 记录的目标运行方式是云端单实例、MySQL 私网、Caddy HTTPS 与 Basic Auth；以 README 和代码为准核实实际状态，不要将其当作经独立验证的线上状态。
+截至本次更新，`apps/personal-agent` 使用 coding-agent JSONL 保存会话与任务记录，并用可重建的 SQLite 索引加速查询；Durable 执行状态从 JSONL 恢复。MySQL 只用于旧数据的一次性迁移，当前变更会在服务器核验迁移标记与 JSONL 备份后移除运行和数据依赖。部署仍使用阿里云 ECS、Caddy HTTPS 与 Basic Auth。
 
 工作区目前有多处未提交修改和新增文件，包括 `apps/personal-agent` 的 server、UI、依赖、MySQL/durable storage 和 deploy 文件，以及根目录 `.gitignore`、`.dockerignore`、`package-lock.json` 等。它们可能属于并行中的实现工作：不要 checkout、reset、清理、覆盖或提交这些改动；开始改文件前先查看 `git status` 和相关 diff，并只处理明确属于当前任务的路径。
 
