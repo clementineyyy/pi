@@ -136,9 +136,9 @@ jobs:
           fi
           for container in $(docker ps -aq); do
             if [[ "$(docker inspect --format '{{range .Mounts}}{{if eq .Source "/srv/personal-agent/mysql"}}yes{{end}}{{end}}' "$container")" == *yes* ]]; then
-              docker inspect --format '{{.Name}} project={{index .Config.Labels "com.docker.compose.project"}} service={{index .Config.Labels "com.docker.compose.service"}}' "$container" >&2
-              echo "A container still mounts the retired MySQL data directory; refusing to delete it" >&2
-              exit 1
+              docker inspect --format '{{.Name}} image={{.Config.Image}} status={{.State.Status}} project={{index .Config.Labels "com.docker.compose.project"}} service={{index .Config.Labels "com.docker.compose.service"}} working_dir={{index .Config.Labels "com.docker.compose.project.working_dir"}} compose_files={{index .Config.Labels "com.docker.compose.project.config_files"}} ports={{json .NetworkSettings.Ports}} mounts={{range .Mounts}}{{.Source}}=>{{.Destination}};{{end}}' "$container"
+              echo "Retaining MySQL data and legacy configuration because a container still mounts the directory."
+              exit 0
             fi
           done
           sed -i -E '/^(AGENT_MYSQL_DATABASE|AGENT_MYSQL_USER|AGENT_MYSQL_PASSWORD|MYSQL_ROOT_PASSWORD|AGENT_DATABASE_URL)=/d' .env
