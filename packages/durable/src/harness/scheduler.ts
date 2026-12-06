@@ -29,6 +29,7 @@ import type {
 	DocumentWatch,
 	EntryId,
 	EntryRecord,
+	ErasedConversation,
 	HookRunner,
 	JsonObject,
 	NextTaskState,
@@ -471,6 +472,46 @@ export class TaskScheduler {
 		this.#conversation = options.conversation;
 		this.#context = options.context;
 		this.#readOnly = options.readOnly === true;
+	}
+
+	/** Remove settled scheduler knowledge for records erased after a subtree abort. */
+	erased(records: ErasedConversation): void {
+		const tasks = new Set(records.tasks);
+		const conversations = new Set(records.conversations);
+		const nodes = new Set<Node>([...tasks, ...records.conversations.map(conversationNode)]);
+		for (const id of tasks) {
+			this.#live.delete(id);
+			this.#invocations.delete(id);
+			this.#resumed.delete(id);
+			this.#settled.delete(id);
+			this.#unloaded.delete(id);
+			this.#failedMigrations.delete(id);
+			this.#intent.delete(id);
+			this.#runnable.delete(id);
+			this.#finalizeChecks.delete(id);
+			this.#failFastChecks.delete(id);
+			this.#abandoned.delete(id);
+			this.#sleeping.delete(id);
+			this.#gateWakes.delete(id);
+			this.#waiters.delete(id);
+		}
+		for (const [id, waiters] of this.#waiters) {
+			for (const taskId of tasks) waiters.delete(taskId);
+			if (waiters.size === 0) this.#waiters.delete(id);
+		}
+		for (const id of conversations) {
+			this.#edges.delete(id);
+			this.#roots.delete(id);
+			this.#contexts.delete(id);
+			this.#idleOrder.delete(id);
+			this.#idleWaiters.resolve(id);
+		}
+		for (const node of nodes) {
+			this.#below.delete(node);
+			this.#pins.delete(node);
+			this.#dropQueue.delete(node);
+		}
+		for (const children of this.#below.values()) for (const node of nodes) children.delete(node);
 	}
 
 	/**

@@ -6,22 +6,26 @@ import {
 	createRegistry,
 	defineDocFamily,
 	Harness,
+	MemoryStorage,
+	type CommitPublication,
 	type Conversation,
 	type ConversationId,
 	type EntryRecord,
 	type Cursor,
+	type JsonObject,
 	type SubmissionRecord,
 } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createHash } from "node:crypto";
-import { mkdir } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import type { Message } from "@earendil-works/pi-ai";
 import type {
 	ProactiveCadence,
 	ProactiveOccurrence,
 	ProactiveTask,
 	ProactiveTaskState,
 	ResearchTask,
+	TaskFileReference,
 	TaskMode,
 	TaskSource,
 } from "../shared/contracts.ts";
@@ -33,8 +37,14 @@ import {
 import { openMysqlStorage } from "./mysql-storage.ts";
 import { PcCommandBroker } from "./pc-companion.ts";
 import { createPcCompanionExtension } from "./pc-companion-tool.ts";
+import { createGeneratedCloudFileExtension, type GeneratedCloudFileRegistration } from "./generated-cloud-file-tool.ts";
 import { nextOccurrenceAt } from "./recurrence.ts";
 import { isPermanentProactiveFailure, MAX_PROACTIVE_RETRIES, proactiveRepairRequest, proactiveResultFingerprint } from "./proactive-reliability.ts";
+import { openPersonalAgentSessionArchive, openPersonalAgentSessionArchiveAtPath, type PersonalAgentSessionArchive, type PersonalAgentSessionEvent } from "./session-archive.ts";
+import { openPersonalAgentSessionIndex, type PersonalAgentConversationSummary, type PersonalAgentSessionIndex } from "./session-index.ts";
+import { readDeletedProactiveTasks, recordDeletedProactiveTask } from "./session-deletions.ts";
+import { createGeneratedCloudFileReference, removeGeneratedCloudFiles, type GeneratedCloudFileReference } from "./generated-cloud-files.ts";
+import { formatTaskRequestForModel, isTaskFileReferences } from "./task-file-references.ts";
 
 const USER_ENTRY_KIND = "personal-agent.user";
 const PAGE_SIZE = 256;
@@ -43,6 +53,12 @@ type PersonalAgentTaskMetadata = {
 	request: string;
 	mode: TaskMode;
 	submittedAt: string;
+	fileReferences?: TaskFileReference[];
+};
+
+type SubmissionCheckpoint = {
+	readonly state: "queued" | "running" | "succeeded" | "failed";
+	readonly entry?: number;
 };
 
 type ProactiveTaskRecord = {
@@ -74,6 +90,7 @@ type ProactiveTaskRecord = {
 	currentOccurrenceDeadlineAt: string;
 	needsAttention: boolean;
 	quietPeriodMs: number;
+	fileReferences: TaskFileReference[];
 	lastMeaningfulFingerprint: string;
 	pendingNotificationSummaries: string[];
 	pendingNotificationOccurrenceIds: string[];
@@ -121,7 +138,7 @@ const PersonalAgentTaskMetadata = defineDocFamily<PersonalAgentTaskMetadata, str
 	scope: "conversation",
 	history: "latest",
 	fork: "initial",
-	initial: () => ({ request: "", mode: "chat", submittedAt: "" }),
+	initial: () => ({ request: "", mode: "chat", submittedAt: "", fileReferences: [] }),
 	checkpointWhen: () => true,
 });
 
@@ -158,6 +175,7 @@ const ProactiveTaskDocuments = defineDocFamily<ProactiveTaskRecord, string>({
 		currentOccurrenceDeadlineAt: "",
 		needsAttention: false,
 		quietPeriodMs: 0,
+		fileReferences: [],
 		lastMeaningfulFingerprint: "",
 		pendingNotificationSummaries: [],
 		pendingNotificationOccurrenceIds: [],
@@ -209,6 +227,8 @@ export type DurableTaskServiceOptions = {
 	readonly storage?: Storage;
 	readonly storagePath?: string;
 	readonly databaseUrl?: string;
+	readonly sessionArchiveDir?: string;
+	readonly generatedCloudFilesDir?: string;
 	readonly pcCommandBroker?: PcCommandBroker;
 	readonly now?: () => number;
 	readonly schedulerIntervalMs?: number;
@@ -221,6 +241,11 @@ export async function openDurableTaskService(
 	searchConfiguration: McpSearchConfiguration | undefined,
 	options: DurableTaskServiceOptions = {},
 ): Promise<DurableTaskService> {
+	const sessionArchiveDir = resolve(options.sessionArchiveDir ?? ".personal-agent-data/sessions");
+	const deletedProactiveTasks = await readDeletedProactiveTasks(sessionArchiveDir);
+	const deletedProactiveTaskIds = new Set(deletedProactiveTasks.keys());
+	const deletedConversationIds = new Set([...deletedProactiveTasks.values()].map((record) => record.conversationId));
+	let sessionIndex = await openPersonalAgentSessionIndex(sessionArchiveDir, process.cwd(), deletedProactiveTaskIds);
 	const registry = createRegistry();
 	let searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined;
 	if (searchConfiguration) {
@@ -233,32 +258,93 @@ export async function openDurableTaskService(
 	if (searchExtension) registry.install(searchExtension);
 	const pcCompanionExtension = options.pcCommandBroker ? createPcCompanionExtension(options.pcCommandBroker) : undefined;
 	if (pcCompanionExtension) registry.install(pcCompanionExtension);
-	const storage = options.storage ?? (options.databaseUrl
-		? await openMysqlStorage(options.databaseUrl, BACKGROUND_CONTEXT)
-		: await openSqliteStorage(options.storagePath));
-	const harness = await Harness.open(
-		storage,
-		{
-			models: modelRuntime.models,
+	let harness: Harness | undefined;
+	try {
+		const migrationMarker = join(sessionArchiveDir, "legacy-mysql-migration.jsonl.complete");
+		const migrationComplete = await hasMysqlMigrationMarker(migrationMarker);
+		if (options.databaseUrl && !options.storage && !migrationComplete) {
+			const legacyStorage = await openMysqlStorage(options.databaseUrl, BACKGROUND_CONTEXT);
+			const legacyHarness = await Harness.open(
+				legacyStorage,
+				{ models: modelRuntime.models, registry, settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 2_000 } } },
+				BACKGROUND_CONTEXT,
+			);
+			const migrationService = new DurableTaskService(
+				legacyHarness,
+				legacyStorage,
+				modelRuntime,
+				registry,
+				searchConfiguration,
+				searchExtension,
+				options.pcCommandBroker,
+				pcCompanionExtension,
+				sessionIndex,
+				deletedProactiveTaskIds,
+				deletedConversationIds,
+				{ ...options, generatedCloudFilesDir: undefined },
+			);
+			try {
+				await migrationService.migrateLegacyMysqlHistory();
+			} finally {
+				await migrationService.close();
+			}
+			sessionIndex = await openPersonalAgentSessionIndex(sessionArchiveDir, process.cwd(), deletedProactiveTaskIds);
+			await writeMysqlMigrationMarker(migrationMarker, new Date().toISOString());
+		}
+		const storage = options.storage ?? new MemoryStorage();
+		harness = await Harness.open(
+			storage,
+			{
+				models: modelRuntime.models,
+				registry,
+				settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 2_000 } },
+			},
+			BACKGROUND_CONTEXT,
+		);
+		const service = new DurableTaskService(
+			harness,
+			storage,
+			modelRuntime,
 			registry,
-			settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 2_000 } },
-		},
-		BACKGROUND_CONTEXT,
-	);
-	harness.resume();
-	const service = new DurableTaskService(
-		harness,
-		storage,
-		modelRuntime,
-		registry,
-		searchConfiguration,
-		searchExtension,
-		options.pcCommandBroker,
-		pcCompanionExtension,
-		options,
-	);
-	await service.restoreProactiveTasks();
-	return service;
+			searchConfiguration,
+			searchExtension,
+			options.pcCommandBroker,
+			pcCompanionExtension,
+			sessionIndex,
+			deletedProactiveTaskIds,
+			deletedConversationIds,
+			options,
+		);
+		await service.restoreJsonlState();
+		if (options.databaseUrl && options.storage && !migrationComplete) {
+			await service.migrateLegacyMysqlHistory();
+			await writeMysqlMigrationMarker(migrationMarker, new Date().toISOString());
+		}
+		await service.restoreProactiveTasks();
+		harness.resume();
+		service.startScheduler();
+		return service;
+	} catch (error) {
+		if (harness) await harness.close(BACKGROUND_CONTEXT).catch(() => {});
+		sessionIndex.close();
+		throw error;
+	}
+}
+
+async function hasMysqlMigrationMarker(path: string): Promise<boolean> {
+	try {
+		const marker: unknown = JSON.parse(await readFile(path, "utf8"));
+		return isRecord(marker) && marker.format === "pi-personal-agent-mysql-migration-v1" && typeof marker.completedAt === "string";
+	} catch {
+		return false;
+	}
+}
+
+async function writeMysqlMigrationMarker(path: string, completedAt: string): Promise<void> {
+	await writeFile(path, `${JSON.stringify({ format: "pi-personal-agent-mysql-migration-v1", completedAt })}\n`, { encoding: "utf8", flag: "wx" }).catch(async (error: unknown) => {
+		if (!isRecord(error) || error.code !== "EEXIST") throw error;
+		if (!(await hasMysqlMigrationMarker(path))) throw new Error("The existing MySQL migration marker is invalid.");
+	});
 }
 
 /** Executes and reads browser tasks through the durable conversation store. */
@@ -270,16 +356,28 @@ export class DurableTaskService {
 	private readonly searchConfiguration: McpSearchConfiguration | undefined;
 	private readonly pcCommandBroker: PcCommandBroker | undefined;
 	private readonly pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined;
+	private readonly generatedCloudFileExtension: ReturnType<typeof createGeneratedCloudFileExtension> | undefined;
 	private readonly now: () => number;
 	private readonly schedulerIntervalMs: number;
 	private readonly proactiveTimeoutMs: Record<TaskMode, number>;
+	private readonly sessionArchiveDir: string;
+	private readonly generatedCloudFilesDir: string | undefined;
+	private readonly sessionIndex: PersonalAgentSessionIndex;
+	private readonly deletedProactiveTaskIds: Set<string>;
+	private readonly deletedConversationIds: Set<string>;
+	private readonly sessionArchives = new Map<string, PersonalAgentSessionArchive>();
+	private readonly durableConversationIds = new Map<string, string>();
+	private readonly recoveredSubmissionTimes = new Map<string, string>();
+	private readonly recoveredSubmissionFileReferences = new Map<string, readonly TaskFileReference[]>();
 	private readonly activeProactiveTasks = new Set<string>();
 	private readonly activeProactiveSchedules = new Map<string, { readonly signature: string; readonly task: Promise<ProactiveTask> }>();
 	private schedulerTimer: NodeJS.Timeout | undefined;
+	private schedulerWork: Promise<void> | undefined;
 	private readonly activeRequests = new Map<string, { readonly signature: string; readonly task: Promise<ResearchTask> }>();
 	private searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined;
 	private searchExtensionPromise: Promise<void> | undefined;
 	private searchRetryTimer: NodeJS.Timeout | undefined;
+	private readonly commitObservation: ReturnType<Harness["observeCommits"]>;
 
 	constructor(
 		harness: Harness,
@@ -290,6 +388,9 @@ export class DurableTaskService {
 		searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined,
 		pcCommandBroker: PcCommandBroker | undefined,
 		pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined,
+		sessionIndex: PersonalAgentSessionIndex,
+		deletedProactiveTaskIds: Set<string>,
+		deletedConversationIds: Set<string>,
 		options: DurableTaskServiceOptions,
 	) {
 		this.harness = harness;
@@ -302,10 +403,15 @@ export class DurableTaskService {
 		this.now = options.now ?? Date.now;
 		this.schedulerIntervalMs = options.schedulerIntervalMs ?? 1_000;
 		this.proactiveTimeoutMs = { chat: options.proactiveTimeoutMs?.chat ?? 120_000, research: options.proactiveTimeoutMs?.research ?? 300_000 };
-		this.schedulerTimer = setInterval(() => {
-			void this.processProactiveTasks().catch((error: unknown) => console.error("Personal agent proactive task scheduler failed:", error));
-		}, this.schedulerIntervalMs);
-		this.schedulerTimer.unref();
+		this.sessionArchiveDir = resolve(options.sessionArchiveDir ?? ".personal-agent-data/sessions");
+		this.generatedCloudFilesDir = options.generatedCloudFilesDir ? resolve(options.generatedCloudFilesDir) : undefined;
+		this.generatedCloudFileExtension = this.generatedCloudFilesDir
+			? createGeneratedCloudFileExtension(this.generatedCloudFilesDir, (registration) => this.recordGeneratedCloudFile(registration))
+			: undefined;
+		if (this.generatedCloudFileExtension) this.registry.install(this.generatedCloudFileExtension);
+		this.sessionIndex = sessionIndex;
+		this.deletedProactiveTaskIds = deletedProactiveTaskIds;
+		this.deletedConversationIds = deletedConversationIds;
 		this.searchExtension = searchExtension;
 		if (searchConfiguration && !searchExtension) {
 			this.searchRetryTimer = setInterval(() => {
@@ -313,6 +419,30 @@ export class DurableTaskService {
 			}, 30_000);
 			this.searchRetryTimer.unref();
 		}
+		this.commitObservation = this.harness.observeCommits({
+			advance: (publication) => {
+				try {
+					this.archiveCommit(publication);
+				} catch (error) {
+					console.error("Personal agent JSONL commit archival failed:", error);
+				}
+			},
+			end: () => {},
+		});
+	}
+
+	/** Starts proactive scheduling after session indexing and task recovery have completed. */
+	startScheduler(): void {
+		this.schedulerTimer = setInterval(() => {
+			if (this.schedulerWork) return;
+			this.schedulerWork = this.archiveTaskUpdates()
+				.then(() => this.processProactiveTasks())
+				.catch((error: unknown) => console.error("Personal agent background scheduler failed:", error))
+				.finally(() => {
+					this.schedulerWork = undefined;
+				});
+		}, this.schedulerIntervalMs);
+		this.schedulerTimer.unref();
 	}
 
 	/** Persists a one-time task definition before acknowledging it and returns its current state. */
@@ -324,14 +454,15 @@ export class DurableTaskService {
 		cadence?: ProactiveCadence,
 		timeZone = "UTC",
 		quietPeriodMs = 0,
+		fileReferences?: readonly TaskFileReference[],
 	): Promise<ProactiveTask> {
-		const signature = JSON.stringify([request, mode, runAt, cadence ?? null, timeZone, quietPeriodMs]);
+		const signature = JSON.stringify([request, mode, runAt, cadence ?? null, timeZone, quietPeriodMs, fileReferences ?? []]);
 		const active = this.activeProactiveSchedules.get(requestId);
 		if (active) {
 			if (active.signature !== signature) throw new Error("This request id already belongs to a different proactive task.");
 			return active.task;
 		}
-		const task = this.createProactiveTask(request, mode, requestId, runAt, cadence, timeZone, quietPeriodMs);
+		const task = this.createProactiveTask(request, mode, requestId, runAt, cadence, timeZone, quietPeriodMs, fileReferences);
 		this.activeProactiveSchedules.set(requestId, { signature, task });
 		try {
 			return await task;
@@ -341,14 +472,14 @@ export class DurableTaskService {
 	}
 
 	/** Creates a durable continuous monitoring task that waits for source events. */
-	async createMonitoring(request: string, mode: TaskMode, requestId: string, quietPeriodMs = 0): Promise<ProactiveTask> {
-		const signature = JSON.stringify([request, mode, "monitoring", quietPeriodMs]);
+	async createMonitoring(request: string, mode: TaskMode, requestId: string, quietPeriodMs = 0, fileReferences?: readonly TaskFileReference[]): Promise<ProactiveTask> {
+		const signature = JSON.stringify([request, mode, "monitoring", quietPeriodMs, fileReferences ?? []]);
 		const active = this.activeProactiveSchedules.get(requestId);
 		if (active) {
 			if (active.signature !== signature) throw new Error("This request id already belongs to a different proactive task.");
 			return active.task;
 		}
-		const task = this.createProactiveMonitoring(request, mode, requestId, quietPeriodMs);
+		const task = this.createProactiveMonitoring(request, mode, requestId, quietPeriodMs, fileReferences);
 		this.activeProactiveSchedules.set(requestId, { signature, task });
 		try {
 			return await task;
@@ -377,6 +508,7 @@ export class DurableTaskService {
 			acceptedAt: new Date(this.now()).toISOString(),
 			state: "pending",
 		};
+		this.archiveProactiveRecord(task.conversationId, task.id, "monitor-event", event.key, event, event.acceptedAt);
 		await this.harness.commit(async (tx) => {
 			const document = await tx.doc(ProactiveMonitorEventDocuments, key, key);
 			Object.assign(document, event);
@@ -393,7 +525,9 @@ export class DurableTaskService {
 		cadence: ProactiveCadence | undefined,
 		timeZone: string,
 		quietPeriodMs: number,
+		fileReferences: readonly TaskFileReference[] | undefined,
 	): Promise<ProactiveTask> {
+		if (this.deletedProactiveTaskIds.has(requestId)) throw new Error("This proactive task was deleted and cannot be restored.");
 		const existing = await this.readProactiveTask(requestId);
 		if (existing) {
 			if (
@@ -402,7 +536,8 @@ export class DurableTaskService {
 				(existing.initialRunAt || existing.runAt) !== runAt ||
 				JSON.stringify(existing.cadence ?? null) !== JSON.stringify(cadence ?? null) ||
 				existing.timeZone !== timeZone ||
-				(existing.quietPeriodMs ?? 0) !== quietPeriodMs
+				(existing.quietPeriodMs ?? 0) !== quietPeriodMs ||
+				JSON.stringify(existing.fileReferences ?? []) !== JSON.stringify(fileReferences ?? [])
 			)
 				throw new Error("This request id already belongs to a different proactive task.");
 			return existing;
@@ -436,7 +571,7 @@ export class DurableTaskService {
 			createdAt: timestamp,
 			updatedAt: timestamp,
 			pausedUntil: "",
-			conversationId: String(conversation.id),
+			conversationId: this.publicConversationId(String(conversation.id)),
 			summary: "",
 			failure: "",
 			sources: [],
@@ -452,6 +587,7 @@ export class DurableTaskService {
 			currentOccurrenceDeadlineAt: "",
 			needsAttention: false,
 			quietPeriodMs,
+			fileReferences: [...(fileReferences ?? [])],
 			lastMeaningfulFingerprint: "",
 			pendingNotificationSummaries: [],
 			pendingNotificationOccurrenceIds: [],
@@ -463,10 +599,11 @@ export class DurableTaskService {
 		return publicProactiveTask(scheduled);
 	}
 
-	private async createProactiveMonitoring(request: string, mode: TaskMode, requestId: string, quietPeriodMs: number): Promise<ProactiveTask> {
+	private async createProactiveMonitoring(request: string, mode: TaskMode, requestId: string, quietPeriodMs: number, fileReferences: readonly TaskFileReference[] | undefined): Promise<ProactiveTask> {
+		if (this.deletedProactiveTaskIds.has(requestId)) throw new Error("This proactive task was deleted and cannot be restored.");
 		const existing = await this.readProactiveTask(requestId);
 		if (existing) {
-			if (existing.request !== request || existing.mode !== mode || existing.kind !== "monitoring" || (existing.quietPeriodMs ?? 0) !== quietPeriodMs)
+			if (existing.request !== request || existing.mode !== mode || existing.kind !== "monitoring" || (existing.quietPeriodMs ?? 0) !== quietPeriodMs || JSON.stringify(existing.fileReferences ?? []) !== JSON.stringify(fileReferences ?? []))
 				throw new Error("This request id already belongs to a different proactive task.");
 			return publicProactiveTask(existing);
 		}
@@ -497,7 +634,7 @@ export class DurableTaskService {
 			createdAt: timestamp,
 			updatedAt: timestamp,
 			pausedUntil: "",
-			conversationId: String(conversation.id),
+			conversationId: this.publicConversationId(String(conversation.id)),
 			summary: "",
 			failure: "",
 			sources: [],
@@ -513,6 +650,7 @@ export class DurableTaskService {
 			currentOccurrenceDeadlineAt: "",
 			needsAttention: false,
 			quietPeriodMs,
+			fileReferences: [...(fileReferences ?? [])],
 			lastMeaningfulFingerprint: "",
 			pendingNotificationSummaries: [],
 			pendingNotificationOccurrenceIds: [],
@@ -530,6 +668,7 @@ export class DurableTaskService {
 
 	/** Returns append-only execution outcomes for one proactive task in completion order. */
 	async listProactiveTaskHistory(id: string): Promise<readonly ProactiveOccurrence[]> {
+		if (this.deletedProactiveTaskIds.has(id)) return [];
 		if (!(await this.readProactiveTask(id))) return [];
 		const records = await scanPages((cursor: Cursor | undefined) =>
 			this.storage.scanDocuments(
@@ -635,21 +774,176 @@ export class DurableTaskService {
 		return publicProactiveTask(updated);
 	}
 
-	/** Soft deletes a task while retaining its durable definition and history. */
+	/** Deletes the task definition, execution data, and dedicated session archive. */
 	async deleteProactiveTask(id: string): Promise<ProactiveTask | undefined> {
-		const task = await this.readProactiveTask(id);
+		const task = await this.readStoredProactiveTask(id);
 		if (!task) return undefined;
-		const updated = { ...task, state: "deleted" as const, updatedAt: new Date(this.now()).toISOString() };
-		await this.writeProactiveTask(updated);
-		if (task.currentOccurrenceStartedAt) {
+		if (this.activeProactiveTasks.has(id) || task.currentOccurrenceStartedAt) {
 			const conversation = await this.conversation(task.conversationId);
 			if (conversation) await conversation.abort(BACKGROUND_CONTEXT);
 		}
-		return publicProactiveTask(updated);
+		while (this.activeProactiveTasks.has(id)) await new Promise((resolve) => setTimeout(resolve, 5));
+		const latest = await this.readStoredProactiveTask(id);
+		if (!latest) return undefined;
+		const deletedAt = new Date(this.now()).toISOString();
+		await recordDeletedProactiveTask(this.sessionArchiveDir, { taskId: id, conversationId: latest.conversationId, deletedAt });
+		this.deletedProactiveTaskIds.add(id);
+		await this.purgeProactiveTaskData(latest);
+		return publicProactiveTask({ ...latest, state: "deleted", updatedAt: deletedAt });
+	}
+
+	/** Rebuilds disposable execution state and resumes unfinished work from indexed JSONL archives. */
+	async restoreJsonlState(): Promise<void> {
+		const archives = this.sessionIndex.list().flatMap((session) => {
+			const path = this.sessionIndex.sessionPath(session.conversationId);
+			if (!path) return [];
+			const archive = openPersonalAgentSessionArchiveAtPath(path, process.cwd(), this.sessionArchiveDir);
+			return archive ? [{ conversationId: session.conversationId, events: archive.events(), modelMessages: archive.modelMessages() }] : [];
+		});
+		const existingConversationIds = new Set((await this.scanConversations()).map((record) => String(record.id)));
+		for (const archive of archives) {
+			if (existingConversationIds.has(archive.conversationId)) this.durableConversationIds.set(archive.conversationId, archive.conversationId);
+		}
+		const proactiveTasks = new Map<string, ProactiveTaskRecord>();
+		const monitorEvents = new Map<string, ProactiveMonitorEventRecord>();
+		const occurrences = new Map<string, ProactiveOccurrenceRecord>();
+		const accepted = new Map<string, Extract<PersonalAgentSessionEvent, { type: "submission.accepted" }>>();
+		const states = new Map<string, Extract<PersonalAgentSessionEvent, { type: "submission.state" }>>();
+		const checkpoints = new Map<string, SubmissionCheckpoint>();
+		for (const archive of archives) {
+			for (const event of archive.events) {
+				if (event.type === "submission.accepted") accepted.set(`${archive.conversationId}:${event.requestId}`, event);
+				else if (event.type === "submission.state") states.set(`${archive.conversationId}:${event.requestId}`, event);
+				else if (event.type === "task.checkpoint") {
+					const checkpoint = submissionCheckpoint(event);
+					if (checkpoint) checkpoints.set(`${archive.conversationId}:${event.taskId}`, checkpoint);
+				}
+				else if (event.type === "proactive.record") {
+					if (event.recordType === "task") {
+						const task = proactiveTaskRecord(event.record);
+					if (task) proactiveTasks.set(task.id, task);
+					} else if (event.recordType === "monitor-event") {
+						const monitorEvent = proactiveMonitorEventRecord(event.record);
+						if (monitorEvent) monitorEvents.set(monitorEvent.key, monitorEvent);
+					} else {
+						const occurrence = proactiveOccurrenceRecord(event.record);
+						if (occurrence) occurrences.set(occurrence.id, occurrence);
+					}
+				} else if (event.type === "migration.document") {
+					if (event.documentKind === "personal-agent.proactive-task") {
+						const task = proactiveTaskRecord(event.document);
+						if (task) proactiveTasks.set(task.id, task);
+					} else if (event.documentKind === "personal-agent.proactive-occurrence") {
+						const occurrence = proactiveOccurrenceRecord(event.document);
+						if (occurrence) occurrences.set(occurrence.id, occurrence);
+					} else {
+						const monitorEvent = proactiveMonitorEventRecord(event.document);
+						if (monitorEvent) monitorEvents.set(monitorEvent.key, monitorEvent);
+					}
+				}
+			}
+		}
+
+		const submissionsToResume = [...accepted].filter(([key]) => {
+			const state = checkpoints.get(key)?.state ?? states.get(key)?.state;
+			return state !== "succeeded" && state !== "failed";
+		});
+		for (const [, submission] of submissionsToResume) {
+			this.recoveredSubmissionTimes.set(submission.requestId, submission.submittedAt);
+			if (submission.fileReferences) this.recoveredSubmissionFileReferences.set(submission.requestId, submission.fileReferences);
+		}
+		const activeProactiveTasks = [...proactiveTasks.values()].filter((task) =>
+			!this.deletedProactiveTaskIds.has(task.id) && task.state !== "succeeded" && task.state !== "failed" && task.state !== "cancelled" && task.state !== "deleted",
+		);
+		const conversationIds = new Set(archives.map((archive) => archive.conversationId));
+		for (const [key] of submissionsToResume) conversationIds.add(key.slice(0, key.indexOf(":")));
+		for (const task of activeProactiveTasks) conversationIds.add(task.conversationId);
+		for (const conversationId of conversationIds) await this.ensureExecutionConversation(conversationId);
+
+		await this.harness.commit(async (tx) => {
+			for (const task of proactiveTasks.values()) {
+				if (this.deletedProactiveTaskIds.has(task.id)) continue;
+				const document = await tx.doc(ProactiveTaskDocuments, task.id, task.id);
+				Object.assign(document, task);
+			}
+			for (const event of monitorEvents.values()) {
+				if (this.deletedProactiveTaskIds.has(event.taskId)) continue;
+				const document = await tx.doc(ProactiveMonitorEventDocuments, event.key, event.key);
+				Object.assign(document, event);
+			}
+			for (const occurrence of occurrences.values()) {
+				if (this.deletedProactiveTaskIds.has(occurrence.taskId)) continue;
+				const document = await tx.doc(ProactiveOccurrenceDocuments, occurrence.id, occurrence.id);
+				Object.assign(document, occurrence);
+			}
+		}, BACKGROUND_CONTEXT);
+
+		for (const [key, submission] of submissionsToResume) {
+			const separator = key.indexOf(":");
+			const conversationId = key.slice(0, separator);
+			if (await this.findRequest(submission.requestId)) continue;
+			const checkpoint = checkpoints.get(key);
+			const checkpointEntry = checkpoint?.entry;
+			const archive = archives.find((candidate) => candidate.conversationId === conversationId);
+			if (checkpoint?.state === "running" && checkpointEntry !== undefined && archive?.modelMessages.length) {
+				await this.resumeSubmissionFromCheckpoint(submission, conversationId, { ...checkpoint, entry: checkpointEntry }, archive.modelMessages);
+			} else {
+				await this.create(submission.request, submission.mode, submission.requestId, conversationId, submission.fileReferences);
+			}
+		}
+	}
+
+	private async resumeSubmissionFromCheckpoint(
+		submission: Extract<PersonalAgentSessionEvent, { type: "submission.accepted" }>,
+		conversationId: string,
+		checkpoint: SubmissionCheckpoint & { readonly entry: number },
+		modelMessages: readonly Message[],
+	): Promise<void> {
+		if (submission.mode === "research") await this.ensureSearchExtension();
+		const conversation = await this.getOrCreateConversation(conversationId);
+		await conversation.configure(
+			{
+				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
+				extensions: [
+					...(submission.mode === "research" && this.searchExtension ? [this.searchExtension] : []),
+					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
+					...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
+				],
+				instructions: instructionsFor(submission.mode),
+			},
+			BACKGROUND_CONTEXT,
+		);
+		const archive = this.sessionArchive(conversationId);
+		await this.archiveAcceptedSubmission(conversationId, submission.requestId, submission.request, submission.mode, submission.submittedAt, submission.fileReferences);
+		const continuation = `Continue the interrupted task from checkpoint entry ${checkpoint.entry}. Use the saved conversation context and latest tool results. Do not repeat completed steps or repeat tool actions whose result is already present.`;
+		await conversation.commit(async (tx) => {
+			const metadata = await tx.doc(PersonalAgentTaskMetadata, conversation.id, submission.requestId, submission.requestId);
+			metadata.request = submission.request;
+			metadata.mode = submission.mode;
+			metadata.submittedAt = submission.submittedAt;
+			metadata.fileReferences = [...(submission.fileReferences ?? [])];
+			await tx.appendEntry(conversation.id, {
+				kind: "personal-agent.recovered-context",
+				head: "self",
+				model: [...modelMessages],
+				data: { requestId: submission.requestId, checkpointEntry: checkpoint.entry },
+			});
+		}, BACKGROUND_CONTEXT);
+		await conversation.submit({
+			type: "input",
+			content: continuation,
+			requestId: submission.requestId,
+			whenBusy: "reject",
+			entry: { kind: USER_ENTRY_KIND, data: { mode: submission.mode, submittedAt: submission.submittedAt, requestId: submission.requestId } },
+		}, BACKGROUND_CONTEXT);
+		this.sessionIndex.upsert(archive.snapshot());
 	}
 
 	/** Restores persisted due and future proactive tasks before the service starts accepting requests. */
 	async restoreProactiveTasks(): Promise<void> {
+		for (const task of await this.readStoredProactiveTasks()) {
+			if (this.deletedProactiveTaskIds.has(task.id)) await this.purgeProactiveTaskData(task);
+		}
 		await this.processProactiveTasks();
 	}
 
@@ -659,14 +953,16 @@ export class DurableTaskService {
 		mode: TaskMode,
 		requestId: string,
 		requestedConversationId?: string,
+		fileReferences?: readonly TaskFileReference[],
 	): Promise<ResearchTask> {
-		const signature = JSON.stringify([request, mode, requestedConversationId ?? null]);
+		const recoveredFileReferences = fileReferences ?? this.recoveredSubmissionFileReferences.get(requestId);
+		const signature = JSON.stringify([request, mode, requestedConversationId ?? null, recoveredFileReferences ?? []]);
 		const active = this.activeRequests.get(requestId);
 		if (active) {
 			if (active.signature !== signature) throw new Error("This request id already belongs to a different message.");
 			return active.task;
 		}
-		const task = this.createTask(request, mode, requestId, requestedConversationId);
+		const task = this.createTask(request, mode, requestId, requestedConversationId, recoveredFileReferences);
 		this.activeRequests.set(requestId, { signature, task });
 		try {
 			return await task;
@@ -680,6 +976,7 @@ export class DurableTaskService {
 		mode: TaskMode,
 		requestId: string,
 		requestedConversationId: string | undefined,
+		fileReferences: readonly TaskFileReference[] | undefined,
 	): Promise<ResearchTask> {
 		const duplicate = await this.findRequest(requestId);
 		if (duplicate) {
@@ -687,9 +984,12 @@ export class DurableTaskService {
 			if (
 				task?.request === request &&
 				task.mode === mode &&
-				(requestedConversationId === undefined || task.conversationId === requestedConversationId)
-			)
+				(requestedConversationId === undefined || task.conversationId === requestedConversationId) &&
+				JSON.stringify(task.fileReferences ?? []) === JSON.stringify(fileReferences ?? [])
+			) {
+				await this.archiveAcceptedTask(task);
 				return task;
+			}
 			throw new Error("This request id already belongs to a different message.");
 		}
 		if (mode === "research") await this.ensureSearchExtension();
@@ -700,20 +1000,23 @@ export class DurableTaskService {
 			extensions: [
 				...(mode === "research" && this.searchExtension ? [this.searchExtension] : []),
 				...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
+				...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
 			],
 				instructions: instructionsFor(mode),
 			},
 			BACKGROUND_CONTEXT,
 		);
-		const submittedAt = new Date().toISOString();
+		const submittedAt = this.recoveredSubmissionTimes.get(requestId) ?? new Date(this.now()).toISOString();
+		await this.archiveAcceptedSubmission(this.publicConversationId(String(conversation.id)), requestId, request, mode, submittedAt, fileReferences);
 		await conversation.commit(async (tx) => {
 			const metadata = await tx.doc(PersonalAgentTaskMetadata, conversation.id, requestId, requestId);
 			metadata.request = request;
 			metadata.mode = mode;
 			metadata.submittedAt = submittedAt;
+			metadata.fileReferences = [...(fileReferences ?? [])];
 			await conversation.submit(tx, {
 				type: "input",
-				content: request,
+				content: formatTaskRequestForModel(request, fileReferences),
 				requestId,
 				whenBusy: "reject",
 				entry: { kind: USER_ENTRY_KIND, data: { mode, submittedAt, requestId } },
@@ -725,23 +1028,240 @@ export class DurableTaskService {
 		return task;
 	}
 
+	private async archiveAcceptedTask(task: ResearchTask): Promise<void> {
+		await this.archiveAcceptedSubmission(task.conversationId, task.id, task.request, task.mode, task.createdAt, task.fileReferences);
+	}
+
+	private async archiveAcceptedSubmission(
+		conversationId: string,
+		requestId: string,
+		request: string,
+		mode: TaskMode,
+		submittedAt: string,
+		fileReferences?: readonly TaskFileReference[],
+	): Promise<void> {
+		const archive = this.sessionArchive(conversationId);
+		archive.append({
+			type: "submission.accepted",
+			eventId: `submission:${requestId}`,
+			requestId,
+			mode,
+			request,
+			...(fileReferences && fileReferences.length > 0 ? { fileReferences } : {}),
+			submittedAt,
+		});
+		archive.append({
+			type: "task.checkpoint",
+			eventId: `task-checkpoint:${requestId}:accepted:${submittedAt}`,
+			taskId: requestId,
+			checkpoint: JSON.stringify({ state: "queued", request, mode, fileReferences: fileReferences ?? [] }),
+			createdAt: submittedAt,
+		});
+		this.sessionIndex.upsert(archive.snapshot());
+	}
+
+	private archiveCommit(publication: CommitPublication): void {
+		const affectedConversations = new Set<string>();
+		for (const change of publication.changes) {
+			if (change.type !== "entry") continue;
+			const entry = change.value;
+			if (entry.kind === "personal-agent.recovered-context") continue;
+			const requestId = requestIdFrom(entry);
+			const conversationId = this.publicConversationId(String(entry.conversationId));
+			const archive = this.sessionArchive(conversationId);
+			for (const [messageIndex, message] of (entry.model ?? []).entries()) {
+				const messageHash = createHash("sha256").update(JSON.stringify(message)).digest("hex");
+				archive.appendMigratedMessage({
+					type: "migration.message",
+					eventId: `migration:message:${entry.id}:${messageIndex}:${messageHash}`,
+					...(requestId !== undefined ? { requestId } : {}),
+					sourceEntryId: String(entry.id),
+					messageIndex,
+					message,
+				});
+			}
+			affectedConversations.add(conversationId);
+		}
+		for (const change of publication.changes) {
+			if (change.type !== "submission") continue;
+			const submission = change.value;
+			if (submission.type !== "input" || submission.requestId === undefined) continue;
+			const conversationId = this.publicConversationId(String(submission.conversationId));
+			const archive = this.sessionArchive(conversationId);
+			const updatedAt = new Date(this.now()).toISOString();
+			const state = submissionState(submission.status);
+			archive.append({
+				type: "submission.state",
+				eventId: `submission-state:${submission.requestId}:${state}:${updatedAt}`,
+				requestId: submission.requestId,
+				state,
+				updatedAt,
+			});
+			archive.append({
+				type: "task.checkpoint",
+				eventId: `task-checkpoint:${submission.requestId}:execution:${state}:${updatedAt}`,
+				taskId: submission.requestId,
+				checkpoint: JSON.stringify({ state, entry: submission.entry, answer: submission.status === "done" ? submission.answer : undefined }),
+				createdAt: updatedAt,
+			});
+			if (submission.status === "done" || submission.status === "unanswered") {
+				const result = archivedSubmissionResult(archive.events(), submission);
+				archive.append({
+					type: "submission.result",
+					eventId: `submission-result:${submission.requestId}:${updatedAt}`,
+					requestId: submission.requestId,
+					...(result.summary ? { summary: result.summary } : {}),
+					sources: result.sources,
+					...(result.failure ? { failure: this.modelRuntime.sanitizeError(result.failure) } : {}),
+					updatedAt,
+				});
+			}
+			affectedConversations.add(conversationId);
+		}
+		for (const conversationId of affectedConversations) this.sessionIndex.upsert(this.sessionArchive(conversationId).snapshot());
+	}
+
+	private async archiveTaskUpdates(): Promise<void> {
+		for (const record of await this.scanConversations()) {
+			const conversationId = this.publicConversationId(String(record.id));
+			await this.listConversation(conversationId);
+		}
+	}
+
+	private async recordGeneratedCloudFile(registration: GeneratedCloudFileRegistration): Promise<GeneratedCloudFileReference> {
+		const outputRoot = this.generatedCloudFilesDir;
+		if (outputRoot === undefined) throw new Error("Generated cloud files are not configured.");
+		const conversationId = this.publicConversationId(registration.conversationId);
+		const ownerTask = (await this.readStoredProactiveTasks()).find((task) => task.conversationId === conversationId);
+		const reference = createGeneratedCloudFileReference({
+			eventId: registration.eventId,
+			taskId: ownerTask?.id ?? conversationId,
+			cloudPath: registration.cloudPath,
+			outputRoot,
+			createdAt: registration.createdAt,
+		});
+		const archive = this.sessionArchive(conversationId);
+		archive.append(reference);
+		this.sessionIndex.upsert(archive.snapshot());
+		return reference;
+	}
+
+	/** Lists the session metadata currently available in the rebuildable SQLite projection. */
+	listConversations(): readonly PersonalAgentConversationSummary[] {
+		return this.sessionIndex.list();
+	}
+
+	/** Exports each authoritative JSONL archive and a manifest of its original and export paths. */
+	async exportSessions(): Promise<{
+		readonly format: "pi-personal-agent-export-v1";
+		readonly exportedAt: string;
+		readonly files: readonly { readonly path: string; readonly content: string }[];
+		readonly manifest: readonly { readonly path: string; readonly sourcePath: string; readonly conversationId: string; readonly sessionId: string }[];
+	}> {
+		const sessions = this.sessionIndex.list();
+		const archives = await Promise.all(sessions.map(async (session) => {
+			const sourcePath = this.sessionIndex.sessionPath(session.conversationId);
+			if (sourcePath === undefined) throw new Error("A session disappeared from the index during export.");
+			const path = `sessions/${session.sessionId}.jsonl`;
+			return {
+				file: { path, content: await readFile(sourcePath, "utf8") },
+				manifestEntry: { path, sourcePath, conversationId: session.conversationId, sessionId: session.sessionId },
+			};
+		}));
+		return {
+			format: "pi-personal-agent-export-v1",
+			exportedAt: new Date(this.now()).toISOString(),
+			files: archives.map((archive) => archive.file),
+			manifest: archives.map((archive) => archive.manifestEntry),
+		};
+	}
+
+	/** Copies legacy Durable transcripts and proactive records into their owning JSONL sessions. */
+	async migrateLegacyMysqlHistory(): Promise<void> {
+		for (const record of await this.scanConversations()) {
+			const conversationId = String(record.id);
+			this.durableConversationIds.set(conversationId, conversationId);
+			if (this.deletedConversationIds.has(conversationId) || await this.isConversationDeleted(conversationId)) continue;
+			const conversation = await this.harness.conversation(record.id, BACKGROUND_CONTEXT);
+			if (!conversation) continue;
+			const archive = this.sessionArchive(conversationId);
+			for (const entry of await this.scanEntries(conversation)) {
+				const requestId = requestIdFrom(entry);
+				for (const [messageIndex, message] of (entry.model ?? []).entries()) {
+					const messageHash = createHash("sha256").update(JSON.stringify(message)).digest("hex");
+					archive.appendMigratedMessage({
+						type: "migration.message",
+						eventId: `migration:message:${entry.id}:${messageIndex}:${messageHash}`,
+						...(requestId !== undefined ? { requestId } : {}),
+						sourceEntryId: String(entry.id),
+						messageIndex,
+						message,
+					});
+				}
+			}
+			for (const submission of await scanPages((cursor: Cursor | undefined) => this.storage.scanSubmissions(
+				{ conversationId: record.id, order: "ascending" }, PAGE_SIZE, cursor, BACKGROUND_CONTEXT,
+			))) {
+				if (submission.type !== "input" || submission.requestId === undefined) continue;
+				const metadata = await this.harness.snapshot(PersonalAgentTaskMetadata, record.id, submission.requestId, BACKGROUND_CONTEXT);
+				if (!metadata) continue;
+				const submittedAt = metadata.submittedAt || new Date().toISOString();
+				await this.archiveAcceptedSubmission(conversationId, submission.requestId, metadata.request, metadata.mode, submittedAt, metadata.fileReferences);
+				await this.taskFromMetadata(conversation, submission.requestId, metadata, submission);
+			}
+			for (const task of await this.readProactiveTasks()) {
+				if (task.conversationId !== conversationId) continue;
+				archive.append({
+					type: "migration.document",
+					eventId: `migration:document:personal-agent.proactive-task:${task.id}`,
+					documentKind: "personal-agent.proactive-task",
+					documentKey: task.id,
+					document: task as unknown as JsonObject,
+					migratedAt: task.updatedAt,
+				});
+				for (const occurrence of await this.readProactiveOccurrences(task.id)) {
+					archive.append({
+						type: "migration.document",
+						eventId: `migration:document:personal-agent.proactive-occurrence:${occurrence.id}`,
+						documentKind: "personal-agent.proactive-occurrence",
+						documentKey: occurrence.id,
+						document: occurrence as unknown as JsonObject,
+						migratedAt: occurrence.completedAt || task.updatedAt,
+					});
+				}
+				for (const event of await this.readMonitorEvents(task.id)) {
+					archive.append({
+						type: "migration.document",
+						eventId: `migration:document:personal-agent.proactive-monitor-event:${event.key}`,
+						documentKind: "personal-agent.proactive-monitor-event",
+						documentKey: event.key,
+						document: event as unknown as JsonObject,
+						migratedAt: event.acceptedAt,
+					});
+				}
+			}
+			this.sessionIndex.upsert(archive.snapshot());
+		}
+	}
+
 	/** Returns one task by its stable browser request id. */
 	async get(id: string): Promise<ResearchTask | undefined> {
-		return (await this.findRequest(id))?.task;
+		return (await this.findRequest(id))?.task ?? this.readArchivedTasks().find((task) => task.id === id);
 	}
 
 	/** Lists every task across the durable conversations. */
 	async list(): Promise<readonly ResearchTask[]> {
 		const conversations = await this.scanConversations();
 		const groups = await Promise.all(conversations.map((item) => this.listConversation(String(item.id))));
-		return groups.flat().sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+		const byId = new Map([...groups.flat(), ...this.readArchivedTasks()].map((task) => [task.id, task]));
+		return [...byId.values()].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 	}
 
 	/** Lists one conversation's tasks in creation order. */
 	async listConversation(conversationId: string): Promise<readonly ResearchTask[]> {
 		if (await this.isConversationDeleted(conversationId)) return [];
 		const conversation = await this.conversation(conversationId);
-		if (!conversation) return [];
+		if (!conversation) return this.readArchivedTasks().filter((task) => task.conversationId === conversationId);
 		const entries = await this.scanEntries(conversation);
 		const requestIds = new Set(entries.filter(isPersonalAgentInput).flatMap((entry) => {
 			const requestId = requestIdFrom(entry);
@@ -757,7 +1277,9 @@ export class DurableTaskService {
 			if (!submission) return undefined;
 			return this.taskFromMetadata(conversation, requestId, metadata, submission);
 		}));
-		return tasks.filter((task): task is ResearchTask => task !== undefined);
+		const durableTasks = tasks.filter((task): task is ResearchTask => task !== undefined);
+		const archivedTasks = this.readArchivedTasks().filter((task) => task.conversationId === conversationId);
+		return [...new Map([...durableTasks, ...archivedTasks].map((task) => [task.id, task])).values()];
 	}
 
 	/** Cancels all current work owned by one conversation and waits for its durable tasks to settle. */
@@ -773,18 +1295,34 @@ export class DurableTaskService {
 		const conversation = await this.conversation(conversationId);
 		if (!conversation || await this.isConversationDeleted(conversationId)) return false;
 		await conversation.abort(BACKGROUND_CONTEXT);
+		const archive = this.sessionArchive(conversationId);
+		if (this.generatedCloudFilesDir) {
+			const generatedFiles = archive.events().filter((event) => event.type === "cloud-file.generated");
+			for (const taskId of new Set(generatedFiles.map((event) => event.taskId))) {
+				await removeGeneratedCloudFiles(generatedFiles, taskId, this.generatedCloudFilesDir);
+			}
+		}
 		await this.harness.commit(async (tx) => {
 			const deleted = await tx.doc(DeletedConversationDocuments, conversationId, conversationId);
 			deleted.deleted = true;
 		}, BACKGROUND_CONTEXT);
+		const archivePath = archive.getSessionFile() ?? this.sessionIndex.sessionPath(conversationId);
+		await this.harness.deleteConversation(conversation.id, BACKGROUND_CONTEXT);
+		this.durableConversationIds.delete(conversationId);
+		this.sessionArchives.delete(conversationId);
+		this.sessionIndex.removeConversation(conversationId);
+		if (archivePath) await rm(archivePath, { force: true });
 		return true;
 	}
 
-	/** Closes the durable harness and its SQLite storage. */
-	close(): Promise<void> {
+	/** Closes the durable harness, its storage, and the disposable session index. */
+	async close(): Promise<void> {
 		if (this.schedulerTimer) clearInterval(this.schedulerTimer);
 		if (this.searchRetryTimer) clearInterval(this.searchRetryTimer);
-		return this.harness.close(BACKGROUND_CONTEXT);
+		await this.schedulerWork;
+		this.commitObservation.detach();
+		await this.harness.close(BACKGROUND_CONTEXT);
+		this.sessionIndex.close();
 	}
 
 	private async processProactiveTasks(): Promise<void> {
@@ -838,11 +1376,14 @@ export class DurableTaskService {
 			updatedAt: new Date(this.now()).toISOString(),
 		};
 		try {
+			const processingEvent: ProactiveMonitorEventRecord = { ...event, state: "processing" };
+			this.archiveProactiveRecord(task.conversationId, task.id, "task", task.id, active, active.updatedAt);
+			this.archiveProactiveRecord(task.conversationId, task.id, "monitor-event", event.key, processingEvent, active.updatedAt);
 			await this.harness.commit(async (tx) => {
 				const definition = await tx.doc(ProactiveTaskDocuments, task.id, task.id);
 				Object.assign(definition, active);
 				const record = await tx.doc(ProactiveMonitorEventDocuments, event.key, event.key);
-				record.state = "processing";
+				Object.assign(record, processingEvent);
 			}, BACKGROUND_CONTEXT);
 			await this.executeMonitorEvent(active, event);
 		} finally {
@@ -853,7 +1394,7 @@ export class DurableTaskService {
 	private async executeMonitorEvent(task: ProactiveTaskRecord, event: ProactiveMonitorEventRecord): Promise<void> {
 		const request = this.monitorRequest(task, event);
 		try {
-			const submitted = await this.create(task.retryCount === 0 ? request : proactiveRepairRequest(request, task.failure), task.mode, task.currentOccurrenceRequestId, task.conversationId);
+			const submitted = await this.create(task.retryCount === 0 ? request : proactiveRepairRequest(request, task.failure), task.mode, task.currentOccurrenceRequestId, task.conversationId, task.fileReferences);
 			if (submitted.state === "succeeded" || submitted.state === "failed") {
 				await this.settleMonitorEvent(task, event, submitted);
 				return;
@@ -931,12 +1472,16 @@ export class DurableTaskService {
 		const withNotification = outcome.state === "succeeded"
 			? this.queueMeaningfulNotification(updated, occurrence)
 			: outcome.state === "failed" ? this.queueAttentionNotification(updated, occurrence) : updated;
+		const completedEvent: ProactiveMonitorEventRecord = { ...event, state: "completed" };
+		this.archiveProactiveRecord(task.conversationId, task.id, "task", task.id, withNotification, completedAt);
+		this.archiveProactiveRecord(task.conversationId, task.id, "monitor-event", event.key, completedEvent, completedAt);
+		this.archiveProactiveRecord(task.conversationId, task.id, "occurrence", occurrence.id, occurrence, completedAt);
 		const historyKey = occurrenceHistoryKey(task.id, task.currentOccurrenceRequestId);
 		await this.harness.commit(async (tx) => {
 			const definition = await tx.doc(ProactiveTaskDocuments, task.id, task.id);
 			Object.assign(definition, withNotification);
 			const record = await tx.doc(ProactiveMonitorEventDocuments, event.key, event.key);
-			record.state = "completed";
+			Object.assign(record, completedEvent);
 			const result = await tx.doc(ProactiveOccurrenceDocuments, historyKey, historyKey);
 			Object.assign(result, occurrence);
 		}, BACKGROUND_CONTEXT);
@@ -984,6 +1529,7 @@ export class DurableTaskService {
 				task.mode,
 				task.currentOccurrenceRequestId,
 				task.conversationId,
+				task.fileReferences,
 			);
 			if (submitted.state === "succeeded" || submitted.state === "failed") {
 				await this.settleOccurrence(task, submitted);
@@ -1070,6 +1616,8 @@ export class DurableTaskService {
 		const withNotification = outcome.state === "succeeded"
 			? this.queueMeaningfulNotification(updated, occurrence)
 			: outcome.state === "failed" ? this.queueAttentionNotification(updated, occurrence) : updated;
+		this.archiveProactiveRecord(task.conversationId, task.id, "task", task.id, withNotification, completedAt);
+		this.archiveProactiveRecord(task.conversationId, task.id, "occurrence", occurrence.id, occurrence, completedAt);
 		const historyKey = occurrenceHistoryKey(task.id, task.currentOccurrenceRequestId);
 		await this.harness.commit(async (tx) => {
 			const definition = await tx.doc(ProactiveTaskDocuments, task.id, task.id);
@@ -1192,6 +1740,11 @@ export class DurableTaskService {
 	}
 
 	private async readProactiveTask(id: string): Promise<ProactiveTaskRecord | undefined> {
+		if (this.deletedProactiveTaskIds.has(id)) return undefined;
+		return this.readStoredProactiveTask(id);
+	}
+
+	private async readStoredProactiveTask(id: string): Promise<ProactiveTaskRecord | undefined> {
 		return await this.harness.snapshot(ProactiveTaskDocuments, id, BACKGROUND_CONTEXT) as ProactiveTaskRecord | undefined;
 	}
 
@@ -1200,6 +1753,10 @@ export class DurableTaskService {
 	}
 
 	private async readProactiveTasks(): Promise<ProactiveTaskRecord[]> {
+		return (await this.readStoredProactiveTasks()).filter((task) => !this.deletedProactiveTaskIds.has(task.id));
+	}
+
+	private async readStoredProactiveTasks(): Promise<ProactiveTaskRecord[]> {
 		const records = await scanPages((cursor: Cursor | undefined) =>
 			this.storage.scanDocuments(
 				{ scope: { kind: "session" }, at: "current", kind: "personal-agent.proactive-task" },
@@ -1208,15 +1765,102 @@ export class DurableTaskService {
 				BACKGROUND_CONTEXT,
 			),
 		);
-		const values = await Promise.all(records.flatMap((record) => record.key ? [this.readProactiveTask(record.key)] : []));
+		const values = await Promise.all(records.flatMap((record) => record.key ? [this.readStoredProactiveTask(record.key)] : []));
 		return values.filter((value): value is ProactiveTaskRecord => value !== undefined);
 	}
 
-	private writeProactiveTask(task: ProactiveTaskRecord): Promise<void> {
-		return this.harness.commit(async (tx) => {
+	private async writeProactiveTask(task: ProactiveTaskRecord): Promise<void> {
+		const archive = this.sessionArchive(task.conversationId);
+		const publicTask = publicProactiveTask(task);
+		const definition = task.kind === "scheduled"
+			? { ...publicTask, kind: "scheduled" as const, conversationId: task.conversationId, runAt: task.runAt, timeZone: task.timeZone }
+			: { ...publicTask, kind: "monitoring" as const, conversationId: task.conversationId, runAt: undefined, timeZone: undefined };
+		const stateHash = createHash("sha256").update(JSON.stringify(task) ?? "").digest("hex");
+		this.archiveProactiveRecord(task.conversationId, task.id, "task", task.id, task, task.updatedAt);
+		archive.append({
+			type: "proactive.definition",
+			eventId: `proactive.definition:${task.id}:${stateHash}`,
+			taskId: task.id,
+			definition,
+		});
+		this.sessionIndex.upsert(archive.snapshot());
+		await this.harness.commit(async (tx) => {
 			const document = await tx.doc(ProactiveTaskDocuments, task.id, task.id);
 			Object.assign(document, task);
 		}, BACKGROUND_CONTEXT);
+	}
+
+	private archiveProactiveRecord(
+		conversationId: string,
+		taskId: string,
+		recordType: "task" | "monitor-event" | "occurrence",
+		recordKey: string,
+		record: ProactiveTaskRecord | ProactiveMonitorEventRecord | ProactiveOccurrenceRecord,
+		recordedAt: string,
+	): void {
+		const archive = this.sessionArchive(conversationId);
+		const snapshot = record as unknown as JsonObject;
+		const stateHash = createHash("sha256").update(JSON.stringify(snapshot) ?? "").digest("hex");
+		archive.append({
+			type: "proactive.record",
+			eventId: `proactive.record:${recordType}:${recordKey}:${stateHash}`,
+			taskId,
+			recordType,
+			recordKey,
+			record: snapshot,
+			recordedAt,
+		});
+		this.sessionIndex.upsert(archive.snapshot());
+	}
+
+	private sessionArchive(conversationId: string): PersonalAgentSessionArchive {
+		let archive = this.sessionArchives.get(conversationId);
+		if (!archive) {
+			archive = openPersonalAgentSessionArchive({
+				cwd: process.cwd(),
+				sessionDir: this.sessionArchiveDir,
+				conversationId,
+				sessionPath: this.sessionIndex.sessionPath(conversationId),
+			});
+			this.sessionArchives.set(conversationId, archive);
+		}
+		return archive;
+	}
+
+	private async purgeProactiveTaskData(task: ProactiveTaskRecord): Promise<void> {
+		const monitorEvents = await this.readMonitorEvents(task.id);
+		const occurrenceRecords = await this.readProactiveOccurrences(task.id);
+		if (this.generatedCloudFilesDir) {
+			const generatedFiles = this.sessionArchive(task.conversationId).events().filter((event) => event.type === "cloud-file.generated");
+			await removeGeneratedCloudFiles(generatedFiles, task.id, this.generatedCloudFilesDir);
+		}
+		const archivePath = this.sessionArchives.get(task.conversationId)?.getSessionFile() ?? this.sessionIndex.sessionPath(task.conversationId);
+		await this.harness.commit(async (tx) => {
+			await tx.retireDoc(ProactiveTaskDocuments, task.id);
+			for (const event of monitorEvents) await tx.retireDoc(ProactiveMonitorEventDocuments, event.key);
+			for (const occurrence of occurrenceRecords) await tx.retireDoc(ProactiveOccurrenceDocuments, occurrence.id);
+			const deleted = await tx.doc(DeletedConversationDocuments, task.conversationId, task.conversationId);
+			deleted.deleted = true;
+		}, BACKGROUND_CONTEXT);
+		const conversation = await this.conversation(task.conversationId);
+		if (conversation) await this.harness.deleteConversation(conversation.id, BACKGROUND_CONTEXT);
+		this.durableConversationIds.delete(task.conversationId);
+		this.sessionArchives.delete(task.conversationId);
+		this.sessionIndex.removeConversation(task.conversationId);
+		if (archivePath) await rm(archivePath, { force: true });
+	}
+
+	private async readProactiveOccurrences(taskId: string): Promise<ProactiveOccurrenceRecord[]> {
+		const records = await scanPages((cursor: Cursor | undefined) =>
+			this.storage.scanDocuments(
+				{ scope: { kind: "session" }, at: "current", kind: "personal-agent.proactive-occurrence" },
+				PAGE_SIZE,
+				cursor,
+				BACKGROUND_CONTEXT,
+			),
+		);
+		const values = await Promise.all(records.flatMap((record) => record.key ? [this.readProactiveOccurrence(record.key)] : []));
+		return values.filter((value): value is ProactiveOccurrenceRecord => value !== undefined && value.taskId === taskId);
 	}
 
 	private async ensureSearchExtension(): Promise<void> {
@@ -1239,9 +1883,22 @@ export class DurableTaskService {
 	}
 
 	private async conversation(id: string): Promise<Conversation | undefined> {
-		const numericId = Number(id);
-		if (!Number.isSafeInteger(numericId) || numericId < 0) return undefined;
-		return this.harness.conversation(numericId as ConversationId, BACKGROUND_CONTEXT);
+		const mappedId = this.durableConversationIds.get(id);
+		if (mappedId === undefined) return undefined;
+		const durableId = Number(mappedId);
+		if (!Number.isSafeInteger(durableId) || durableId < 0) return undefined;
+		return this.harness.conversation(durableId as ConversationId, BACKGROUND_CONTEXT);
+	}
+
+	private async ensureExecutionConversation(publicId: string): Promise<Conversation> {
+		const mappedId = this.durableConversationIds.get(publicId);
+		if (mappedId !== undefined) {
+			const existing = await this.harness.conversation(Number(mappedId) as ConversationId, BACKGROUND_CONTEXT);
+			if (existing) return existing;
+		}
+		const conversation = await this.harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
+		this.durableConversationIds.set(publicId, String(conversation.id));
+		return conversation;
 	}
 
 	private async getOrCreateConversation(id: string | undefined): Promise<Conversation> {
@@ -1250,7 +1907,15 @@ export class DurableTaskService {
 			if (!existing) throw new Error("The conversation no longer exists. Start a new conversation.");
 			return existing;
 		}
-		return this.harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
+		const conversation = await this.harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
+		this.durableConversationIds.set(String(conversation.id), String(conversation.id));
+		return conversation;
+	}
+
+	/** Returns the public conversation id associated with a Durable conversation id. */
+	publicConversationId(durableConversationId: string): string {
+		for (const [publicId, durableId] of this.durableConversationIds) if (durableId === durableConversationId) return publicId;
+		return durableConversationId;
 	}
 
 	private async findRequest(requestId: string): Promise<{ readonly task: ResearchTask } | undefined> {
@@ -1305,9 +1970,41 @@ export class DurableTaskService {
 		const failure = record.status === "unanswered"
 			? typeof record.detail === "string" ? record.detail : record.reason
 			: undefined;
+		const archive = this.sessionArchive(String(conversation.id));
+		for (const entry of entries) {
+			const entryRequestId = requestIdFrom(entry);
+			for (const [messageIndex, message] of (entry.model ?? []).entries()) {
+				const messageHash = createHash("sha256").update(JSON.stringify(message)).digest("hex");
+				archive.appendMigratedMessage({
+					type: "migration.message",
+					eventId: `migration:message:${entry.id}:${messageIndex}:${messageHash}`,
+					...(entryRequestId !== undefined ? { requestId: entryRequestId } : {}),
+					sourceEntryId: String(entry.id),
+					messageIndex,
+					message,
+				});
+			}
+		}
+		archive.append({
+			type: "submission.state",
+			eventId: `submission-state:${requestId}:${state}:${updatedAt}`,
+			requestId,
+			state,
+			updatedAt,
+		});
+		archive.append({
+			type: "submission.result",
+			eventId: `submission-result:${requestId}:${updatedAt}`,
+			requestId,
+			...(summary ? { summary } : {}),
+			sources,
+			...(failure ? { failure: this.modelRuntime.sanitizeError(failure) } : {}),
+			updatedAt,
+		});
+		this.sessionIndex.upsert(archive.snapshot());
 		return {
 			id: requestId,
-			conversationId: String(conversation.id),
+			conversationId: this.publicConversationId(String(conversation.id)),
 			mode: metadata.mode,
 			request: metadata.request,
 			state,
@@ -1316,7 +2013,44 @@ export class DurableTaskService {
 			...(state === "succeeded" && summary ? { summary } : {}),
 			sources,
 			...(state === "failed" && failure ? { failure: this.modelRuntime.sanitizeError(failure) } : {}),
+			...(metadata.fileReferences ? { fileReferences: metadata.fileReferences } : {}),
 		};
+	}
+
+	private readArchivedTasks(): ResearchTask[] {
+		const tasks: ResearchTask[] = [];
+		for (const session of this.sessionIndex.list()) {
+			const path = this.sessionIndex.sessionPath(session.conversationId);
+			if (!path) continue;
+			const archive = openPersonalAgentSessionArchiveAtPath(path, process.cwd(), this.sessionArchiveDir);
+			if (!archive) continue;
+			const accepted = new Map<string, Extract<PersonalAgentSessionEvent, { type: "submission.accepted" }>>();
+			const states = new Map<string, Extract<PersonalAgentSessionEvent, { type: "submission.state" }>>();
+			const results = new Map<string, Extract<PersonalAgentSessionEvent, { type: "submission.result" }>>();
+			for (const event of archive.events()) {
+				if (event.type === "submission.accepted") accepted.set(event.requestId, event);
+				else if (event.type === "submission.state") states.set(event.requestId, event);
+				else if (event.type === "submission.result") results.set(event.requestId, event);
+			}
+			for (const [id, submission] of accepted) {
+				const state = states.get(id);
+				const result = results.get(id);
+				tasks.push({
+					id,
+					conversationId: session.conversationId,
+					mode: submission.mode,
+					request: submission.request,
+					state: state?.state ?? "queued",
+					createdAt: submission.submittedAt,
+					updatedAt: result?.updatedAt ?? state?.updatedAt ?? submission.submittedAt,
+					...(result?.summary ? { summary: result.summary } : {}),
+					sources: result?.sources ?? [],
+					...(result?.failure ? { failure: result.failure } : {}),
+					...(submission.fileReferences ? { fileReferences: submission.fileReferences } : {}),
+				});
+			}
+		}
+		return tasks;
 	}
 
 	private async scanConversations() {
@@ -1333,12 +2067,6 @@ export class DurableTaskService {
 			conversation.entries({ order: "ascending" }, PAGE_SIZE, cursor, BACKGROUND_CONTEXT),
 		);
 	}
-}
-
-async function openSqliteStorage(storagePath = resolve(".personal-agent-data", "personal-agent.sqlite")): Promise<Storage> {
-	const path = resolve(storagePath);
-	await mkdir(dirname(path), { recursive: true });
-	return openNodeSqliteStorage(path);
 }
 
 async function scanPages<T, C>(
@@ -1424,6 +2152,7 @@ function publicProactiveTask(task: ProactiveTaskRecord): ProactiveTask {
 		...(task.failure ? { failure: task.failure } : {}),
 		...(task.needsAttention ? { needsAttention: true } : {}),
 		quietPeriodMs: task.quietPeriodMs ?? 0,
+		...(task.fileReferences.length > 0 ? { fileReferences: task.fileReferences } : {}),
 		notifications: (task.notifications ?? []).map((notification) => ({
 			id: notification.id,
 			createdAt: notification.createdAt,
@@ -1504,6 +2233,100 @@ function latestTimestamp(entries: readonly EntryRecord[], fallback: string): str
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isTaskSource(value: unknown): value is TaskSource {
+	return isRecord(value) && typeof value.title === "string" && typeof value.url === "string" && typeof value.snippet === "string";
+}
+
+function isProactiveTaskState(value: unknown): value is ProactiveTaskState {
+	return value === "scheduled" || value === "queued" || value === "running" || value === "succeeded" || value === "failed" || value === "paused" || value === "cancelled" || value === "deleted";
+}
+
+function proactiveTaskRecord(value: JsonObject): ProactiveTaskRecord | undefined {
+	if (
+		!isRecord(value) ||
+		typeof value.id !== "string" ||
+		(value.kind !== "scheduled" && value.kind !== "monitoring") ||
+		typeof value.request !== "string" ||
+		(value.mode !== "chat" && value.mode !== "research") ||
+		!isProactiveTaskState(value.state) ||
+		typeof value.createdAt !== "string" ||
+		typeof value.updatedAt !== "string" ||
+		typeof value.conversationId !== "string" ||
+		!Array.isArray(value.sources) ||
+		!value.sources.every(isTaskSource) ||
+		(value.fileReferences !== undefined && !isTaskFileReferences(value.fileReferences)) ||
+		!Array.isArray(value.notifications) ||
+		!value.notifications.every((notification) => isRecord(notification) && typeof notification.id === "string" && typeof notification.createdAt === "string" && typeof notification.summary === "string" && Array.isArray(notification.occurrenceIds) && notification.occurrenceIds.every((id) => typeof id === "string"))
+	) return undefined;
+	// The JSONL record passed the recovery boundary checks for its discriminator, identity, state, and collections.
+	return { ...value, fileReferences: value.fileReferences ?? [] } as unknown as ProactiveTaskRecord;
+}
+
+function proactiveMonitorEventRecord(value: JsonObject): ProactiveMonitorEventRecord | undefined {
+	if (
+		!isRecord(value) || typeof value.taskId !== "string" || typeof value.key !== "string" ||
+		typeof value.source !== "string" || typeof value.eventId !== "string" || typeof value.contentHash !== "string" ||
+		typeof value.content !== "string" || typeof value.acceptedAt !== "string" ||
+		(value.state !== "pending" && value.state !== "processing" && value.state !== "completed")
+	) return undefined;
+	// The JSONL record passed the monitor-event recovery boundary checks.
+	return value as unknown as ProactiveMonitorEventRecord;
+}
+
+function proactiveOccurrenceRecord(value: JsonObject): ProactiveOccurrenceRecord | undefined {
+	if (
+		!isRecord(value) || typeof value.taskId !== "string" || typeof value.id !== "string" ||
+		typeof value.scheduledAt !== "string" || typeof value.startedAt !== "string" || typeof value.completedAt !== "string" ||
+		(value.state !== "succeeded" && value.state !== "failed" && value.state !== "cancelled") ||
+		typeof value.conversationId !== "string" || typeof value.summary !== "string" ||
+		!Array.isArray(value.sources) || !value.sources.every(isTaskSource) || typeof value.failure !== "string"
+	) return undefined;
+	// The JSONL record passed the occurrence recovery boundary checks.
+	return value as unknown as ProactiveOccurrenceRecord;
+}
+
+function submissionState(status: SubmissionRecord["status"]): "queued" | "running" | "succeeded" | "failed" {
+	return status === "queued" ? "queued" : status === "placed" ? "running" : status === "done" ? "succeeded" : "failed";
+}
+
+function submissionCheckpoint(event: Extract<PersonalAgentSessionEvent, { type: "task.checkpoint" }>): SubmissionCheckpoint | undefined {
+	let value: unknown;
+	try {
+		value = JSON.parse(event.checkpoint);
+	} catch {
+		return undefined;
+	}
+	if (!isRecord(value) || (value.state !== "queued" && value.state !== "running" && value.state !== "succeeded" && value.state !== "failed")) return undefined;
+	if (value.entry === undefined) return { state: value.state };
+	if (typeof value.entry !== "number" || !Number.isSafeInteger(value.entry) || value.entry < 0) return undefined;
+	return { state: value.state, entry: value.entry };
+}
+
+function archivedSubmissionResult(
+	events: readonly PersonalAgentSessionEvent[],
+	submission: Extract<SubmissionRecord, { type: "input" }>,
+): { readonly summary?: string; readonly sources: readonly TaskSource[]; readonly failure?: string } {
+	const start = submission.entry === undefined ? Number.NEGATIVE_INFINITY : Number(submission.entry);
+	const end = submission.status === "done" ? Number(submission.answer) : Number.POSITIVE_INFINITY;
+	const messages = events.flatMap((event) => {
+		if (event.type !== "migration.message") return [];
+		const entryId = Number(event.sourceEntryId);
+		return entryId >= start && entryId <= end ? [{ entryId, messageIndex: event.messageIndex, message: event.message }] : [];
+	}).sort((left, right) => left.entryId - right.entryId || left.messageIndex - right.messageIndex);
+	const answerMessages = submission.status === "done" ? messages.filter((item) => item.entryId === Number(submission.answer)).map((item) => item.message) : [];
+	const answer = answerMessages.find((message) => message.role === "assistant");
+	const summary = answer ? textContent(answer.content) : undefined;
+	const sources = uniqueSources(messages.flatMap((item) => item.message.role === "toolResult" && isRecord(item.message.details) && Array.isArray(item.message.details.sources)
+		? item.message.details.sources.flatMap((source) => isTaskSource(source) && isHttpUrl(source.url) ? [source] : [])
+		: []));
+	const detail = submission.status === "unanswered" && typeof submission.detail === "string" ? submission.detail : undefined;
+	return {
+		...(summary ? { summary } : {}),
+		sources,
+		...(submission.status === "unanswered" ? { failure: detail ?? submission.reason } : {}),
+	};
 }
 
 function isHttpUrl(value: string): boolean {

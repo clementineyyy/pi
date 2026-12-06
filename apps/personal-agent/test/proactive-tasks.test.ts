@@ -3,13 +3,14 @@
 import assert from "node:assert/strict";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { startPersonalAgentServer } from "../src/server/server.ts";
 import type { ProactiveOccurrence, ProactiveTask } from "../src/shared/contracts.ts";
 
+// Regression coverage for GitHub issue #9.
 test("one-time proactive tasks remain scheduled through restart and execute once when due", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-proactive-"));
 	const databasePath = join(directory, "agent.sqlite");
@@ -28,6 +29,7 @@ test("one-time proactive tasks remain scheduled through restart and execute once
 		AGENT_MODEL_ID: "controlled-test-model",
 		AGENT_MODEL_API_KEY: "controlled-test-key",
 		AGENT_STORAGE_PATH: databasePath,
+		AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 	};
 	const options = { env, taskServiceOptions: { now: () => clock, schedulerIntervalMs: 10 } };
 	let service = await startPersonalAgentServer(options);
@@ -88,6 +90,7 @@ test("one-time proactive tasks remain scheduled through restart and execute once
 		assert.equal(acceptedBeforeRestart.state, "scheduled");
 
 		await service.close();
+		for (const suffix of ["", "-wal", "-shm"]) await rm(`${databasePath}${suffix}`, { force: true });
 		clock += 60_000;
 		service = await startPersonalAgentServer(options);
 		origin = `http://${service.host}:${service.port}`;
@@ -114,23 +117,30 @@ test("one-time proactive tasks remain scheduled through restart and execute once
 		assert.ok(history[0]?.completedAt);
 		assert.equal(history[0]?.state, "succeeded");
 		assert.equal(history[0]?.conversationId, acceptedBeforeRestart.conversationId);
+		const exported = await fetch(`${origin}/api/export`).then((response) => response.json()) as {
+			readonly files: readonly { readonly content: string }[];
+		};
+		assert.ok(exported.files.some((file) => file.content.includes("Priorities summarized.")), "a settled scheduled occurrence is retained in its session archive");
 	} finally {
 		await service.close();
 	}
 });
 
-test("proactive tasks can pause, resume, cancel, and soft delete while retaining history", { timeout: 30_000 }, async (t) => {
+// Regression coverage for GitHub issue #9.
+test("deleting a proactive task removes its archive and execution history across restart", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-controls-"));
+	const sessionArchiveDir = join(directory, "sessions");
 	const model = createModelEndpoint([]);
 	await listen(model);
 	const clock = Date.now();
 	const address = model.address() as AddressInfo;
-	const service = await startPersonalAgentServer({
-		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite") },
+	let service = await startPersonalAgentServer({
+		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite"), AGENT_SESSION_ARCHIVE_DIR: sessionArchiveDir },
 		taskServiceOptions: { now: () => clock, schedulerIntervalMs: 10 },
 	});
+	let serviceClosed = false;
 	t.after(async () => {
-		await service.close();
+		if (!serviceClosed) await service.close();
 		await close(model);
 		await rm(directory, { recursive: true, force: true });
 	});
@@ -143,12 +153,31 @@ test("proactive tasks can pause, resume, cancel, and soft delete while retaining
 	assert.equal(resumed.state, "scheduled");
 	const cancelled = await fetch(`${origin}/api/proactive-tasks/${task.id}/cancel`, { method: "POST" }).then((response) => response.json()) as ProactiveTask;
 	assert.equal(cancelled.state, "cancelled");
+	const archiveName = (await readdir(sessionArchiveDir)).find((name) => name.endsWith(".jsonl"));
+	assert.ok(archiveName, "the proactive task owns a JSONL session archive");
+	const restoredArchive = join(directory, "restored-session.jsonl");
+	await copyFile(join(sessionArchiveDir, archiveName), restoredArchive);
 	const deleted = await fetch(`${origin}/api/proactive-tasks/${task.id}`, { method: "DELETE" }).then((response) => response.json()) as ProactiveTask;
 	assert.equal(deleted.state, "deleted");
-	assert.equal((await fetch(`${origin}/api/proactive-tasks/${task.id}/history`).then((response) => response.json() as Promise<ProactiveOccurrence[]>)).length, 0);
-	assert.equal((await fetch(`${origin}/api/proactive-tasks`).then((response) => response.json() as Promise<ProactiveTask[]>)).some((item) => item.id === task.id), true);
+	assert.equal(await fetch(`${origin}/api/proactive-tasks/${task.id}`).then((response) => response.status), 404);
+	assert.equal(await fetch(`${origin}/api/proactive-tasks/${task.id}/history`).then((response) => response.status), 404);
+	assert.equal((await fetch(`${origin}/api/proactive-tasks`).then((response) => response.json() as Promise<ProactiveTask[]>)).some((item) => item.id === task.id), false);
+	assert.equal((await readdir(sessionArchiveDir)).includes(archiveName), false);
+	await service.close();
+	serviceClosed = true;
+	await copyFile(restoredArchive, join(sessionArchiveDir, archiveName));
+	service = await startPersonalAgentServer({
+		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite"), AGENT_SESSION_ARCHIVE_DIR: sessionArchiveDir },
+		taskServiceOptions: { now: () => clock, schedulerIntervalMs: 10 },
+	});
+	serviceClosed = false;
+	const restartedOrigin = `http://${service.host}:${service.port}`;
+	assert.equal((await readdir(sessionArchiveDir)).includes(archiveName), false);
+	assert.equal(await fetch(`${restartedOrigin}/api/proactive-tasks/${task.id}`).then((response) => response.status), 404);
+	assert.equal((await fetch(`${restartedOrigin}/api/proactive-tasks`).then((response) => response.json() as Promise<ProactiveTask[]>)).some((item) => item.id === task.id), false);
 });
 
+// Regression coverage for GitHub issue #9.
 test("monitoring tasks deduplicate exact source events, serialize changed content, and recover accepted work after restart", { timeout: 45_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-monitoring-"));
 	const databasePath = join(directory, "agent.sqlite");
@@ -169,6 +198,7 @@ test("monitoring tasks deduplicate exact source events, serialize changed conten
 		AGENT_MODEL_ID: "controlled-test-model",
 		AGENT_MODEL_API_KEY: "controlled-test-key",
 		AGENT_STORAGE_PATH: databasePath,
+		AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 	};
 	const options = { env, taskServiceOptions: { schedulerIntervalMs: 10 } };
 	let service = await startPersonalAgentServer(options);
@@ -180,6 +210,10 @@ test("monitoring tasks deduplicate exact source events, serialize changed conten
 		assert.equal(task.runAt, undefined);
 		const firstEvent = { source: "creator-feed", eventId: "video-7", content: "Title: First upload" };
 		assert.deepEqual(await postMonitorEvent(origin, task.id, firstEvent), { accepted: true, duplicate: false });
+		const acceptedExport = await fetch(`${origin}/api/export`).then((response) => response.json()) as {
+			readonly files: readonly { readonly content: string }[];
+		};
+		assert.ok(acceptedExport.files.some((file) => file.content.includes("Title: First upload")), "an accepted source event is archived before HTTP acknowledgement");
 		await waitFor(() => calls.length === 1 ? true : undefined);
 		assert.deepEqual(await postMonitorEvent(origin, task.id, firstEvent), { accepted: true, duplicate: true });
 		assert.deepEqual(await postMonitorEvent(origin, task.id, { ...firstEvent, content: "Title: Updated upload" }), { accepted: true, duplicate: false });
@@ -192,6 +226,10 @@ test("monitoring tasks deduplicate exact source events, serialize changed conten
 			return history.length === 2 ? history : undefined;
 		});
 		assert.deepEqual(historyAfterChanges.map((record) => record.summary), ["First event handled.", "Changed event handled."]);
+		const settledExport = await fetch(`${origin}/api/export`).then((response) => response.json()) as {
+			readonly files: readonly { readonly content: string }[];
+		};
+		assert.ok(settledExport.files.some((file) => file.content.includes("First event handled.")), "settled occurrence details are archived before they are returned");
 		assert.equal((await fetch(`${origin}/api/proactive-tasks/${task.id}`).then((response) => response.json() as Promise<ProactiveTask>)).state, "scheduled");
 
 		assert.deepEqual(await postMonitorEvent(origin, task.id, { source: "creator-feed", eventId: "video-8", content: "Title: Another upload" }), { accepted: true, duplicate: false });
@@ -206,6 +244,11 @@ test("monitoring tasks deduplicate exact source events, serialize changed conten
 		});
 		assert.equal(recoveredHistory[2]?.summary, "Recovered event handled.");
 		assert.equal(recoveredHistory[2]?.state, "succeeded");
+		const reopenedExport = await fetch(`${origin}/api/export`).then((response) => response.json()) as {
+			readonly files: readonly { readonly content: string }[];
+		};
+		assert.ok(reopenedExport.files.some((file) => file.content.includes("Title: Another upload")), "the accepted source event survives service restart in JSONL");
+		assert.ok(reopenedExport.files.some((file) => file.content.includes("Recovered event handled.")), "the settled occurrence survives service restart in JSONL");
 		assert.equal((await fetch(`${origin}/api/proactive-tasks/${task.id}`).then((response) => response.json() as Promise<ProactiveTask>)).state, "scheduled");
 		const cancelResponse = await fetch(`${origin}/api/proactive-tasks/${task.id}/cancel`, { method: "POST" });
 		assert.equal(cancelResponse.status, 404, "monitoring work cannot be canceled one event at a time");
@@ -214,6 +257,7 @@ test("monitoring tasks deduplicate exact source events, serialize changed conten
 	}
 });
 
+// Regression coverage for GitHub issue #9.
 test("recurring tasks skip missed overlapping times, recover one occurrence, and retain ordered history", { timeout: 45_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-recurring-"));
 	const databasePath = join(directory, "agent.sqlite");
@@ -237,6 +281,7 @@ test("recurring tasks skip missed overlapping times, recover one occurrence, and
 		AGENT_MODEL_ID: "controlled-test-model",
 		AGENT_MODEL_API_KEY: "controlled-test-key",
 		AGENT_STORAGE_PATH: databasePath,
+		AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 	};
 	const options = { env, taskServiceOptions: { now: () => clock, schedulerIntervalMs: 10, proactiveTimeoutMs: { chat: 24 * 60 * 60 * 1_000 } } };
 	let service = await startPersonalAgentServer(options);

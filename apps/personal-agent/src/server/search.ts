@@ -4,11 +4,13 @@ import { defineExtension, defineTool, type Extension, type ToolRegistration } fr
 import { unsafe } from "@earendil-works/pi-schema";
 import {
 	McpClient,
+	limitMcpContent,
 	normalizeMcpInputSchema,
 	StreamableHttpTransport,
 	type CallToolResult,
 	type Tool,
 } from "@earendil-works/pi-mcp";
+import type { TextContent } from "@earendil-works/pi-ai";
 import type { TaskSource } from "../shared/contracts.ts";
 
 export type McpSearchConfiguration = {
@@ -62,13 +64,20 @@ export async function createDurableMcpPublicSearchTool(
 			if (result.isError) throw new Error(readMcpText(result) || "The configured public search tool failed.");
 			const sources = extractTaskSources(result);
 			await onSources(sources);
-			const text = readMcpText(result);
+			const text = readMcpText(result) || JSON.stringify(result.structuredContent ?? result);
+			const output = await limitSearchResult(text);
 			return {
-				output: [{ type: "text", text: text || JSON.stringify(result.structuredContent ?? result).slice(0, 24_000) }],
+				output,
 				details: { sources: [...sources] },
 			};
 		},
 	});
+}
+
+/** Applies pi's bounded MCP representation before search output reaches the model or session log. */
+export async function limitSearchResult(text: string): Promise<TextContent[]> {
+	const limited = await limitMcpContent([{ type: "text", text }]);
+	return limited.content.filter((block): block is TextContent => block.type === "text");
 }
 
 /** Creates a pi-durable extension that installs the public web search tool and its usage guidance. */
@@ -135,8 +144,7 @@ function readMcpText(result: CallToolResult): string {
 			if (item.type === "resource" && "text" in item.resource) return [item.resource.text];
 			return [];
 		})
-		.join("\n")
-		.slice(0, 24_000);
+		.join("\n");
 }
 
 function extractTaskSources(result: CallToolResult): readonly TaskSource[] {

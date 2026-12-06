@@ -19,6 +19,7 @@ import type {
 	EntryId,
 	EntryQuery,
 	EntryRecord,
+	ErasedConversation,
 	Id,
 	JsonObject,
 	Page,
@@ -261,6 +262,140 @@ export class MemoryStorage implements Storage {
 	private nextId = 2;
 	private nextSeq = 1;
 	private closed = false;
+
+	/** Erase a quiescent conversation subtree and rebuild its secondary indexes. */
+	async eraseConversation(id: ConversationId, _context: Context): Promise<ErasedConversation> {
+		this.assertOpen();
+		if (id === 1) throw new StorageRequestError("The root conversation cannot be erased");
+		if (!this.state.conversations.has(id)) throw new StorageRequestError(`Unknown conversation: ${id}`);
+
+		const conversations = new Set<ConversationId>([id]);
+		const tasks = new Set<TaskId>();
+		let changed = true;
+		while (changed) {
+			changed = false;
+			for (const conversation of this.state.conversations.values()) {
+				if (conversations.has(conversation.id)) continue;
+				if (conversation.parent !== undefined && conversations.has(conversation.parent.conversationId)) {
+					conversations.add(conversation.id);
+					changed = true;
+				}
+			}
+			for (const task of this.state.tasks.values()) {
+				if (tasks.has(task.id)) continue;
+				if (conversations.has(task.conversationId) || (task.owner !== undefined && tasks.has(task.owner))) {
+					tasks.add(task.id);
+					changed = true;
+				}
+			}
+			for (const conversation of this.state.conversations.values()) {
+				if (
+					!conversations.has(conversation.id) &&
+					conversation.owner !== undefined &&
+					tasks.has(conversation.owner.taskId)
+				) {
+					conversations.add(conversation.id);
+					changed = true;
+				}
+			}
+		}
+
+		for (const taskId of tasks) {
+			const task = this.state.tasks.get(taskId)!;
+			if (task.state.status !== "terminal") throw new StorageRequestError(`Task ${taskId} is not settled`);
+		}
+		const submissions = [...this.state.submissions.values()].filter((submission) =>
+			conversations.has(submission.conversationId),
+		);
+		for (const submission of submissions) {
+			if (submission.status === "queued" || submission.status === "placed") {
+				throw new StorageRequestError(`Submission ${submission.id} is not settled`);
+			}
+		}
+		const entries = [...this.state.entries.values()].filter((entry) => conversations.has(entry.conversationId));
+		const documents = [...this.state.documents.values()]
+			.filter(
+				(document) =>
+					(document.record.scope.kind === "conversation" &&
+						conversations.has(document.record.scope.conversationId)) ||
+					(document.record.scope.kind === "task" && tasks.has(document.record.scope.taskId)),
+			)
+			.map((document) => document.record.id);
+
+		for (const conversationId of conversations) this.state.conversations.delete(conversationId);
+		for (const entry of entries) {
+			this.state.entries.delete(entry.id);
+			this.state.entryCommitSeqs.delete(entry.id);
+		}
+		for (const taskId of tasks) this.state.tasks.delete(taskId);
+		for (const submission of submissions) this.state.submissions.delete(submission.id);
+		for (const documentId of documents) this.state.documents.delete(documentId);
+
+		this.rebuildIndexes();
+		return {
+			conversations: [...conversations],
+			entries: entries.map((entry) => entry.id),
+			tasks: [...tasks],
+			submissions: submissions.map((submission) => submission.id),
+			documents,
+		};
+	}
+
+	private rebuildIndexes(): void {
+		const state = this.state;
+		state.recordTypes.clear();
+		state.conversationIds = [...state.conversations.keys()].sort((a, b) => a - b);
+		state.conversationIdsByOwnerConversation.clear();
+		state.conversationIdsByOwnerTask.clear();
+		for (const value of state.conversations.values()) {
+			state.recordTypes.set(value.id, "conversation");
+			if (value.owner !== undefined)
+				insertMapId(state.conversationIdsByOwnerConversation, value.owner.conversationId, value.id);
+			if (value.owner !== undefined) insertMapId(state.conversationIdsByOwnerTask, value.owner.taskId, value.id);
+		}
+		state.entryIds.clear();
+		state.headEntryIds.clear();
+		for (const value of state.entries.values()) {
+			state.recordTypes.set(value.id, "entry");
+			insertMapId(state.entryIds, value.conversationId, value.id);
+			if (value.head !== undefined) insertMapId(state.headEntryIds, value.conversationId, value.id);
+		}
+		state.taskIds = [...state.tasks.keys()].sort((a, b) => a - b);
+		for (const ids of Object.values(state.taskIdsByStatus)) ids.length = 0;
+		for (const value of state.tasks.values()) {
+			state.recordTypes.set(value.id, "task");
+			insertSorted(state.taskIdsByStatus[value.state.status], value.id);
+		}
+		state.submissionIds = [...state.submissions.keys()].sort((a, b) => a - b);
+		for (const ids of Object.values(state.submissionIdsByStatus)) ids.length = 0;
+		state.submissionIdsByRequest.clear();
+		for (const value of state.submissions.values()) {
+			state.recordTypes.set(value.id, "submission");
+			insertSorted(state.submissionIdsByStatus[value.status], value.id);
+			if (value.requestId !== undefined) {
+				let requests = state.submissionIdsByRequest.get(value.conversationId);
+				if (requests === undefined) {
+					requests = new Map();
+					state.submissionIdsByRequest.set(value.conversationId, requests);
+				}
+				requests.set(value.requestId, value.id);
+			}
+		}
+		state.documentAddresses.clear();
+		state.documentIdsByScope.clear();
+		for (const value of state.documents.values()) {
+			state.recordTypes.set(value.record.id, "document");
+			const key = recordAddressKey(value.record);
+			let address = state.documentAddresses.get(key);
+			if (address === undefined) {
+				address = { ids: [] };
+				state.documentAddresses.set(key, address);
+			}
+			insertSorted(address.ids, value.record.id);
+			if (value.record.retiredAt === undefined) address.currentId = value.record.id;
+			insertMapId(state.documentIdsByScope, scopeKey(value.record.scope), value.record.id);
+		}
+	}
 
 	/**
 	 * Apply `batches` one by one, each checked against the state the earlier ones left (`prepareCommit()`, which only

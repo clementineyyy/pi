@@ -1,16 +1,17 @@
 # pi Personal Agent
 
 The PC workbench centers on conversations. Conversations and agent work run in a cloud service, so closing the browser or
-shutting down the PC does not stop an accepted task. The service uses pi durable to save conversation entries, task
-checkpoints, and submissions before acknowledging them, then resumes unfinished work after a process restart. The browser
+shutting down the PC does not stop an accepted task. The service writes accepted submissions and task state to per-session
+coding-agent JSONL files before acknowledging them. SQLite is a disposable metadata index rebuilt from those archives at
+startup. The pi-durable Harness runs in memory and is rehydrated from JSONL before scheduling resumes. The browser
 reconnects to a conversation event stream and receives a fresh snapshot before live updates. The browser does not receive
 provider credentials.
 
-The current host is an Alibaba Cloud ECS instance running one writable service instance.
-MySQL data is stored under `/srv/personal-agent/mysql` on the server's persistent ESSD system disk. MySQL is reachable
-only on the private Docker network. Caddy terminates HTTPS and requires Basic Auth before forwarding traffic. The agent
-accepts API requests only from loopback or from Caddy's shared proxy token. Multi-instance work distribution and
-zero-downtime failover are outside this first runtime.
+The current host is an Alibaba Cloud ECS instance running one writable service instance. MySQL remains available for the
+one-time import of legacy history and is not used for live session or task state after the migration marker is written.
+Caddy terminates HTTPS and requires Basic Auth before forwarding traffic. The agent accepts API requests only from
+loopback or from Caddy's shared proxy token. Multi-instance work distribution and zero-downtime failover are outside this
+first runtime.
 
 ## Runtime configuration
 
@@ -26,17 +27,23 @@ Set these values in the service's runtime secret/configuration mechanism before 
 - `AGENT_PC_COMPANION_TOKEN`: shared bearer token for the Windows PC companion. Use a unique random value with at least
   32 characters and configure the same value only on the cloud service and owner's PC.
 - `AGENT_HOST`: bind address. Use `0.0.0.0` inside Compose; local runs default to `127.0.0.1`.
-- `AGENT_DATABASE_URL`: MySQL connection URL for hosted service state. The Compose example connects to its private
-  `mysql` service.
+- `AGENT_DATABASE_URL`: optional MySQL connection URL used only until the one-time legacy-history migration completes.
+- `AGENT_SESSION_ARCHIVE_DIR`: directory for per-conversation coding-agent JSONL archives and the rebuildable SQLite
+  index. The Compose deployment sets `/var/lib/personal-agent/sessions`.
+- `AGENT_SESSION_BACKUP_DIR`: destination for timestamped session backups. It defaults to a `backups` directory beside
+  the session archive directory.
 
 Do not put credentials in source control or browser-visible settings. Store the deployment `.env` file on the server with
-owner-only permissions. The service uses a MySQL advisory lock to allow one writable instance at a time. Tasks resume
-after a process restart. A public search call may repeat if the process stops before recording its result. Retention,
-export, and deletion policy remain tracked in issue #9.
+owner-only permissions. Run one writable service instance. Tasks resume after a process restart by replaying accepted
+submissions and proactive state from JSONL; an interrupted model turn restarts from its accepted request. A public search
+call may repeat if the process stops before recording its result.
 
-The current MySQL storage adapter rebuilds its read indexes from an append-only MySQL log at startup. This is a simple
-single-user persistence path; memory use and recovery time grow with the full history, so it needs a bounded/indexed
-storage redesign before retaining a large archive.
+The service writes accepted task state, model-facing messages, proactive definitions, events, and execution records to
+per-conversation coding-agent JSONL files. A SQLite index maps conversation IDs to archive paths and caches list
+metadata; deleting that index rebuilds it from JSONL before task scheduling starts. Legacy MySQL history is copied into
+the JSONL archives before the migration marker is written. Later service starts do not connect to MySQL for task or
+session recovery. `/api/export` returns the JSONL files with a path manifest. Scheduled session backups retain 30 days
+and exclude SQLite.
 
 ## Deploy to the existing Alibaba Cloud server
 
@@ -103,6 +110,30 @@ MySQL database when validating MySQL mode. If it is unset, local development use
 The live acceptance path requires a working OpenAI-compatible model endpoint and an MCP endpoint with a real public
 information search tool. Run it with `npm run test:live --workspace=pi-personal-agent` after setting runtime
 configuration. It uses those real services and does not replace the model or search call with fakes.
+
+## Session archive backups
+
+The Compose deployment runs a network-isolated `session-backup` service. It writes an initial snapshot after the agent
+starts, then repeats every 24 hours. It keeps the most recent 30 days under `/srv/personal-agent/backups`. Each snapshot
+contains per-session JSONL files, a manifest with file sizes and SHA-256 hashes, and the cumulative proactive-task
+deletion ledger. The disposable SQLite index is never included. A cumulative ledger copy stays at the backup root so an
+older snapshot can be restored without bringing back a task deleted after that snapshot.
+
+To restore a snapshot, stop the service and backup loop, run the one-shot restore command with the selected snapshot
+directory, then start both services again:
+
+```sh
+docker compose --env-file .env stop personal-agent session-backup
+docker compose --env-file .env run --rm --no-deps --entrypoint node personal-agent \
+  --experimental-strip-types /workspace/apps/personal-agent/scripts/backup-sessions.ts \
+  --restore /var/lib/personal-agent/backups/backup-YYYYMMDDTHHmmssSSSZ
+docker compose --env-file .env up -d personal-agent session-backup
+```
+
+Restore replaces session JSONL files, unions the backup's deletion records with the current session and backup-root
+ledgers, and removes the disposable SQLite index so it is rebuilt from JSONL at startup. These backups share the ECS
+system disk with the service. They cover accidental archive loss and application-level recovery; protecting against
+system-disk loss still requires a separately retained ECS disk snapshot or an off-host backup destination.
 
 ## Windows PC companion
 

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { idFromNumber, seqFromNumber } from "../src/ids.ts";
 import { MemoryStorage } from "../src/storage/memory.ts";
 import { commitWrites } from "../src/testing/commit-writes.ts";
-import { type EntryId, ROOT_CONVERSATION_ID, type Seq, type StorageWrite } from "../src/types.ts";
+import { type ConversationId, type EntryId, ROOT_CONVERSATION_ID, type Seq, type StorageWrite } from "../src/types.ts";
 
 registerStorageConformance({ describe, expect, it }, "MemoryStorage", (use) => use(new MemoryStorage()));
 
@@ -68,4 +68,35 @@ it("delivers the receipts of the batches applied before one whose apply throws, 
 	expect(receipts).toEqual([[0, root + 1]]);
 	expect((await storage.entry(first, BACKGROUND_CONTEXT))?.commitSeq).toBe(root + 1);
 	expect(await storage.entry(second, BACKGROUND_CONTEXT)).toBeUndefined();
+});
+
+// Regression coverage for GitHub issue #9: erased records must leave secondary indexes consistent.
+it("erases only a settled conversation subtree and keeps unrelated indexes readable", async () => {
+	const storage = new MemoryStorage();
+	const erasedConversation = idFromNumber<ConversationId>(2);
+	const survivingConversation = idFromNumber<ConversationId>(3);
+	await commitWrites(
+		storage,
+		[
+			{ type: "conversation", value: { id: ROOT_CONVERSATION_ID } },
+			{ type: "conversation", value: { id: erasedConversation } },
+			{ type: "conversation", value: { id: survivingConversation } },
+			{ type: "entry", value: { id: idFromNumber<EntryId>(4), conversationId: erasedConversation, kind: "test" } },
+			{
+				type: "entry",
+				value: { id: idFromNumber<EntryId>(5), conversationId: survivingConversation, kind: "test" },
+			},
+		],
+		BACKGROUND_CONTEXT,
+	);
+	const erased = await storage.eraseConversation!(erasedConversation, BACKGROUND_CONTEXT);
+	expect(erased.conversations).toEqual([erasedConversation]);
+	expect(await storage.conversation(erasedConversation, BACKGROUND_CONTEXT)).toBeUndefined();
+	expect(
+		(await storage.scanEntries({ conversationId: survivingConversation }, 10, undefined, BACKGROUND_CONTEXT)).items,
+	).toHaveLength(1);
+	expect((await storage.scanConversations({}, 10, undefined, BACKGROUND_CONTEXT)).items.map(({ id }) => id)).toEqual([
+		ROOT_CONVERSATION_ID,
+		survivingConversation,
+	]);
 });

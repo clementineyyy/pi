@@ -942,6 +942,15 @@ export type StoredDocument = {
 	readonly deltasSinceBase: number;
 };
 
+/** Records removed when one conversation subtree is erased. */
+export type ErasedConversation = {
+	readonly conversations: readonly ConversationId[];
+	readonly entries: readonly EntryId[];
+	readonly tasks: readonly TaskId[];
+	readonly submissions: readonly SubmissionId[];
+	readonly documents: readonly DocumentId[];
+};
+
 /** One record or document mutation in an atomic storage commit. */
 export type StorageWrite =
 	| { readonly type: "conversation"; readonly value: ConversationRecord }
@@ -1232,6 +1241,8 @@ export type CommitOptions = { readonly persistence?: CommitPersistence };
 
 /** Owner of one mutation line, its records, and its tracked documents. */
 export interface Session extends DocumentObserver {
+	/** Erase a settled conversation subtree through the Session's serialized Storage boundary. */
+	eraseConversation(id: ConversationId, context: Context): Promise<ErasedConversation>;
 	/**
 	 * Run one atomic transaction on the Session mutation line. Inside the callback read only through `tx`: `snapshot()`, `watchDoc()`, `getTask()`, and the other Session and runtime reads may queue on the line the callback holds, and then never resolve.
 	 * `options.persistence` may defer storing it (`CommitPersistence`). The callback may run while an earlier commit is
@@ -1369,6 +1380,8 @@ export type CommitResult = { readonly stored: number; readonly refused?: unknown
  * rejection because its caller's context was aborted. Any error from `commit()` or `mintId()` is fatal.
  */
 export interface Storage {
+	/** Optional backend capability: erase a quiescent conversation subtree and all records scoped to it. */
+	eraseConversation?(id: ConversationId, context: Context): Promise<ErasedConversation>;
 	/**
 	 * Persist `batches` in order, each as one ordinary atomic commit with its own seq, checked against the state the
 	 * earlier ones left, in as few round trips as the backend can. Every batch has at least one write: a commit without

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { startPersonalAgentServer } from "../src/server/server.ts";
+import { openPersonalAgentSessionArchive } from "../src/server/session-archive.ts";
 import type { ResearchTask } from "../src/shared/contracts.ts";
 
 type ModelCall = {
@@ -18,6 +19,130 @@ type ModelCall = {
 
 type ModelResponse = (call: ModelCall) => Promise<void>;
 
+test(
+	"unfinished submissions restore the archived model context checkpoint before continuing",
+	{ timeout: 30_000 },
+	async (t) => {
+		const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-checkpoint-recovery-"));
+		const sessionDir = join(directory, "sessions");
+		const conversationId = "checkpoint-conversation";
+		const archive = openPersonalAgentSessionArchive({ cwd: process.cwd(), sessionDir, conversationId });
+		archive.append({
+			type: "submission.accepted",
+			eventId: "submission:checkpoint-request",
+			requestId: "checkpoint-request",
+			mode: "chat",
+			request: "Summarize the source file and retain the result.",
+			submittedAt: new Date().toISOString(),
+		});
+		archive.appendMigratedMessage({
+			type: "migration.message",
+			eventId: "checkpoint:tool-call",
+			requestId: "checkpoint-request",
+			sourceEntryId: "3",
+			messageIndex: 0,
+			message: {
+				role: "assistant",
+				content: [{ type: "toolCall", id: "call-read-source", name: "powershell", arguments: { command: "Get-Content source.txt" } }],
+				api: "openai-completions",
+				provider: "personal-agent",
+				model: "checkpoint-test-model",
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				},
+				stopReason: "toolUse",
+				timestamp: Date.now(),
+			},
+		});
+		archive.appendMigratedMessage({
+			type: "migration.message",
+			eventId: "checkpoint:tool-result",
+			requestId: "checkpoint-request",
+			sourceEntryId: "3",
+			messageIndex: 1,
+			message: {
+				role: "toolResult",
+				toolCallId: "call-read-source",
+				toolName: "powershell",
+				content: [{ type: "text", text: "The source file says: checkpoint evidence." }],
+				isError: false,
+				timestamp: Date.now(),
+			},
+		});
+		archive.append({
+			type: "submission.state",
+			eventId: "submission-state:checkpoint-request:running",
+			requestId: "checkpoint-request",
+			state: "running",
+			updatedAt: new Date().toISOString(),
+		});
+		archive.append({
+			type: "task.checkpoint",
+			eventId: "task-checkpoint:checkpoint-request:execution:running",
+			taskId: "checkpoint-request",
+			checkpoint: JSON.stringify({ state: "running", entry: 3 }),
+			createdAt: new Date().toISOString(),
+		});
+		assert.ok(archive.modelMessages().some((message) => message.role === "toolResult"));
+
+		const calls: ModelCall[] = [];
+		const endpoint = createServer(async (request, response) => {
+			if (request.method !== "POST" || request.url !== "/chat/completions") {
+				response.writeHead(404).end();
+				return;
+			}
+			let body = "";
+			for await (const chunk of request) body += chunk.toString();
+			const call = { body, response, aborted: Promise.resolve() };
+			calls.push(call);
+			writeCompletion(response, "Checkpoint continuation completed.");
+		});
+		await listen(endpoint);
+
+		const address = endpoint.address() as AddressInfo;
+		const service = await startPersonalAgentServer({
+			env: {
+				AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
+				AGENT_MODEL_ID: "checkpoint-test-model",
+				AGENT_MODEL_API_KEY: "checkpoint-test-key",
+				AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+				AGENT_SESSION_ARCHIVE_DIR: sessionDir,
+			},
+		});
+		t.after(async () => {
+			await service.close();
+			await close(endpoint);
+			await rm(directory, { recursive: true, force: true });
+		});
+
+		const call = await waitFor(() => calls[0]);
+		const messages = (JSON.parse(call.body) as { readonly messages: readonly { readonly role: string; readonly content?: string | readonly { readonly type: string; readonly text?: string }[] }[] }).messages;
+		assert.ok(
+			messages.some((message) => message.role === "tool" && JSON.stringify(message.content).includes("checkpoint evidence")),
+			JSON.stringify(messages),
+		);
+		const lastUser = [...messages].reverse().find((message) => message.role === "user");
+		assert.ok(lastUser);
+		assert.ok(JSON.stringify(lastUser.content).includes("Continue the interrupted task from checkpoint entry 3"));
+		assert.ok(messages.some((message) => message.role === "user" && message.content === "Summarize the source file and retain the result."));
+		await waitFor(async () => {
+			const response = await fetch(`http://${service.host}:${service.port}/api/tasks/checkpoint-request`);
+			return response.status === 200 && ((await response.json()) as ResearchTask).state === "succeeded" ? true : undefined;
+		});
+		const exported = await fetch(`http://${service.host}:${service.port}/api/export`).then((response) => response.json()) as {
+			readonly files: readonly { readonly content: string }[];
+		};
+		const exportedTranscript = exported.files.map((file) => file.content).join("\n");
+		assert.equal(exportedTranscript.split("checkpoint:tool-result").length - 1, 1, "reconstructed runtime context is not written back as a duplicate transcript");
+	},
+);
+
+// Regression coverage for GitHub issue #9.
 test(
 	"cloud tasks keep running after client disconnect and resume after a process restart",
 	{ timeout: 45_000 },
@@ -80,6 +205,7 @@ test(
 			AGENT_MODEL_ID: "controlled-test-model",
 			AGENT_MODEL_API_KEY: "controlled-test-key",
 			AGENT_STORAGE_PATH: databasePath,
+			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 		};
 		let service = await startPersonalAgentServer({ env });
 		let origin = `http://${service.host}:${service.port}`;
@@ -115,6 +241,14 @@ test(
 			assert.equal((caughtUpSnapshot.data as ResearchTask[]).find((task) => task.id === firstTask.id)?.state, "succeeded");
 			await reconnectedClient.cancel();
 
+			const exported = await fetch(`${origin}/api/export`).then((response) => response.json()) as {
+				readonly files: readonly { readonly content: string }[];
+			};
+			const exportedSession = exported.files.find((file) => file.content.includes(firstTask.conversationId));
+			assert.ok(exportedSession, "the accepted conversation is present in the session export");
+			assert.ok(exportedSession.content.includes("This finished while the client was disconnected."), "the exact assistant model message is archived");
+			assert.ok(exportedSession.content.includes("submission.state"), "the completed submission state is archived");
+
 			const restartRequest = {
 				requestId: "restart-request-2",
 				request: "Resume this work after the cloud process restarts.",
@@ -139,6 +273,10 @@ test(
 				return task.state === "succeeded" ? task : undefined;
 			});
 			assert.equal(completedAfterRestart.summary, "This task resumed after restart.");
+			const reopenedExport = await fetch(`${origin}/api/export`).then((response) => response.json()) as {
+				readonly files: readonly { readonly content: string }[];
+			};
+			assert.ok(reopenedExport.files.some((file) => file.content.includes("This task resumed after restart.")), "the transcript remains in JSONL after reopening the service");
 
 			const recoveredStream = new SseReader(await fetch(conversationEventsUrl(origin, acceptedBeforeRestart.conversationId)));
 			const recoveredSnapshot = await recoveredStream.next();

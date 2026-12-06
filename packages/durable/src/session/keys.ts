@@ -2,6 +2,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { addressId } from "../documents.ts";
+import { StorageRequestError } from "../errors.ts";
 import type {
 	CommitResult,
 	ConversationId,
@@ -16,6 +17,7 @@ import type {
 	EntryId,
 	EntryQuery,
 	EntryRecord,
+	ErasedConversation,
 	Id,
 	Page,
 	Seq,
@@ -137,6 +139,17 @@ export class GatedStorage implements Storage {
 	constructor(storage: Storage, touch: (key: string) => Promise<void> | undefined) {
 		this.#storage = storage;
 		this.#touch = touch;
+	}
+
+	/** Erase after unpublished writes across the Session have been published. */
+	eraseConversation(id: ConversationId, context: Context): Promise<ErasedConversation> {
+		const gate = this.#touch(ALL_KEYS);
+		const erase = () => {
+			if (this.#storage.eraseConversation === undefined)
+				throw new StorageRequestError("Storage does not support conversation erasure");
+			return this.#storage.eraseConversation(id, context);
+		};
+		return gate === undefined ? Promise.resolve(erase()) : gate.then(erase);
 	}
 
 	commit(

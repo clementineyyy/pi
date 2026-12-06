@@ -1,6 +1,7 @@
 // Write-through cache of hot Storage record reads for the Session that owns the Storage.
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
+import { StorageRequestError } from "../errors.ts";
 import type {
 	CommitResult,
 	ConversationId,
@@ -15,6 +16,7 @@ import type {
 	EntryId,
 	EntryQuery,
 	EntryRecord,
+	ErasedConversation,
 	Id,
 	Page,
 	Seq,
@@ -68,6 +70,32 @@ export class CachedStorage implements Storage {
 
 	constructor(storage: Storage) {
 		this.#storage = storage;
+	}
+
+	/** Evict cached records removed from the wrapped Storage. */
+	erased(result: ErasedConversation): void {
+		for (const id of result.conversations) this.#conversations.delete(id);
+		for (const id of result.tasks) this.#dropTask(id);
+		for (const id of result.submissions) this.#submissions.delete(id);
+	}
+
+	/** Remove one task and its cached wait relationships. */
+	#dropTask(id: TaskId): void {
+		this.#liveTasks.delete(id);
+		this.#tasks.delete(id);
+		this.#awaited.delete(id);
+		this.#waits.delete(id);
+		for (const [waiter, wait] of this.#waits) {
+			if (wait.on.includes(id))
+				this.#waits.set(waiter, { on: wait.on.filter((taskId) => taskId !== id), left: wait.left });
+		}
+	}
+
+	/** Erase through the backend capability. */
+	eraseConversation(id: ConversationId, context: Context): Promise<ErasedConversation> {
+		if (this.#storage.eraseConversation === undefined)
+			return Promise.reject(new StorageRequestError("Storage does not support conversation erasure"));
+		return this.#storage.eraseConversation(id, context);
 	}
 
 	/** The backend's own scope for a publication (`Storage.publishing`), when it has one. */

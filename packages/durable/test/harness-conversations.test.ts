@@ -443,6 +443,27 @@ describe("Harness agent", () => {
 });
 
 describe("Harness lifecycle", () => {
+	// Regression coverage for GitHub issue #9: deletion drains work and erases only the selected subtree.
+	it("deletes a conversation while preserving its sibling and root", async () => {
+		const storage = new MemoryStorage();
+		const { harness } = await openHarness(storage);
+		const root = await harness.root(context);
+		const removed = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
+		const survivor = await harness.createConversation({ ownership: { kind: "ownerless" } }, context);
+		await append(removed, "remove me");
+		await append(survivor, "keep me");
+
+		await harness.deleteConversation(removed.id, context);
+
+		expect(await harness.conversation(removed.id, context)).toBeUndefined();
+		expect(await harness.conversation(survivor.id, context)).toBeDefined();
+		expect(await harness.conversation(root.id, context)).toBeDefined();
+		expect((await storage.scanEntries({ conversationId: survivor.id }, 10, undefined, context)).items).toHaveLength(
+			1,
+		);
+		await harness.close(context);
+	});
+
 	it("returns stateless handles and rejects operations after close", async () => {
 		const { harness } = await openHarness(new MemoryStorage());
 		const root = await harness.root(context);

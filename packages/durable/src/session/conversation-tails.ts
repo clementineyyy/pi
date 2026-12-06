@@ -25,6 +25,14 @@ export class ConversationTails {
 	/** Newest head marker per conversation, `null` for none. */
 	readonly #markers = new Map<ConversationId, HeadMarker | null>();
 
+	/** Forget cached tails for erased conversations. */
+	erased(conversations: readonly ConversationId[]): void {
+		for (const id of conversations) {
+			this.#latest.delete(id);
+			this.#markers.delete(id);
+		}
+	}
+
 	/** The newest entry ID visible from `conversationId`, read with `read` when not known. */
 	async latest(
 		conversationId: ConversationId,
