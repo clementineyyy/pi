@@ -1,0 +1,175 @@
+# Collects CI/CD failure logs and can open a draft PR after a local Codex repair is pushed.
+
+name: CI Failure Report and Draft PR
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+      - Build Binaries
+      - Environments
+      - Nix
+      - npm audit
+      - p2 cloud bundle
+      - Preview packages
+      - Publish Model Catalog
+      - Deploy Personal Agent
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      head_branch:
+        description: Branch with your local Codex fix (push it before dispatching)
+        required: true
+        type: string
+      base_branch:
+        description: Branch the draft PR should target
+        required: true
+        default: main
+        type: string
+      failure_run_id:
+        description: Optional failed CI/CD run ID for the PR description
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: >-
+    ci-failure-report-${{ github.event.workflow_run.id || github.event.inputs.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  report-failure:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+      github.event.workflow_run.conclusion == 'timed_out') &&
+      ((github.event.workflow_run.event == 'push' &&
+      (github.event.workflow_run.head_branch == 'main' ||
+      startsWith(github.event.workflow_run.head_branch, 'v') ||
+      startsWith(github.event.workflow_run.head_branch, 'durable-env-'))) ||
+      (github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.pull_requests[0].base.ref == 'main' &&
+      !startsWith(github.event.workflow_run.head_branch, 'codex/ci-autofix-')) ||
+      ((github.event.workflow_run.event == 'schedule' ||
+      github.event.workflow_run.event == 'workflow_run') &&
+      (github.event.workflow_run.head_branch == 'main' ||
+      startsWith(github.event.workflow_run.head_branch, 'v'))) ||
+      (github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.name != 'Build Binaries' &&
+      github.event.workflow_run.name != 'p2 cloud bundle' &&
+      github.event.workflow_run.name != 'Publish Model Catalog' &&
+      (github.event.workflow_run.head_branch == 'main' ||
+      startsWith(github.event.workflow_run.head_branch, 'v') ||
+      startsWith(github.event.workflow_run.head_branch, 'durable-env-'))))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Collect logs and publish manual repair instructions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+        run: |
+          report_dir="$RUNNER_TEMP/ci-failure-report"
+          mkdir -p "$report_dir"
+
+          if ! gh run view "$SOURCE_RUN_ID" --repo "$REPOSITORY" --log-failed > "$report_dir/logs-full.txt"; then
+            printf 'Unable to download the failed job logs. Open the source run URL for details.\n' > "$report_dir/logs-full.txt"
+          fi
+          tail -c 1048576 "$report_dir/logs-full.txt" > "$report_dir/failed-jobs.log"
+          rm "$report_dir/logs-full.txt"
+
+          {
+            echo "## CI/CD failure report"
+            echo
+            echo "Failed run: $SOURCE_RUN_URL"
+            echo
+            echo "Download the ci-failure-$SOURCE_RUN_ID artifact from this report run to inspect the failed job logs."
+            echo
+            echo "Open the repository locally in Codex, use the log as diagnostic input, and make a fix on a separate branch."
+            echo "After pushing that branch, run this workflow manually with its branch name to open a Draft PR."
+            echo
+            echo "gh workflow run codex-ci-autofix.yml --ref main -f head_branch=your-branch -f base_branch=main -f failure_run_id=$SOURCE_RUN_ID"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload failed job logs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-failure-${{ github.event.workflow_run.id }}
+          path: ${{ runner.temp }}/ci-failure-report/failed-jobs.log
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Comment on failed pull request
+        if: github.event.workflow_run.pull_requests[0].number != null
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          report_url="$GITHUB_SERVER_URL/$REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body \
+            "CI failed: $SOURCE_RUN_URL. Download the ci-failure-$SOURCE_RUN_ID artifact from this report run ($report_url), then use local Codex to repair the branch. After pushing the fix branch, run the CI Failure Report and Draft PR workflow manually."
+
+  create-draft-pr:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Validate branches and open a draft PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          HEAD_BRANCH: ${{ inputs.head_branch }}
+          BASE_BRANCH: ${{ inputs.base_branch }}
+          FAILURE_RUN_ID: ${{ inputs.failure_run_id }}
+        run: |
+          git check-ref-format "refs/heads/$HEAD_BRANCH"
+          git check-ref-format "refs/heads/$BASE_BRANCH"
+          if [ "$HEAD_BRANCH" = "$BASE_BRANCH" ]; then
+            echo "The fix branch and base branch must be different." >&2
+            exit 1
+          fi
+
+          gh api "repos/$REPOSITORY/git/ref/heads/$HEAD_BRANCH" > /dev/null
+          status=$(gh api "repos/$REPOSITORY/compare/$BASE_BRANCH...$HEAD_BRANCH" --jq .status)
+          if [ "$status" != "ahead" ] && [ "$status" != "diverged" ]; then
+            echo "The fix branch has no commits ahead of the base branch." >&2
+            exit 1
+          fi
+
+          existing_url=$(gh api "repos/$REPOSITORY/pulls" \
+            -f state=open \
+            -f head="$OWNER:$HEAD_BRANCH" \
+            -f base="$BASE_BRANCH" \
+            --jq '.[0].html_url // empty')
+          if [ -n "$existing_url" ]; then
+            echo "An open pull request already exists: $existing_url"
+            echo "Draft PR: $existing_url" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          body="Opened after a local Codex repair. Review the changes and run CI before merging."
+          if [ -n "$FAILURE_RUN_ID" ]; then
+            body="$body Failed run: $GITHUB_SERVER_URL/$REPOSITORY/actions/runs/$FAILURE_RUN_ID"
+          fi
+          response=$(gh api --method POST "repos/$REPOSITORY/pulls" \
+            -f title="fix: repair failed CI/CD" \
+            -f head="$HEAD_BRANCH" \
+            -f base="$BASE_BRANCH" \
+            -F draft=true \
+            -f body="$body")
+          pr_url=$(printf '%s' "$response" | jq -r .html_url)
+          echo "Draft PR: $pr_url" >> "$GITHUB_STEP_SUMMARY"
+          echo "$pr_url"

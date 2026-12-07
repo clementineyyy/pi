@@ -79,6 +79,26 @@ test("authenticated companion receives a command once and returns its result", a
 	assert.equal(duplicate.status, 200);
 });
 
+test("deleting a conversation terminates its running PC process and leaves the companion online", async () => {
+	const broker = new PcCommandBroker();
+	const first = broker.dispatch({ commandId: "deleted-call", kind: "execute", command: "Start-Sleep -Seconds 30" }, "deleted-conversation");
+	assert.deepEqual(await broker.next(10), { commandId: "deleted-call", kind: "execute", command: "Start-Sleep -Seconds 30" });
+	assert.equal(broker.report("deleted-call", { state: "running", processId: "deleted-process", stdout: "", stderr: "" }), "accepted");
+	assert.equal((await first).processId, "deleted-process");
+
+	const deletion = broker.cancelConversation("deleted-conversation");
+	const terminate = await broker.next(10);
+	assert.deepEqual(terminate, { commandId: "delete:deleted-conversation:deleted-process", kind: "terminate", processId: "deleted-process" });
+	assert.equal(broker.report(terminate!.commandId, { state: "exited", processId: "deleted-process", stdout: "", stderr: "", exitCode: 1 }), "accepted");
+	await deletion;
+
+	const next = broker.dispatch({ commandId: "new-call", kind: "execute", command: "Get-Location" }, "new-conversation");
+	assert.deepEqual(await broker.next(10), { commandId: "new-call", kind: "execute", command: "Get-Location" });
+	assert.equal(broker.isOnline(), true);
+	broker.report("new-call", { state: "exited", processId: "new-process", stdout: "C:\\work", stderr: "", exitCode: 0 });
+	await next;
+});
+
 test("a cloud task invokes the authenticated PC companion and uses its result", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-pc-companion-agent-"));
 	const modelResponses: ((response: ServerResponse) => void)[] = [

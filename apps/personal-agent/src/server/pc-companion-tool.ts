@@ -57,6 +57,7 @@ export function createPcCompanionExtension(broker: PcCommandBroker) {
 					const result = await cancellableDispatch(
 						broker,
 						{ commandId: api.callId, kind: "execute", command, ...(cwd ? { cwd } : {}) },
+						String(api.conversationId),
 						context,
 					);
 					return commandToolResult(result);
@@ -82,7 +83,7 @@ export function createPcCompanionExtension(broker: PcCommandBroker) {
 						stdoutOffset,
 						stderrOffset,
 						waitMs: Math.max(0, Math.min(waitMs ?? 30_000, 30_000)),
-					}, context);
+					}, String(api.conversationId), context);
 					return commandToolResult(result);
 				},
 				async cancel({ processId }, api) {
@@ -111,7 +112,7 @@ export function createPcCompanionExtension(broker: PcCommandBroker) {
 					);
 					if (!approved) return toolError("The user rejected this process input. Nothing was written.");
 					if (!broker.isOnline()) return { sleep: { until: api.now() + 5_000, checkpoint: { processId } } };
-					return commandToolResult(await cancellableDispatch(broker, { commandId: api.callId, kind: "stdin", processId, input }, context));
+					return commandToolResult(await cancellableDispatch(broker, { commandId: api.callId, kind: "stdin", processId, input }, String(api.conversationId), context));
 				},
 				async cancel({ processId }, api) {
 					await broker.cancelProcess(api.callId, processId);
@@ -125,7 +126,7 @@ export function createPcCompanionExtension(broker: PcCommandBroker) {
 				executionMode: "sequential",
 				async execute({ processId }, api, context) {
 					if (!broker.isOnline()) return { sleep: { until: api.now() + 5_000, checkpoint: { processId } } };
-					return commandToolResult(await cancellableDispatch(broker, { commandId: api.callId, kind: "terminate", processId }, context));
+					return commandToolResult(await cancellableDispatch(broker, { commandId: api.callId, kind: "terminate", processId }, String(api.conversationId), context));
 				},
 			}),
 		],
@@ -142,10 +143,11 @@ export function createPcCompanionExtension(broker: PcCommandBroker) {
 function cancellableDispatch(
 	broker: PcCommandBroker,
 	command: Parameters<PcCommandBroker["dispatch"]>[0],
+	conversationId: string,
 	context: Context,
 ): Promise<PcCommandResult> {
 	const signal = context.abortSignal;
-	if (!signal) return broker.dispatch(command);
+	if (!signal) return broker.dispatch(command, conversationId);
 	if (signal.aborted) {
 		void broker.cancelProcess(command.commandId, "processId" in command ? command.processId : undefined);
 		return Promise.reject(signal.reason);
@@ -155,7 +157,7 @@ function cancellableDispatch(
 		abort = () => reject(signal.reason);
 		signal.addEventListener("abort", abort, { once: true });
 	});
-	return Promise.race([broker.dispatch(command), aborted]).catch(async (error: unknown) => {
+	return Promise.race([broker.dispatch(command, conversationId), aborted]).catch(async (error: unknown) => {
 		await broker.cancelProcess(command.commandId, "processId" in command ? command.processId : undefined);
 		throw error;
 	}).finally(() => {

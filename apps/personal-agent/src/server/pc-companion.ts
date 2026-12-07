@@ -27,6 +27,7 @@ export type PcCommandResult = {
 
 type CommandRecord = {
 	readonly command: PcCommand;
+	readonly conversationId?: string;
 	readonly result: Promise<PcCommandResult>;
 	resolve(result: PcCommandResult): void;
 	state: "queued" | "sent" | "completed";
@@ -52,12 +53,13 @@ export class PcCommandBroker {
 	private readonly approvals = new Map<string, ApprovalRecord>();
 	private readonly waiters: CommandWaiter[] = [];
 	private readonly processes = new Map<string, PcCommandResult>();
+	private readonly processConversations = new Map<string, string>();
 	private readonly cancellationRequests = new Set<string>();
 	private lastPollAt = 0;
 	private activeProcessId: string | undefined;
 
 	/** Queues one stable command ID and returns the same result promise for identical redeliveries. */
-	dispatch(command: PcCommand): Promise<PcCommandResult> {
+	dispatch(command: PcCommand, conversationId?: string): Promise<PcCommandResult> {
 		const existing = this.commands.get(command.commandId);
 		if (existing) {
 			if (JSON.stringify(existing.command) !== JSON.stringify(command)) throw new Error("A command ID cannot be reused for different command parameters.");
@@ -69,7 +71,7 @@ export class PcCommandBroker {
 		const result = new Promise<PcCommandResult>((resolve) => {
 			resolveResult = resolve;
 		});
-		const record: CommandRecord = { command, result, resolve: resolveResult, state: "queued" };
+		const record: CommandRecord = { command, ...(conversationId === undefined ? {} : { conversationId }), result, resolve: resolveResult, state: "queued" };
 		this.commands.set(command.commandId, record);
 		this.deliver(record);
 		this.watchForDisconnect(record);
@@ -136,6 +138,17 @@ export class PcCommandBroker {
 		if (record?.state === "sent") this.cancellationRequests.add(commandId);
 	}
 
+	/** Terminates PC processes started by a conversation that is being deleted. */
+	async cancelConversation(conversationId: string): Promise<void> {
+		const processes = [...this.processConversations]
+			.filter(([, owner]) => owner === conversationId)
+			.map(([processId]) => processId);
+		await Promise.all(processes.map(async (processId) => {
+			const commandId = `delete:${conversationId}:${processId}`;
+			await this.dispatch({ commandId, kind: "terminate", processId });
+		}));
+	}
+
 	/** Updates the durable process handle and releases the single-process gate after exit. */
 	updateProcess(processId: string, result: PcCommandResult): "accepted" | "unknown" {
 		if (this.activeProcessId !== processId && !this.processes.has(processId)) return "unknown";
@@ -149,6 +162,7 @@ export class PcCommandBroker {
 			return "accepted";
 		this.processes.set(processId, result);
 		if (result.state === "exited" || result.state === "unknown" || result.state === "not_started") {
+			this.processConversations.delete(processId);
 			if (this.activeProcessId === processId) this.activeProcessId = undefined;
 			this.deliverNextQueued();
 		}
@@ -264,6 +278,9 @@ export class PcCommandBroker {
 	private applyProcessResult(result: PcCommandResult): void {
 		if (!result.processId) return;
 		this.processes.set(result.processId, result);
+		const owner = [...this.commands.values()].find((record) => record.completed?.processId === result.processId)?.conversationId;
+		if (owner && result.state === "running") this.processConversations.set(result.processId, owner);
+		if (result.state === "exited" || result.state === "unknown" || result.state === "not_started") this.processConversations.delete(result.processId);
 		if (result.state === "running") this.activeProcessId = result.processId;
 		else if (this.activeProcessId === result.processId) this.activeProcessId = undefined;
 		if (result.state !== "running") this.deliverNextQueued();
