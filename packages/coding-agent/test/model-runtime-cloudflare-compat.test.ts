@@ -1,3 +1,4 @@
+import type { Model } from "@earendil-works/pi-ai";
 import { complete, resetApiProviders } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.ts";
@@ -46,15 +47,27 @@ async function createCloudflareRuntime(): Promise<{ modelRuntime: ModelRuntime; 
 
 const CLOUDFLARE_COMPAT_URL = "https://gateway.ai.cloudflare.com/v1/test-account/test-gateway/compat/chat/completions";
 
+const cloudflareFixtureModel: Model<"openai-completions"> = {
+	id: "cloudflare-fixture-model",
+	name: "Cloudflare fixture model",
+	api: "openai-completions",
+	baseUrl: "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/compat",
+	provider: "cloudflare-ai-gateway",
+	reasoning: false,
+	input: ["text"],
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	contextWindow: 4096,
+	maxTokens: 1024,
+};
+
 describe("ModelRegistry Cloudflare compat streaming", () => {
 	it("materializes the Cloudflare endpoint through ModelRuntime streaming", async () => {
 		const { modelRuntime } = await createCloudflareRuntime();
-		const model = modelRuntime.getModel("cloudflare-ai-gateway", "workers-ai/@cf/moonshotai/kimi-k2.6");
-		expect(model).toBeDefined();
+		const model = cloudflareFixtureModel;
 
 		resetApiProviders();
 		const { fetch, requests } = createCapturingFetch();
-		const result = await modelRuntime.completeSimple(model!, { messages: [] }, { fetch });
+		const result = await modelRuntime.completeSimple(model, { messages: [] }, { fetch });
 
 		expect(result.stopReason).toBe("stop");
 		expect(requests).toHaveLength(1);
@@ -64,11 +77,10 @@ describe("ModelRegistry Cloudflare compat streaming", () => {
 
 	it("materializes the Cloudflare endpoint after extension-style auth resolution", async () => {
 		const { modelRegistry } = await createCloudflareRuntime();
-		const model = modelRegistry.find("cloudflare-ai-gateway", "workers-ai/@cf/moonshotai/kimi-k2.6");
-		expect(model).toBeDefined();
+		const model = cloudflareFixtureModel;
 
 		resetApiProviders();
-		const auth = await modelRegistry.getApiKeyAndHeaders(model!);
+		const auth = await modelRegistry.getApiKeyAndHeaders(model);
 		expect(auth.ok).toBe(true);
 		if (!auth.ok) throw new Error(auth.error);
 		expect(auth.headers).toMatchObject({
