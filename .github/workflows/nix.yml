@@ -6,8 +6,8 @@ name: Nix
 # the newest catalog only if the current one no longer hydrates main (for
 # example after a provider was added) or its provider/type/API model groups
 # differ from the newest catalog for one of main's providers (for example after
-# a provider gained classifier models or switched APIs), builds the flake, and
-# commits the new pin to main.
+# a provider gained classifier models or switched APIs), builds the flake and
+# runs the root build/check against that revision before committing it to main.
 #
 # Release tags are built exactly as tagged, with their committed pin. Once all
 # systems build, the stable branch is fast-forwarded to the tag so that
@@ -133,6 +133,54 @@ jobs:
             test "$(./result/bin/pi --version)" = "${GITHUB_REF_NAME#v}"
           fi
 
+  check-catalog:
+    needs: pin
+    if: ${{ needs.pin.outputs.updated == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Use the resolved model catalog pin
+        env:
+          REVISION: ${{ needs.pin.outputs.revision }}
+        run: |
+          printf '{\n  "revision": "%s"\n}\n' "${REVISION}" > nix/model-catalog.json
+
+      - name: Hydrate the resolved model catalog
+        run: node scripts/update-model-catalog-pin.mjs --hydrate
+
+      - name: Build
+        run: npm run build:offline
+
+      - name: Check
+        run: npm run check
+
+      - name: Install test system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fd-find ripgrep
+          sudo ln -s "$(which fdfind)" /usr/local/bin/fd
+
+      - name: Test pi-ai
+        run: npm run test --workspace packages/ai
+
+      - name: Test coding-agent
+        run: npm run test --workspace packages/coding-agent
+
   update-stable:
     needs: build
     if: ${{ github.ref_type == 'tag' }}
@@ -155,6 +203,7 @@ jobs:
     needs:
       - pin
       - build
+      - check-catalog
     if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.pin.outputs.updated == 'true' }}
     runs-on: ubuntu-latest
     permissions:

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getModel, streamSimple } from "../src/compat.ts";
 import type { Api, Context, Model, SimpleStreamOptions } from "../src/types.ts";
+import { modelFixture } from "./model-fixtures.ts";
 
 type SimpleOptionsWithExtras = SimpleStreamOptions & Record<string, unknown>;
 
@@ -91,7 +92,7 @@ async function expectThinkingDisabledE2E<TApi extends Api>(model: Model<TApi>, e
 
 describe.skipIf(!process.env.ANTHROPIC_API_KEY)("Anthropic thinking disable E2E", () => {
 	it("disables thinking for budget-based reasoning models", { retry: 2, timeout: 30000 }, async () => {
-		await expectThinkingDisabledE2E(getModel("anthropic", "claude-sonnet-4-5"), {
+		await expectThinkingDisabledE2E(modelFixture("anthropic/claude-sonnet-4-5"), {
 			requestOptions: { maxTokens: 320, temperature: 0 },
 		});
 	});
@@ -105,7 +106,7 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)("Anthropic thinking disable E2E"
 
 describe.skipIf(!process.env.GEMINI_API_KEY)("Google thinking disable E2E", () => {
 	it("disables thinking for Gemini 2.5", { retry: 2, timeout: 30000 }, async () => {
-		await expectThinkingDisabledE2E(getModel("google", "gemini-2.5-flash"));
+		await expectThinkingDisabledE2E(modelFixture("google/gemini-2.5-flash"));
 	});
 
 	it("disables thinking for Gemini 3.x", { retry: 2, timeout: 30000 }, async () => {
@@ -131,7 +132,7 @@ describe("Google Vertex thinking disable E2E", () => {
 			: undefined;
 
 	it.skipIf(!vertexOptions)("disables thinking for Gemini 2.5", { retry: 2, timeout: 30000 }, async () => {
-		await expectThinkingDisabledE2E(getModel("google-vertex", "gemini-2.5-flash"), {
+		await expectThinkingDisabledE2E(modelFixture("google-vertex/gemini-2.5-flash"), {
 			requestOptions: vertexOptions,
 		});
 	});

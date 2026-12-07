@@ -10,8 +10,8 @@ import {
 	normalizeContext,
 	type Usage,
 } from "@earendil-works/pi-ai";
-import { getBuiltinModel } from "@earendil-works/pi-ai/providers/all";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { modelFixture } from "../../ai/test/model-fixtures.ts";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import {
 	CacheWarmer,
@@ -31,15 +31,20 @@ import type { CacheWarmingMode } from "../src/core/settings-manager.ts";
 import { createInMemoryModelRegistry } from "./model-runtime-test-utils.ts";
 
 const adaptiveModel: Model<Api> = {
-	...getBuiltinModel("anthropic", "claude-opus-4-6"),
+	...modelFixture("anthropic/claude-opus-4-6"),
+	cost: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
 	promptCache: { short: 300, long: 3600 },
 };
 const budgetModel: Model<Api> = {
-	...getBuiltinModel("anthropic", "claude-sonnet-4-5"),
+	...modelFixture("anthropic/claude-sonnet-5-5"),
+	cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+	compat: { forceAdaptiveThinking: false },
 	promptCache: { short: 300, long: 3600 },
 };
 const openaiModel: Model<Api> = {
-	...getBuiltinModel("openai", "gpt-5"),
+	...modelFixture("openai/gpt-5"),
+	api: "openai-responses",
+	cost: { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 0 },
 	promptCache: { short: 300, long: 86_400 },
 };
 const unknownModel: Model<Api> = { ...adaptiveModel, promptCache: undefined };
