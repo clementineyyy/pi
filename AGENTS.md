@@ -14,6 +14,7 @@
 
 ## Code Quality
 
+- `apps/personal-agent` is an independent application. Its development does not depend on `apps/p2` or any other project under `apps/`; do not assume shared runtime behavior or reuse another app's implementation without an explicit dependency in Personal Agent's own code or configuration. When investigating Personal Agent, start from `apps/personal-agent` and verify dependencies from its manifests, imports, and deployment files.
 - Read files in full before wide-ranging changes, before editing files you have not fully inspected, and when asked to investigate or audit. Do not rely on search snippets for broad changes.
 - No `any` unless absolutely necessary.
 - No runtime checks of values whose types TypeScript already guarantees (no `typeof`/`instanceof`/`Array.isArray`/shape guards on typed parameters, typed callback results or typed declarations). Validate only at decided trust boundaries (wire input, schema-checked arguments and params).
