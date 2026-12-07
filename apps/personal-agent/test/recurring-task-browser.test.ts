@@ -45,6 +45,7 @@ test(
 			AGENT_MODEL_ID: "controlled-recurring-browser-model",
 			AGENT_MODEL_API_KEY: "controlled-recurring-browser-key",
 			AGENT_STORAGE_PATH: join(directory, "personal-agent.sqlite"),
+			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 		};
 		const staticAssets = {
 			"index.html": (await readFile(new URL("../public/index.html", import.meta.url), "utf8"))

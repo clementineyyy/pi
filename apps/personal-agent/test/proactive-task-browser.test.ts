@@ -46,6 +46,7 @@ test(
 			AGENT_MODEL_ID: "controlled-browser-test-model",
 			AGENT_MODEL_API_KEY: "controlled-browser-test-key",
 			AGENT_STORAGE_PATH: join(directory, "personal-agent.sqlite"),
+			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 		};
 		const staticAssets = {
 			"index.html": (await readFile(new URL("../public/index.html", import.meta.url), "utf8"))

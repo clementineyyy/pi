@@ -37,6 +37,7 @@ test("sends runtime date and time in chat system instructions", { timeout: 20_00
 			AGENT_MODEL_ID: "date-prompt-test-model",
 			AGENT_MODEL_API_KEY: "date-prompt-test-key",
 			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 		},
 	});
 	t.after(async () => {
