@@ -1000,18 +1000,24 @@ forEachCodec(() => {
 			const { peer, paddle, hold, counts } = await eventClient();
 			const seen: unknown[] = [];
 			await paddle.on(({ value }) => void seen.push(value.y), context);
+			const nextEventAck = async (): Promise<number> => {
+				for (;;) {
+					const ack = await peer.next("ack");
+					if (ack.events !== undefined) return ack.events;
+				}
+			};
 			const deflated = (y: number) =>
 				new DeflatedPart(nodeCompression.deflate(new TextEncoder().encode(JSON.stringify({ y }))));
 			peer.send({ kind: "event", events: [{ hold, member: PLAYER.events.ball!, at: 1, value: deflated(1) }] });
-			await transported();
+			const droppedAck = await nextEventAck();
+			expect(droppedAck).toBe(1);
 			expect(counts()["chord.link.inflates"]).toBeUndefined();
 			peer.send({ kind: "event", events: [{ hold, member: PLAYER.events.paddle!, at: 1, value: deflated(2) }] });
-			// The web inflate takes a few turns of its own.
-			for (let turn = 0; turn < 50 && seen.length === 0; turn++) await transported();
-			await transported();
+			const deliveredAck = await nextEventAck();
+			expect(deliveredAck).toBe(1);
 			expect(seen).toEqual([2]);
 			expect(counts()["chord.link.inflates"]).toBe(1);
-			expect(eventAcks(peer).reduce((sum, events) => sum + events, 0)).toBe(2);
+			expect(droppedAck + deliveredAck).toBe(2);
 		});
 
 		it("close the link for a member index outside the bound version (a protocol error)", async () => {
