@@ -93,9 +93,9 @@ test(
 		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Creator updated the upload details.")`);
 		const notificationText = await browser.evaluate<string>(`document.querySelector(".proactive-history-messages")?.textContent ?? ""`);
 		assert.match(notificationText, /Creator published a new upload\.[\s\S]*Creator updated the upload details\./u);
-		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Creator published a new upload.")`);
-		assert.ok(await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-row").length`) >= 4);
-		assert.ok(await browser.evaluate<number>(`document.querySelectorAll(".proactive-history-messages .message-time").length`) >= 4);
+		// Task snapshots and execution history arrive through separate reads; wait for the rendered turns too.
+		await browser.waitFor(`document.querySelectorAll(".proactive-history-messages .message-row").length >= 4`);
+		await browser.waitFor(`document.querySelectorAll(".proactive-history-messages .message-time").length >= 4`);
 		// issue #2: occurrence summaries and their matching notifications must appear only once.
 		assert.equal(await browser.evaluate<number>(`[...document.querySelectorAll(".proactive-history-messages .message-assistant .message-text")]
 			.filter((message) => message.textContent === "Creator published a new upload.").length`), 1);
