@@ -1015,10 +1015,17 @@ function renderConversation() {
 
 async function cancelConversation(conversationId, button) {
 	button.disabled = true;
+	button.textContent = "正在停止…";
+	button.setAttribute("aria-busy", "true");
 	try {
 		await readJson(await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/cancel`, { method: "POST" }));
+		button.textContent = "停止请求已处理";
+		button.removeAttribute("aria-busy");
+		await loadTasks();
 	} catch (error) {
 		button.disabled = false;
+		button.textContent = "停止任务";
+		button.removeAttribute("aria-busy");
 		formMessage.textContent = error instanceof Error ? error.message : "无法停止任务。";
 	}
 }
@@ -1551,6 +1558,11 @@ document.querySelector("#sidebar-scrim").addEventListener("click", () => {
 	document.querySelector(".sidebar").classList.remove("is-open");
 	document.querySelector("#sidebar-scrim").hidden = true;
 });
+function closeProactiveMenu(trigger) {
+	trigger.setAttribute("aria-expanded", "false");
+	const popupId = trigger.getAttribute("aria-controls");
+	if (popupId) document.getElementById(popupId)?.setAttribute("hidden", "");
+}
 document.addEventListener("click", (event) => {
 	if (!event.target.closest(".composer-tools") && !document.querySelector("#plugin-menu").hidden) {
 		document.querySelector("#plugin-menu").hidden = true;
@@ -1558,8 +1570,7 @@ document.addEventListener("click", (event) => {
 	}
 	if (!event.target.closest(".proactive-task-menu")) {
 		for (const trigger of document.querySelectorAll(".proactive-task-menu-trigger[aria-expanded='true']")) {
-			trigger.setAttribute("aria-expanded", "false");
-			trigger.nextElementSibling.hidden = true;
+			closeProactiveMenu(trigger);
 		}
 	}
 });
@@ -1615,8 +1626,7 @@ window.addEventListener("keydown", (event) => {
 	if (event.key === "Escape") {
 		const trigger = document.querySelector(".proactive-task-menu-trigger[aria-expanded='true']");
 		if (trigger) {
-			trigger.setAttribute("aria-expanded", "false");
-			trigger.nextElementSibling.hidden = true;
+			closeProactiveMenu(trigger);
 			trigger.focus();
 		}
 	}

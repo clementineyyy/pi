@@ -1081,13 +1081,15 @@ export class DurableTaskService {
 			});
 			if (submission.status === "done" || submission.status === "unanswered") {
 				const result = archivedSubmissionResult(archive.events(), submission);
+				const summary = result.summary || undefined;
+				const failure = result.failure ? this.modelRuntime.sanitizeError(result.failure) : undefined;
 				archive.append({
 					type: "submission.result",
-					eventId: `submission-result:${submission.requestId}:${updatedAt}`,
+					eventId: submissionResultEventId(submission.requestId, updatedAt, summary, result.sources, failure),
 					requestId: submission.requestId,
-					...(result.summary ? { summary: result.summary } : {}),
+					...(summary ? { summary } : {}),
 					sources: result.sources,
-					...(result.failure ? { failure: this.modelRuntime.sanitizeError(result.failure) } : {}),
+					...(failure ? { failure } : {}),
 					updatedAt,
 				});
 			}
@@ -1907,6 +1909,8 @@ export class DurableTaskService {
 		const failure = record.status === "unanswered"
 			? typeof record.detail === "string" ? record.detail : record.reason
 			: undefined;
+		const archivedSummary = summary || undefined;
+		const archivedFailure = failure ? this.modelRuntime.sanitizeError(failure) : undefined;
 		const archive = this.sessionArchive(String(conversation.id));
 		for (const entry of entries) {
 			const entryRequestId = requestIdFrom(entry);
@@ -1931,11 +1935,11 @@ export class DurableTaskService {
 		});
 		archive.append({
 			type: "submission.result",
-			eventId: `submission-result:${requestId}:${updatedAt}`,
+			eventId: submissionResultEventId(requestId, updatedAt, archivedSummary, sources, archivedFailure),
 			requestId,
-			...(summary ? { summary } : {}),
+			...(archivedSummary ? { summary: archivedSummary } : {}),
 			sources,
-			...(failure ? { failure: this.modelRuntime.sanitizeError(failure) } : {}),
+			...(archivedFailure ? { failure: archivedFailure } : {}),
 			updatedAt,
 		});
 		this.sessionIndex.upsert(archive.snapshot());
@@ -2166,6 +2170,19 @@ function latestTimestamp(entries: readonly EntryRecord[], fallback: string): str
 		}
 	}
 	return latest;
+}
+
+function submissionResultEventId(
+	requestId: string,
+	updatedAt: string,
+	summary: string | undefined,
+	sources: readonly TaskSource[],
+	failure: string | undefined,
+): string {
+	const resultHash = createHash("sha256")
+		.update(JSON.stringify({ updatedAt, summary: summary ?? null, sources, failure: failure ?? null }))
+		.digest("hex");
+	return `submission-result:${requestId}:${resultHash}`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
