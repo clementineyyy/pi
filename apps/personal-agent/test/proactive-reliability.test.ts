@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { startPersonalAgentServer } from "../src/server/server.ts";
+import { PcCommandBroker } from "../src/server/pc-companion.ts";
 import type { ProactiveOccurrence, ProactiveTask } from "../src/shared/contracts.ts";
 
 test("a timed-out proactive occurrence is repaired and its result is immediately visible after reconnect", { timeout: 20_000 }, async (t) => {
@@ -18,16 +19,25 @@ test("a timed-out proactive occurrence is repaired and its result is immediately
 		else await call.aborted;
 	}]);
 	await listen(model);
+	const broker = new PcCommandBroker();
 	let service: Awaited<ReturnType<typeof startPersonalAgentServer>> | undefined;
 	t.after(async () => { await service?.close(); await close(model); await rm(directory, { recursive: true, force: true }); });
 	const address = model.address() as AddressInfo;
 	service = await startPersonalAgentServer({
-		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite") },
-		taskServiceOptions: { schedulerIntervalMs: 5, proactiveTimeoutMs: { chat: 200 } },
+		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite"), AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions") },
+		pcCommandBroker: broker,
+		taskServiceOptions: { schedulerIntervalMs: 5, proactiveTimeoutMs: { chat: 1_000 } },
 	});
 	const origin = `http://${service.host}:${service.port}`;
 	const created = await createTask(origin, { requestId: "timeout-repair", request: "Summarize current priorities.", runAt: new Date(Date.now() + 100).toISOString() });
 	await waitFor(async () => calls.length === 1 ? true : undefined);
+	const execution = broker.dispatch({ commandId: "timeout-pc-execute", kind: "execute", command: "Start-Sleep -Seconds 30" }, created.conversationId);
+	assert.equal((await broker.next(500))?.kind, "execute");
+	assert.equal(broker.report("timeout-pc-execute", { state: "running", processId: "timeout-pc-process", stdout: "", stderr: "" }), "accepted");
+	await execution;
+	const termination = await broker.next(3_000);
+	assert.deepEqual(termination, { commandId: `delete:${created.conversationId}:timeout-pc-process`, kind: "terminate", processId: "timeout-pc-process" });
+	assert.equal(broker.report(termination.commandId, { state: "exited", processId: "timeout-pc-process", stdout: "", stderr: "", exitCode: 1 }), "accepted");
 	const completed = await waitFor(async () => {
 		const task = await readTask(origin, created.id);
 		return task.state === "succeeded" ? task : undefined;
@@ -52,7 +62,7 @@ test("three timed-out repair attempts pause the task and create an immediate att
 	t.after(async () => { await service?.close(); await close(model); await rm(directory, { recursive: true, force: true }); });
 	const address = model.address() as AddressInfo;
 	service = await startPersonalAgentServer({
-		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite") },
+		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite"), AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions") },
 		taskServiceOptions: { schedulerIntervalMs: 5, proactiveTimeoutMs: { chat: 30 } },
 	});
 	const origin = `http://${service.host}:${service.port}`;
@@ -84,7 +94,7 @@ test("permanent authentication failure pauses without repair retries", { timeout
 	t.after(async () => { await service?.close(); await close(model); await rm(directory, { recursive: true, force: true }); });
 	const address = model.address() as AddressInfo;
 	service = await startPersonalAgentServer({
-		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite") },
+		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite"), AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions") },
 		taskServiceOptions: { schedulerIntervalMs: 5 },
 	});
 	const origin = `http://${service.host}:${service.port}`;
@@ -122,7 +132,7 @@ test("resuming a failed one-time task starts a new occurrence after its permanen
 	t.after(async () => { await service?.close(); await close(model); await rm(directory, { recursive: true, force: true }); });
 	const address = model.address() as AddressInfo;
 	service = await startPersonalAgentServer({
-		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite") },
+		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite"), AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions") },
 		taskServiceOptions: { schedulerIntervalMs: 5 },
 	});
 	const origin = `http://${service.host}:${service.port}`;
@@ -153,7 +163,7 @@ test("canceling a running occurrence aborts it and records one canceled result",
 	t.after(async () => { await service?.close(); await close(model); await rm(directory, { recursive: true, force: true }); });
 	const address = model.address() as AddressInfo;
 	service = await startPersonalAgentServer({
-		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite") },
+		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite"), AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions") },
 		taskServiceOptions: { schedulerIntervalMs: 5, proactiveTimeoutMs: { chat: 300_000 } },
 	});
 	const origin = `http://${service.host}:${service.port}`;
@@ -184,7 +194,7 @@ test("quiet-period notifications merge changed monitoring results and arrive in 
 	const address = model.address() as AddressInfo;
 	let clock = Date.now();
 	service = await startPersonalAgentServer({
-		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite") },
+		env: { AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`, AGENT_MODEL_ID: "controlled-test-model", AGENT_MODEL_API_KEY: "controlled-test-key", AGENT_STORAGE_PATH: join(directory, "agent.sqlite"), AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions") },
 		taskServiceOptions: { now: () => clock, schedulerIntervalMs: 5 },
 	});
 	const origin = `http://${service.host}:${service.port}`;

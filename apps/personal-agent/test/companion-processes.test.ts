@@ -61,6 +61,19 @@ test("process termination returns its final state", { skip: process.platform !==
 	assert.equal(stopped.state, "exited");
 });
 
+test("a failed process start releases the next PowerShell command", { skip: process.platform !== "win32", timeout: 15_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-pc-process-start-failure-"));
+	const manager = await openPcProcessManager(join(directory, "commands.json"), () => {});
+	t.after(async () => { await manager.close(); await rm(directory, { recursive: true, force: true }); });
+
+	const failed = await manager.handle({ commandId: "powershell-start-failure", kind: "execute", command: "Get-Location\0" });
+	assert.equal(failed.state, "not_started");
+	const next = await manager.handle({ commandId: "powershell-after-start-failure", kind: "execute", command: "Get-Location" });
+	const completed = await waitUntilExited(manager, next, "powershell-after-start-failure-wait");
+	assert.equal(completed.state, "exited");
+	assert.equal(completed.exitCode, 0);
+});
+
 async function waitUntilExited(manager: Awaited<ReturnType<typeof openPcProcessManager>>, initial: {
 	readonly state: "running" | "exited" | "not_started" | "unknown";
 	readonly processId?: string;

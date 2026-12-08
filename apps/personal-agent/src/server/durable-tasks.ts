@@ -689,14 +689,14 @@ export class DurableTaskService {
 			if (current?.task.state === "succeeded" || current?.task.state === "failed") return publicProactiveTask(task);
 			if (task.currentOccurrenceStartedAt || current?.task.state === "running") {
 				const conversation = await this.conversation(task.conversationId);
-				if (conversation) await conversation.abort(BACKGROUND_CONTEXT);
+				if (conversation) await this.abortConversation(conversation);
 				const updated = { ...task, currentOccurrenceCancelled: true, updatedAt: new Date(this.now()).toISOString() };
 				await this.writeProactiveTask(updated);
 				return publicProactiveTask(updated);
 			}
 			if (current) {
 				const conversation = await this.conversation(task.conversationId);
-				if (conversation) await conversation.abort(BACKGROUND_CONTEXT);
+				if (conversation) await this.abortConversation(conversation);
 				const updated = { ...task, currentOccurrenceHistorySuppressed: true, updatedAt: new Date(this.now()).toISOString() };
 				await this.writeProactiveTask(updated);
 				return publicProactiveTask(updated);
@@ -728,7 +728,7 @@ export class DurableTaskService {
 		if (!task) return undefined;
 		if (this.activeProactiveTasks.has(id) || task.currentOccurrenceStartedAt) {
 			const conversation = await this.conversation(task.conversationId);
-			if (conversation) await conversation.abort(BACKGROUND_CONTEXT);
+			if (conversation) await this.abortConversation(conversation);
 		}
 		while (this.activeProactiveTasks.has(id)) await new Promise((resolve) => setTimeout(resolve, 5));
 		const latest = await this.readStoredProactiveTask(id);
@@ -1093,6 +1093,10 @@ export class DurableTaskService {
 					updatedAt,
 				});
 			}
+			if (submission.status === "unanswered" && this.pcCommandBroker)
+				void this.pcCommandBroker.cancelConversation(String(submission.conversationId)).catch((error: unknown) => {
+					console.error("Personal agent PC process cleanup failed:", error);
+				});
 			affectedConversations.add(conversationId);
 		}
 		for (const conversationId of affectedConversations) this.sessionIndex.upsert(this.sessionArchive(conversationId).snapshot());
@@ -1195,8 +1199,16 @@ export class DurableTaskService {
 	async cancelConversation(conversationId: string): Promise<boolean> {
 		const conversation = await this.conversation(conversationId);
 		if (!conversation) return false;
-		await conversation.abort(BACKGROUND_CONTEXT);
+		await this.abortConversation(conversation);
 		return true;
+	}
+
+	private async abortConversation(conversation: Conversation): Promise<void> {
+		try {
+			await conversation.abort(BACKGROUND_CONTEXT);
+		} finally {
+			await this.pcCommandBroker?.cancelConversation(String(conversation.id));
+		}
 	}
 
 	/** Hides a conversation and its tasks from all personal-agent APIs after stopping active work. */
@@ -1206,7 +1218,7 @@ export class DurableTaskService {
 		const archive = this.sessionArchives.get(conversationId) ?? (archivePath ? openPersonalAgentSessionArchiveAtPath(archivePath, process.cwd(), this.sessionArchiveDir) : undefined);
 		const deleted = await this.isConversationDeleted(conversationId);
 		if (!conversation && !archive) return this.completedConversationDeletions.has(conversationId);
-		if (conversation) await conversation.abort(BACKGROUND_CONTEXT);
+		if (conversation) await this.abortConversation(conversation);
 		const proactiveTasks = (await this.readStoredProactiveTasks()).filter((task) => task.conversationId === conversationId);
 		const archivedTaskIds = new Set(archive?.events().flatMap((event) => event.type === "proactive.record" && event.recordType === "task"
 			? [event.taskId]
@@ -1638,7 +1650,7 @@ export class DurableTaskService {
 		this.activeProactiveTasks.add(task.id);
 		try {
 			const conversation = await this.conversation(task.conversationId);
-			if (conversation) await conversation.abort(BACKGROUND_CONTEXT);
+			if (conversation) await this.abortConversation(conversation);
 			const failure = `Execution timed out after ${Math.round(this.proactiveTimeoutMs[task.mode] / 1_000)} seconds.`;
 			const outcome = failedProactiveTask(task, failure, this.now());
 			if (task.kind === "monitoring") {

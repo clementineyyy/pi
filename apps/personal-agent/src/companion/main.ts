@@ -23,6 +23,7 @@ process.once("SIGTERM", () => shutdown.abort());
 	try {
 		while (!shutdown.signal.aborted) {
 			await sendPendingResults();
+			await processManager.retryPendingProcessUpdates();
 			try {
 				const response = await fetch(new URL("/api/companion/commands/next", endpoint), {
 					headers: companionHeaders(),
@@ -74,6 +75,7 @@ async function reportCommandResult(commandId: string, result: PcCommandResult): 
 	});
 	if (response.status !== 202 && response.status !== 200) throw new Error(`Cloud did not accept command result (${response.status}).`);
 	await processManager.acknowledgeResult(commandId);
+	await processManager.retryPendingProcessUpdates();
 }
 
 async function reportProcessUpdate(result: PcCommandResult): Promise<void> {
@@ -84,7 +86,7 @@ async function reportProcessUpdate(result: PcCommandResult): Promise<void> {
 		body: JSON.stringify(result),
 		signal: AbortSignal.timeout(10_000),
 	});
-	if (response.status !== 202 && response.status !== 404) throw new Error(`Cloud did not accept process update (${response.status}).`);
+	if (response.status !== 202) throw new Error(`Cloud did not accept process update (${response.status}).`);
 }
 
 function companionHeaders(): Record<string, string> {

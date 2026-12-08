@@ -24,6 +24,7 @@ type ProcessRecord = {
 	readonly commandId: string;
 	pid?: number;
 	state: "starting" | "running" | "exited" | "unknown" | "not_started";
+	updatePending?: boolean;
 	stdout: TextBuffer;
 	stderr: TextBuffer;
 	exitCode?: number;
@@ -59,6 +60,7 @@ export async function openPcProcessManager(
 	for (const saved of Object.values(journal.processes)) {
 		if (saved.state !== "running" && saved.state !== "starting") continue;
 		saved.state = "unknown";
+		saved.updatePending = true;
 		const command = journal.commands[saved.commandId]!;
 		command.result = resultFor(saved, 0, 0);
 		command.deliverable = true;
@@ -78,6 +80,7 @@ export class PcProcessManager {
 	private readonly decoders = new Map<string, { readonly stdout: StringDecoder; readonly stderr: StringDecoder }>();
 	private readonly listeners = new Map<string, Set<() => void>>();
 	private readonly pendingProcessUpdates = new Map<string, PcCommandResult>();
+	private readonly processUpdateFlights = new Map<string, Promise<void>>();
 	private readonly progressTimers = new Map<string, NodeJS.Timeout>();
 	private readonly onProcessUpdate: (result: PcCommandResult) => void | Promise<void>;
 	private saveTail: Promise<void> = Promise.resolve();
@@ -86,6 +89,9 @@ export class PcProcessManager {
 		this.journalPath = journalPath;
 		this.journal = journal;
 		this.onProcessUpdate = onProcessUpdate;
+		for (const record of Object.values(journal.processes)) {
+			if (record.updatePending) this.pendingProcessUpdates.set(record.processId, resultFor(record, 0, 0));
+		}
 	}
 
 	async handle(command: PcCommand): Promise<PcCommandResult> {
@@ -141,6 +147,15 @@ export class PcProcessManager {
 		await this.save();
 	}
 
+	/** Retries the latest process states that the cloud has not accepted yet. */
+	async retryPendingProcessUpdates(): Promise<void> {
+		await Promise.all([...this.pendingProcessUpdates.keys()].map(async (processId) => {
+			const inFlight = this.processUpdateFlights.get(processId);
+			if (inFlight) await inFlight;
+			if (this.pendingProcessUpdates.has(processId)) await this.flushProcessUpdate(processId);
+		}));
+	}
+
 	private async execute(command: Extract<PcCommand, { readonly kind: "execute" }>): Promise<PcCommandResult> {
 		if (process.platform !== "win32")
 			return { state: "not_started", stdout: "", stderr: "The PC companion requires Windows." };
@@ -158,11 +173,19 @@ export class PcProcessManager {
 		this.journal.commands[command.commandId]!.result = resultFor(record, 0, 0);
 		await this.save();
 
-		const child = spawn("pwsh.exe", ["-NoLogo", "-NoProfile", "-Command", command.command], {
-			...(command.cwd === undefined ? {} : { cwd: command.cwd }),
-			windowsHide: true,
-			stdio: "pipe",
-		});
+		let child: ChildProcessWithoutNullStreams;
+		try {
+			child = spawn("pwsh.exe", ["-NoLogo", "-NoProfile", "-Command", command.command], {
+				...(command.cwd === undefined ? {} : { cwd: command.cwd }),
+				windowsHide: true,
+				stdio: "pipe",
+			});
+		} catch (error) {
+			record.state = "not_started";
+			record.stderr = appendBuffer(record.stderr, error instanceof Error ? error.message : String(error));
+			await this.changed(record);
+			return resultFor(record, 0, 0);
+		}
 		this.children.set(record.processId, child);
 		this.decoders.set(record.processId, { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") });
 		child.stdout.on("data", (chunk: Buffer) => void this.append(record, "stdout", chunk));
@@ -178,18 +201,19 @@ export class PcProcessManager {
 			void this.changed(record);
 		});
 		child.once("close", (code) => {
+			const decoder = this.decoders.get(record.processId);
+			this.children.delete(record.processId);
+			this.decoders.delete(record.processId);
 			if (record.state === "not_started" || record.state === "unknown") {
 				void this.changed(record);
 				return;
 			}
 			record.state = "exited";
 			record.exitCode = code ?? 1;
-			const decoder = this.decoders.get(record.processId);
 			if (decoder) {
 				record.stdout = appendBuffer(record.stdout, decoder.stdout.end());
 				record.stderr = appendBuffer(record.stderr, decoder.stderr.end());
 			}
-			this.children.delete(record.processId);
 			void this.changed(record);
 		});
 		await new Promise((resolveDelay) => setTimeout(resolveDelay, 1_000));
@@ -238,6 +262,7 @@ export class PcProcessManager {
 
 	private async changed(record: ProcessRecord): Promise<void> {
 		this.journal.commands[record.commandId]!.result = resultFor(record, 0, 0);
+		record.updatePending = true;
 		await this.save();
 		for (const listener of this.listeners.get(record.processId) ?? []) listener();
 		const result = resultFor(record, 0, 0);
@@ -262,14 +287,37 @@ export class PcProcessManager {
 		}, 250));
 	}
 
-	private async flushProcessUpdate(processId: string): Promise<void> {
-		const result = this.pendingProcessUpdates.get(processId);
-		if (!result) return;
-		this.pendingProcessUpdates.delete(processId);
-		try {
-			await this.onProcessUpdate(result);
-		} catch {
-			// A later output update or process command reconciles temporary network failures.
+	private flushProcessUpdate(processId: string): Promise<void> {
+		const inFlight = this.processUpdateFlights.get(processId);
+		if (inFlight) return inFlight;
+		const flight = this.sendProcessUpdates(processId);
+		this.processUpdateFlights.set(processId, flight);
+		void flight.finally(() => this.processUpdateFlights.delete(processId));
+		return flight;
+	}
+
+	private async sendProcessUpdates(processId: string): Promise<void> {
+		while (true) {
+			const result = this.pendingProcessUpdates.get(processId);
+			if (!result) return;
+			try {
+				await this.onProcessUpdate(result);
+			} catch {
+				return;
+			}
+			if (this.pendingProcessUpdates.get(processId) === result) {
+				const record = this.journal.processes[processId]!;
+				record.updatePending = false;
+				try {
+					await this.save();
+				} catch {
+					record.updatePending = true;
+					return;
+				}
+				if (this.pendingProcessUpdates.get(processId) !== result) continue;
+				this.pendingProcessUpdates.delete(processId);
+				return;
+			}
 		}
 	}
 

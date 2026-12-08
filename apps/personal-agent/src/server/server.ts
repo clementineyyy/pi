@@ -347,7 +347,6 @@ async function handleRequest(
 		} catch {
 			return writeJson(response, 400, { error: "Invalid conversation id." });
 		}
-		await pcCommandBroker?.cancelConversation(id);
 		return await tasks.deleteConversation(id)
 			? writeJson(response, 200, { deleted: true })
 			: writeJson(response, 404, { error: "Conversation not found." });
