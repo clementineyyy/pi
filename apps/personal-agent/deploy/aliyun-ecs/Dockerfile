@@ -29,7 +29,8 @@ RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts
 # Keep these layers ahead of the Personal Agent sources so application-only updates reuse them.
 COPY scripts/ ./scripts/
 COPY packages/ ./packages/
-RUN npm run build
+COPY nix/model-catalog.json ./nix/model-catalog.json
+RUN node scripts/update-model-catalog-pin.mjs --hydrate && npm run build:offline
 
 COPY apps/personal-agent/ ./apps/personal-agent/
 
