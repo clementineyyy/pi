@@ -256,7 +256,21 @@ a { color: inherit; }
 .tool-use > span:last-child { display: grid; gap: 2px; }
 .tool-use strong { font-size: 10px; font-weight: 600; }
 .tool-use small { color: #92949a; font-size: 9px; }
-.assistant-progress { display: flex; align-items: center; gap: 9px; color: #777980; font-size: 12px; }
+.assistant-progress { margin: 5px 0 10px; border-top: 1px solid #eeeeef; color: #777980; font-size: 12px; }
+.assistant-progress summary { display: flex; min-height: 42px; align-items: center; gap: 9px; overflow: hidden; cursor: pointer; list-style: none; }
+.assistant-progress summary::-webkit-details-marker { display: none; }
+.assistant-progress summary::after { width: 8px; height: 8px; flex: 0 0 auto; margin-left: auto; border-right: 1.5px solid #85868d; border-bottom: 1.5px solid #85868d; content: ""; transform: rotate(45deg) translateY(-2px); transition: transform .16s ease; }
+.assistant-progress[open] summary::after { transform: rotate(225deg) translate(-2px, -1px); }
+.assistant-progress summary:focus-visible { border-radius: 5px; outline: 3px solid rgb(91 80 214 / 48%); outline-offset: 2px; }
+.assistant-progress-title { min-width: 0; flex: 1 1 auto; overflow: hidden; color: #696b71; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.assistant-progress-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.assistant-progress-steps { display: grid; gap: 0; margin: 0 0 10px 5px; padding: 0 0 0 16px; border-left: 1px solid #e7e6eb; list-style: none; }
+.assistant-progress-step { display: flex; min-height: 32px; align-items: center; gap: 12px; padding: 4px 2px; }
+.assistant-progress-step-summary { min-width: 0; overflow-wrap: anywhere; color: #797b82; font-size: 11px; line-height: 1.5; }
+.assistant-progress-step-state { flex: 0 0 auto; margin-left: auto; color: #6e7077; font-size: 10px; }
+.progress-state-running { color: #5e50bd; }
+.progress-state-waiting_approval, .progress-state-waiting_pc { color: #856d35; }
+.progress-state-failed { color: #a94c4c; }
 .cancel-task-button { min-height: 38px; margin-top: 8px; padding: 0 11px; border: 1px solid #e5d7d7; border-radius: 8px; background: #fff; color: #8c4747; font: inherit; font-size: 10px; cursor: pointer; }
 .cancel-task-button:disabled { opacity: .55; cursor: wait; }
 .spinner { display: inline-block; width: 14px; height: 14px; flex: 0 0 auto; border: 2px solid #e5e2fa; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }

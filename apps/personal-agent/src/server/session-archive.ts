@@ -1,12 +1,12 @@
 // Coding-agent JSONL session archives for personal-agent state events.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent/core/session-manager";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { Message } from "@earendil-works/pi-ai";
-import type { ProactiveNotification, ProactiveTask, TaskFileReference, TaskMode } from "../shared/contracts.ts";
+import type { ExecutionStep, ProactiveNotification, ProactiveTask, TaskFileReference, TaskMode } from "../shared/contracts.ts";
 import { isGeneratedCloudFileReference, type GeneratedCloudFileReference } from "./generated-cloud-files.ts";
 import { formatTaskRequestForModel, isTaskFileReferences } from "./task-file-references.ts";
 
@@ -49,6 +49,12 @@ export type PersonalAgentSessionEvent =
 			readonly sources: readonly { readonly title: string; readonly url: string; readonly snippet: string }[];
 			readonly failure?: string;
 			readonly updatedAt: string;
+	  }
+	| {
+			readonly type: "execution.step";
+			readonly eventId: string;
+			readonly requestId: string;
+			readonly step: ExecutionStep;
 	  }
 	| {
 			readonly type: "proactive.definition";
@@ -167,6 +173,26 @@ export class PersonalAgentSessionArchive {
 		if (this.session.getEntryCount() === 0) this.appendInitialMessage(event);
 		this.session.appendCustomEntry(STATE_ENTRY_TYPE, { conversationId: this.conversationId, event });
 		this.eventsById.set(event.eventId, event);
+	}
+
+	/** Records one changed execution step and projects the latest state for every step in the task. */
+	recordExecutionStep(requestId: string, step: ExecutionStep): void {
+		const previous = this.executionSteps(requestId).find((candidate) => candidate.id === step.id);
+		if (previous?.summary === step.summary && previous.state === step.state) return;
+		this.append({
+			type: "execution.step",
+			eventId: `execution-step:${randomUUID()}`,
+			requestId,
+			step,
+		});
+	}
+
+	/** Returns task steps in first-seen order, with each step's latest summary and state. */
+	executionSteps(requestId: string): readonly ExecutionStep[] {
+		const steps = new Map<string, ExecutionStep>();
+		for (const event of this.eventsById.values())
+			if (event.type === "execution.step" && event.requestId === requestId) steps.set(event.step.id, event.step);
+		return [...steps.values()];
 	}
 
 	/** Appends a legacy Durable model message once, repairing an interrupted migration on reopen. */
@@ -370,6 +396,8 @@ function isPersonalAgentSessionEvent(value: unknown): value is PersonalAgentSess
 			return typeof value.requestId === "string" && isSubmissionState(value.state) && typeof value.updatedAt === "string";
 		case "submission.result":
 			return typeof value.requestId === "string" && Array.isArray(value.sources) && value.sources.every(isTaskSource) && (value.summary === undefined || typeof value.summary === "string") && (value.failure === undefined || typeof value.failure === "string") && typeof value.updatedAt === "string";
+		case "execution.step":
+			return typeof value.requestId === "string" && isExecutionStep(value.step);
 		case "proactive.definition":
 			return typeof value.taskId === "string" && isProactiveTask(value.definition);
 		case "proactive.event":
@@ -383,6 +411,12 @@ function isPersonalAgentSessionEvent(value: unknown): value is PersonalAgentSess
 		default:
 			return false;
 	}
+}
+
+function isExecutionStep(value: unknown): value is ExecutionStep {
+	return isRecord(value) && typeof value.id === "string" && typeof value.summary === "string" &&
+		(value.state === "running" || value.state === "waiting_approval" || value.state === "waiting_pc" || value.state === "completed" || value.state === "failed") &&
+		typeof value.updatedAt === "string";
 }
 
 function isTaskMode(value: unknown): value is TaskMode {

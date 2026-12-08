@@ -20,6 +20,7 @@ import { readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
 import type {
+	ExecutionStep,
 	ProactiveCadence,
 	ProactiveOccurrence,
 	ProactiveTask,
@@ -36,6 +37,7 @@ import {
 } from "./search.ts";
 import { PcCommandBroker } from "./pc-companion.ts";
 import { createPcCompanionExtension } from "./pc-companion-tool.ts";
+import { createExecutionProgressExtension } from "./execution-progress.ts";
 import { createGeneratedCloudFileExtension, type GeneratedCloudFileRegistration } from "./generated-cloud-file-tool.ts";
 import { nextOccurrenceAt } from "./recurrence.ts";
 import { isPermanentProactiveFailure, MAX_PROACTIVE_RETRIES, proactiveRepairRequest, proactiveResultFingerprint } from "./proactive-reliability.ts";
@@ -253,7 +255,14 @@ export async function openDurableTaskService(
 		}
 	}
 	if (searchExtension) registry.install(searchExtension);
-	const pcCompanionExtension = options.pcCommandBroker ? createPcCompanionExtension(options.pcCommandBroker) : undefined;
+	let taskService: DurableTaskService | undefined;
+	const executionProgress = createExecutionProgressExtension(async (conversationId, requestId, step) => {
+		await taskService?.recordExecutionStep(conversationId, requestId, step);
+	});
+	registry.install(executionProgress.extension);
+	const pcCompanionExtension = options.pcCommandBroker
+		? createPcCompanionExtension(options.pcCommandBroker, (api, state) => executionProgress.reportToolState(api, state))
+		: undefined;
 	if (pcCompanionExtension) registry.install(pcCompanionExtension);
 	let harness: Harness | undefined;
 	try {
@@ -276,11 +285,13 @@ export async function openDurableTaskService(
 			searchExtension,
 			options.pcCommandBroker,
 			pcCompanionExtension,
+			executionProgress,
 			sessionIndex,
 			deletedProactiveTaskIds,
 			deletedProactiveTasks,
 			options,
 		);
+		taskService = service;
 		await service.restoreDeletedConversations();
 		await service.restoreJsonlState();
 		await service.restoreProactiveTasks();
@@ -303,6 +314,7 @@ export class DurableTaskService {
 	private readonly searchConfiguration: McpSearchConfiguration | undefined;
 	private readonly pcCommandBroker: PcCommandBroker | undefined;
 	private readonly pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined;
+	private readonly executionProgress: ReturnType<typeof createExecutionProgressExtension>;
 	private readonly generatedCloudFileExtension: ReturnType<typeof createGeneratedCloudFileExtension> | undefined;
 	private readonly now: () => number;
 	private readonly schedulerIntervalMs: number;
@@ -336,6 +348,7 @@ export class DurableTaskService {
 		searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined,
 		pcCommandBroker: PcCommandBroker | undefined,
 		pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined,
+		executionProgress: ReturnType<typeof createExecutionProgressExtension>,
 		sessionIndex: PersonalAgentSessionIndex,
 		deletedProactiveTaskIds: Set<string>,
 		deletedProactiveTasks: Map<string, DeletionRecord>,
@@ -348,6 +361,7 @@ export class DurableTaskService {
 		this.searchConfiguration = searchConfiguration;
 		this.pcCommandBroker = pcCommandBroker;
 		this.pcCompanionExtension = pcCompanionExtension;
+		this.executionProgress = executionProgress;
 		this.now = options.now ?? Date.now;
 		this.schedulerIntervalMs = options.schedulerIntervalMs ?? 1_000;
 		this.proactiveTimeoutMs = { chat: options.proactiveTimeoutMs?.chat ?? 120_000, research: options.proactiveTimeoutMs?.research ?? 300_000 };
@@ -880,6 +894,7 @@ export class DurableTaskService {
 					...(submission.mode === "research" && this.searchExtension ? [this.searchExtension] : []),
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
 					...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
+					this.executionProgress.extension,
 				],
 				instructions: instructionsFor(submission.mode),
 			},
@@ -976,6 +991,7 @@ export class DurableTaskService {
 				...(mode === "research" && this.searchExtension ? [this.searchExtension] : []),
 				...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
 				...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
+				this.executionProgress.extension,
 			],
 				instructions: instructionsFor(mode),
 			},
@@ -1072,6 +1088,7 @@ export class DurableTaskService {
 				state,
 				updatedAt,
 			});
+			if (state === "succeeded" || state === "failed") this.finishExecutionSteps(archive, submission.requestId, state, updatedAt);
 			archive.append({
 				type: "task.checkpoint",
 				eventId: `task-checkpoint:${submission.requestId}:execution:${state}:${updatedAt}`,
@@ -1100,6 +1117,29 @@ export class DurableTaskService {
 			affectedConversations.add(conversationId);
 		}
 		for (const conversationId of affectedConversations) this.sessionIndex.upsert(this.sessionArchive(conversationId).snapshot());
+	}
+
+	/** Persists one user-visible execution step in its conversation archive. */
+	async recordExecutionStep(durableConversationId: string, requestId: string, step: ExecutionStep): Promise<void> {
+		const archive = this.sessionArchive(this.publicConversationId(durableConversationId));
+		archive.recordExecutionStep(requestId, step);
+		this.sessionIndex.upsert(archive.snapshot());
+	}
+
+	private finishExecutionSteps(
+		archive: PersonalAgentSessionArchive,
+		requestId: string,
+		state: "succeeded" | "failed",
+		updatedAt: string,
+	): void {
+		for (const step of archive.executionSteps(requestId)) {
+			if (step.state !== "running" && step.state !== "waiting_approval" && step.state !== "waiting_pc") continue;
+			archive.recordExecutionStep(requestId, {
+				...step,
+				state: state === "succeeded" ? "completed" : "failed",
+				updatedAt,
+			});
+		}
 	}
 
 	private async archiveTaskUpdates(): Promise<void> {
@@ -1965,6 +2005,7 @@ export class DurableTaskService {
 			updatedAt,
 			...(state === "succeeded" && summary ? { summary } : {}),
 			sources,
+			steps: archive.executionSteps(requestId),
 			...(state === "failed" && failure ? { failure: this.modelRuntime.sanitizeError(failure) } : {}),
 			...(metadata.fileReferences ? { fileReferences: metadata.fileReferences } : {}),
 		};
@@ -1998,6 +2039,7 @@ export class DurableTaskService {
 					updatedAt: result?.updatedAt ?? state?.updatedAt ?? submission.submittedAt,
 					...(result?.summary ? { summary: result.summary } : {}),
 					sources: result?.sources ?? [],
+					steps: archive.executionSteps(id),
 					...(result?.failure ? { failure: result.failure } : {}),
 					...(submission.fileReferences ? { fileReferences: submission.fileReferences } : {}),
 				});

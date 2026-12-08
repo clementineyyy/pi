@@ -45,6 +45,7 @@ let proactiveScreen = initialProactiveTask === "create" ? "create" : initialProa
 let selectedProactiveTaskId = proactiveScreen === "detail" ? initialProactiveTask : undefined;
 const legacyTaskId = initialQuery.get("task");
 let eventStream;
+const expandedProgressTaskIds = new Set();
 let streamedConversationId;
 let pollTimer;
 let listRefreshing = false;
@@ -977,11 +978,7 @@ function renderConversation() {
 			assistantMessage.body.append(toolUse);
 		}
 		if (task.state === "queued" || task.state === "running") {
-			const progress = document.createElement("div");
-			progress.className = "assistant-progress";
-			progress.setAttribute("role", "status");
-			progress.innerHTML = `<span class="spinner" aria-hidden="true"></span><span>${task.mode === "research" ? "正在搜索并整理结果…" : "pi 正在思考…"}</span>`;
-			assistantMessage.body.append(progress);
+			renderProgressSteps(assistantMessage.body, task);
 			const cancel = document.createElement("button");
 			cancel.type = "button";
 			cancel.className = "cancel-task-button";
@@ -989,6 +986,7 @@ function renderConversation() {
 			cancel.addEventListener("click", () => void cancelConversation(task.conversationId, cancel));
 			assistantMessage.body.append(cancel);
 		} else if (task.state === "failed") {
+			renderProgressSteps(assistantMessage.body, task);
 			const error = document.createElement("div");
 			error.className = "message-error";
 			error.setAttribute("role", "alert");
@@ -999,6 +997,7 @@ function renderConversation() {
 			error.append(errorTitle, errorText);
 			assistantMessage.body.append(error);
 		} else {
+			renderProgressSteps(assistantMessage.body, task);
 			const answer = document.createElement("div");
 			answer.className = "message-text assistant-answer";
 			answer.append(renderMarkdown(task.summary || "pi 没有返回内容。"));
@@ -1013,6 +1012,75 @@ function renderConversation() {
 	requestAnimationFrame(() => {
 		conversationScroll.scrollTop = conversationScroll.scrollHeight;
 	});
+}
+
+function renderProgressSteps(parent, task) {
+	const steps = task.steps ?? [];
+	if (steps.length === 0 && task.state !== "queued" && task.state !== "running") return;
+	const container = document.createElement("div");
+	container.className = "assistant-progress-container";
+	const progress = document.createElement("details");
+	progress.className = "assistant-progress";
+	progress.open = expandedProgressTaskIds.has(task.id);
+	progress.addEventListener("toggle", () => {
+		if (progress.open) expandedProgressTaskIds.add(task.id);
+		else expandedProgressTaskIds.delete(task.id);
+	});
+	const summary = document.createElement("summary");
+	summary.className = "assistant-progress-summary";
+	const activeStep = [...steps].reverse().find((step) => step.state === "running" || step.state === "waiting_approval" || step.state === "waiting_pc");
+	const currentStep = activeStep ?? steps.at(-1);
+	const title = document.createElement("span");
+	title.className = "assistant-progress-title";
+	title.textContent = task.state === "queued"
+		? "等待开始"
+		: task.state === "succeeded"
+			? `已完成 · ${steps.length} 个步骤`
+			: task.state === "failed"
+				? `任务未完成 · ${steps.length} 个步骤`
+				: currentStep?.summary ?? (task.mode === "research" ? "正在搜索并整理结果…" : "pi 正在思考…");
+	if (currentStep?.state === "running" && task.state === "running") {
+		const spinner = document.createElement("span");
+		spinner.className = "spinner";
+		spinner.setAttribute("aria-hidden", "true");
+		summary.append(spinner);
+	}
+	summary.append(title);
+	summary.setAttribute("aria-label", `${title.textContent}；展开执行步骤`);
+	progress.append(summary);
+	const liveStatus = document.createElement("span");
+	liveStatus.className = "assistant-progress-live";
+	liveStatus.setAttribute("role", "status");
+	liveStatus.setAttribute("aria-live", "polite");
+	liveStatus.setAttribute("aria-atomic", "true");
+	liveStatus.textContent = currentStep?.summary ?? title.textContent;
+	container.append(liveStatus);
+	if (steps.length > 0) {
+		const list = document.createElement("ol");
+		list.className = "assistant-progress-steps";
+		for (const step of steps) {
+			const item = document.createElement("li");
+			item.className = "assistant-progress-step";
+			const text = document.createElement("span");
+			text.className = "assistant-progress-step-summary";
+			text.textContent = step.summary;
+			const state = document.createElement("span");
+			state.className = `assistant-progress-step-state progress-state-${step.state}`;
+			state.textContent = progressStepStateLabel(step.state);
+			item.append(text, state);
+			list.append(item);
+		}
+		progress.append(list);
+	}
+	container.append(progress);
+	parent.append(container);
+}
+
+function progressStepStateLabel(state) {
+	if (state === "running") return "进行中";
+	if (state === "waiting_approval") return "等待确认";
+	if (state === "waiting_pc") return "等待 PC";
+	return state === "completed" ? "已完成" : "未完成";
 }
 
 async function cancelConversation(conversationId, button) {

@@ -9,6 +9,13 @@ export type TaskSource = {
 	readonly snippet: string;
 };
 
+export type ExecutionStep = {
+	readonly id: string;
+	readonly summary: string;
+	readonly state: "running" | "waiting_approval" | "waiting_pc" | "completed" | "failed";
+	readonly updatedAt: string;
+};
+
 export type TaskFileReference = {
 	readonly cloudPath?: string;
 	readonly pcPath?: string;
@@ -26,6 +33,7 @@ export type ResearchTask = {
 	readonly sources: readonly TaskSource[];
 	readonly failure?: string;
 	readonly fileReferences?: readonly TaskFileReference[];
+	readonly steps?: readonly ExecutionStep[];
 };
 
 export type RuntimeConfiguration = {

@@ -5,7 +5,10 @@ import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { limitMcpContent } from "@earendil-works/pi-mcp";
 import { num, obj, opt, str } from "@earendil-works/pi-schema";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import type { ExecutionStep } from "../shared/contracts.ts";
 import type { PcApprovalRequest, PcCommandBroker, PcCommandResult } from "./pc-companion.ts";
+
+type PcProgressReporter = (api: Pick<ToolExecutionApi, "callId" | "conversationId" | "now">, state: ExecutionStep["state"]) => Promise<void>;
 
 const powerShellParameters = obj({
 	command: str({ description: "PowerShell 7 command to run on the owner's connected PC." }),
@@ -24,7 +27,7 @@ const stdinParameters = obj({
 });
 
 /** Adds a cloud-side PowerShell tool whose commands wait for an authorized PC companion. */
-export function createPcCompanionExtension(broker: PcCommandBroker) {
+export function createPcCompanionExtension(broker: PcCommandBroker, reportProgress: PcProgressReporter) {
 	return defineExtension({
 		name: "pc-companion",
 		tools: [
@@ -39,6 +42,7 @@ export function createPcCompanionExtension(broker: PcCommandBroker) {
 					const permission = powerShellPermission(command, cwd);
 					if (permission === "deny") return toolError("This PowerShell command is blocked by the cloud shell policy.");
 					if (permission === "ask") {
+						await reportProgress(api, "waiting_approval");
 						const approved = await approvedOnce(
 							broker,
 							{
@@ -53,7 +57,11 @@ export function createPcCompanionExtension(broker: PcCommandBroker) {
 						);
 						if (!approved) return toolError("The user rejected this PowerShell command. It was not sent to the PC.");
 					}
-					if (!broker.isOnline()) return { sleep: { until: api.now() + 5_000, checkpoint: { commandId: api.callId } } };
+					if (!broker.isOnline()) {
+						await reportProgress(api, "waiting_pc");
+						return { sleep: { until: api.now() + 5_000, checkpoint: { commandId: api.callId } } };
+					}
+					await reportProgress(api, "running");
 					const result = await cancellableDispatch(
 						broker,
 						{ commandId: api.callId, kind: "execute", command, ...(cwd ? { cwd } : {}) },
@@ -75,7 +83,11 @@ export function createPcCompanionExtension(broker: PcCommandBroker) {
 				async execute({ processId, stdoutOffset, stderrOffset, waitMs }, api, context) {
 					if (!Number.isSafeInteger(stdoutOffset) || stdoutOffset < 0 || !Number.isSafeInteger(stderrOffset) || stderrOffset < 0)
 						return toolError("Output offsets must be non-negative integers.");
-					if (!broker.isOnline()) return { sleep: { until: api.now() + 5_000, checkpoint: { processId } } };
+					if (!broker.isOnline()) {
+						await reportProgress(api, "waiting_pc");
+						return { sleep: { until: api.now() + 5_000, checkpoint: { processId } } };
+					}
+					await reportProgress(api, "running");
 					const result = await cancellableDispatch(broker, {
 						commandId: api.callId,
 						kind: "wait",
@@ -111,7 +123,11 @@ export function createPcCompanionExtension(broker: PcCommandBroker) {
 						context,
 					);
 					if (!approved) return toolError("The user rejected this process input. Nothing was written.");
-					if (!broker.isOnline()) return { sleep: { until: api.now() + 5_000, checkpoint: { processId } } };
+					if (!broker.isOnline()) {
+						await reportProgress(api, "waiting_pc");
+						return { sleep: { until: api.now() + 5_000, checkpoint: { processId } } };
+					}
+					await reportProgress(api, "running");
 					return commandToolResult(await cancellableDispatch(broker, { commandId: api.callId, kind: "stdin", processId, input }, String(api.conversationId), context));
 				},
 				async cancel({ processId }, api) {
@@ -125,7 +141,11 @@ export function createPcCompanionExtension(broker: PcCommandBroker) {
 				replay: "safe",
 				executionMode: "sequential",
 				async execute({ processId }, api, context) {
-					if (!broker.isOnline()) return { sleep: { until: api.now() + 5_000, checkpoint: { processId } } };
+					if (!broker.isOnline()) {
+						await reportProgress(api, "waiting_pc");
+						return { sleep: { until: api.now() + 5_000, checkpoint: { processId } } };
+					}
+					await reportProgress(api, "running");
 					return commandToolResult(await cancellableDispatch(broker, { commandId: api.callId, kind: "terminate", processId }, String(api.conversationId), context));
 				},
 			}),

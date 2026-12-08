@@ -75,6 +75,10 @@ The record of a proactive task's completed, attempted, or canceled executions, r
 **Session archive**:
 The durable record of a session's conversation history, configuration, and metadata, including content included in model requests.
 
+**Execution step**:
+A concise, user-visible record of a meaningful activity or state change during one agent task, such as thinking, invoking a capability, waiting for approval or a PC, and receiving a result.
+_Avoid_: chain of thought, internal reasoning
+
 **Context management**:
 The selection and handling of information included in a model request; source data that has not been included in a request may be fetched again instead of being part of the session archive.
 
