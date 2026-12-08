@@ -12,7 +12,7 @@
 		"companion": "node --env-file-if-exists=.env --experimental-strip-types src/companion/main.ts",
 		"check": "npm run check:browser-dom && tsc --noEmit -p tsconfig.json",
 		"check:browser-dom": "node scripts/check-browser-dom-access.mjs",
-		"test:unit": "node --conditions=source --experimental-strip-types --test test/system-prompt-date.test.ts test/conversation-cancel-server.test.ts",
+		"test:unit": "node --conditions=source --experimental-strip-types --test test/system-prompt-date.test.ts test/conversation-cancel-server.test.ts test/pc-companion-protocol.test.ts",
 		"test:companion": "node --conditions=source --experimental-strip-types --test test/companion-processes.test.ts test/companion-process-update-retry.test.ts",
 		"test:browser": "node --experimental-strip-types --test --test-concurrency=1 test/proactive-task-browser.test.ts test/proactive-monitoring-browser.test.ts test/recurring-task-browser.test.ts test/conversation-cancel-browser.test.ts",
 		"test:live": "node --experimental-strip-types --test test/live-acceptance.test.ts"

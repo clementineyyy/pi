@@ -105,6 +105,11 @@ async function handleRequest(
 	if (url.pathname.startsWith("/api/companion/")) {
 		if (!pcCommandBroker || !pcCompanionToken) return writeJson(response, 503, { error: "PC companion is not configured." });
 		if (!authorizedCompanion(request, pcCompanionToken)) return writeJson(response, 401, { error: "The PC companion is not authenticated." });
+		if (request.method === "GET" && url.pathname === "/api/companion/health") {
+			response.writeHead(204, { "Cache-Control": "no-store" });
+			response.end();
+			return;
+		}
 		if (request.method === "GET" && url.pathname === "/api/companion/commands/next") {
 			const command = await pcCommandBroker.next(20_000);
 			return writeJson(response, 200, command ?? null);

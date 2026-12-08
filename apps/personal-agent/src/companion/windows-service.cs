@@ -13,6 +13,8 @@ internal sealed class PiPersonalAgentCompanionService : ServiceBase
 	private Process child;
 	private string logPath;
 	private bool stopping;
+	private bool startupSmokeCheckAttempted;
+	private bool startupSmokeCheckPassed;
 
 	public PiPersonalAgentCompanionService()
 	{
@@ -53,12 +55,21 @@ internal sealed class PiPersonalAgentCompanionService : ServiceBase
 	{
 		lock (gate)
 		{
-			if (stopping || (child != null && !child.HasExited)) return;
+			if (stopping || (startupSmokeCheckAttempted && !startupSmokeCheckPassed) || (child != null && !child.HasExited)) return;
 			if (child != null) child.Dispose();
 			try
 			{
 				Dictionary<string, string> config = ReadConfig(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "pi-personal-agent", "companion.config"));
 				logPath = config["logPath"];
+				string smokeId = config["smokeId"];
+				startupSmokeCheckAttempted = true;
+				if (!RunPowerShellSmokeCheck(config["powerShellPath"]))
+				{
+					Log("SERVICE_CONTEXT_SMOKE " + smokeId + " FAIL");
+					return;
+				}
+				startupSmokeCheckPassed = true;
+				Log("SERVICE_CONTEXT_SMOKE " + smokeId + " PASS");
 				ProcessStartInfo start = new ProcessStartInfo();
 				start.FileName = config["nodePath"];
 				start.Arguments = "--experimental-strip-types " + Quote(config["entryPath"]);
@@ -86,6 +97,37 @@ internal sealed class PiPersonalAgentCompanionService : ServiceBase
 			{
 				Log(error.ToString());
 			}
+		}
+	}
+
+	private bool RunPowerShellSmokeCheck(string powerShellPath)
+	{
+		Process smoke = null;
+		try
+		{
+			ProcessStartInfo start = new ProcessStartInfo();
+			start.FileName = powerShellPath;
+			start.Arguments = "-NoLogo -NoProfile -NonInteractive -Command " + Quote("try { Get-Location | Out-Null; exit 0 } catch { exit 1 }");
+			start.UseShellExecute = false;
+			start.CreateNoWindow = true;
+			smoke = Process.Start(start);
+			if (smoke == null) return false;
+			if (!smoke.WaitForExit(20000))
+			{
+				try { smoke.Kill(); smoke.WaitForExit(5000); }
+				catch { }
+				return false;
+			}
+			return smoke.ExitCode == 0;
+		}
+		catch (Exception error)
+		{
+			Log("PowerShell service-context smoke check error: " + error.GetType().Name + ": " + error.Message);
+			return false;
+		}
+		finally
+		{
+			if (smoke != null) smoke.Dispose();
 		}
 	}
 

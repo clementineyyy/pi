@@ -30,6 +30,15 @@ test("authenticated companion receives a command once and returns its result", a
 	const unauthorized = await fetch(`${origin}/api/companion/commands/next`);
 	assert.equal(unauthorized.status, 401);
 	const headers = { Authorization: "Bearer test-companion-token" };
+	const missingHealthToken = await fetch(`${origin}/api/companion/health`);
+	assert.equal(missingHealthToken.status, 401);
+	const rejectedHealth = await fetch(`${origin}/api/companion/health`, {
+		headers: { Authorization: "Bearer wrong-token" },
+	});
+	assert.equal(rejectedHealth.status, 401);
+	const health = await fetch(`${origin}/api/companion/health`, { headers });
+	assert.equal(health.status, 204);
+	assert.equal(await health.text(), "");
 	const pickup = await fetch(`${origin}/api/companion/commands/next`, { headers });
 	assert.equal(pickup.status, 200);
 	assert.deepEqual(await pickup.json(), { commandId: "call-18-1", kind: "execute", command: "Get-Location" });

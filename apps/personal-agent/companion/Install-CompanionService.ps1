@@ -51,6 +51,33 @@ $tokenPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($tokenSecu
 try { $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenPointer) }
 finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tokenPointer) }
 if ($token.Length -lt 32) { throw "Use a companion token with at least 32 characters." }
+$healthUri = [uri]::new($CloudUrl, "/api/companion/health")
+$healthRequest = [Net.HttpWebRequest]::Create($healthUri)
+$healthRequest.Method = "GET"
+$healthRequest.Headers[[Net.HttpRequestHeader]::Authorization] = "Bearer $token"
+$healthRequest.Timeout = 10000
+$healthRequest.ReadWriteTimeout = 10000
+try {
+	$healthResponse = [Net.HttpWebResponse]$healthRequest.GetResponse()
+	try {
+		if ([int]$healthResponse.StatusCode -ne 204) {
+			throw "Companion authentication preflight failed (HTTP $([int]$healthResponse.StatusCode)). Check the CloudUrl and token configuration."
+		}
+	} finally { $healthResponse.Close() }
+} catch [Net.WebException] {
+	$statusCode = 0
+	if ($_.Exception.Response -is [Net.HttpWebResponse]) {
+		$statusCode = [int]$_.Exception.Response.StatusCode
+		$_.Exception.Response.Close()
+	}
+	if ($statusCode -eq 401 -or $statusCode -eq 403) {
+		throw "Companion authentication preflight was rejected (HTTP $statusCode). Verify that this token matches the cloud companion configuration."
+	}
+	if ($statusCode -ne 0) {
+		throw "Companion authentication preflight failed (HTTP $statusCode). Verify the CloudUrl and cloud service availability."
+	}
+	throw "Could not reach the companion authentication preflight endpoint. Verify the CloudUrl, network connection, and cloud service availability."
+}
 $credential = Get-Credential -UserName $identity.Name -Message "Enter the owner's administrator account for the boot service."
 if ($credential.UserName -ne $identity.Name) { throw "The service must run as the administrator account that launched this installer." }
 
@@ -78,6 +105,7 @@ Add-Type -Language CSharp -TypeDefinition $serviceSource -ReferencedAssemblies "
 function Encode-ConfigValue([string]$value) {
 	return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($value))
 }
+$smokeId = [guid]::NewGuid().ToString("N")
 $config = @(
 	"nodePath=$(Encode-ConfigValue $node.Source)",
 	"entryPath=$(Encode-ConfigValue (Join-Path $appDirectory "main.ts"))",
@@ -85,15 +113,34 @@ $config = @(
 	"powerShellPath=$(Encode-ConfigValue $powerShellPath)",
 	"token=$(Encode-ConfigValue $token)",
 	"statePath=$(Encode-ConfigValue $stateDirectory)",
-	"logPath=$(Encode-ConfigValue (Join-Path $installDirectory "companion.log"))"
+	"logPath=$(Encode-ConfigValue (Join-Path $installDirectory "companion.log"))",
+	"smokeId=$(Encode-ConfigValue $smokeId)"
 ) -join "`n"
 $configPath = Join-Path $installDirectory "companion.config"
 [IO.File]::WriteAllText($configPath, $config, [Text.UTF8Encoding]::new($false))
 New-Service -Name "PiPersonalAgentCompanion" -DisplayName "pi Personal Agent PC Companion" -Description "Runs cloud-authorized PowerShell commands for the owner." -BinaryPathName "`"$serviceExecutable`"" -Credential $credential -StartupType Automatic | Out-Null
 try {
 	Start-Service -Name "PiPersonalAgentCompanion"
+	$logPath = Join-Path $installDirectory "companion.log"
+	$passMarker = "SERVICE_CONTEXT_SMOKE $smokeId PASS"
+	$failMarker = "SERVICE_CONTEXT_SMOKE $smokeId FAIL"
+	$deadline = [DateTime]::UtcNow.AddSeconds(45)
+	$smokeResult = $null
+	do {
+		if (Test-Path -LiteralPath $logPath) {
+			$logContent = [IO.File]::ReadAllText($logPath)
+			if ($logContent.Contains($passMarker)) { $smokeResult = "PASS"; break }
+			if ($logContent.Contains($failMarker)) { $smokeResult = "FAIL"; break }
+		}
+		Start-Sleep -Milliseconds 500
+	} while ([DateTime]::UtcNow -lt $deadline)
+	if ($smokeResult -ne "PASS") {
+		throw $(if ($smokeResult -eq "FAIL") { "The service-context PowerShell smoke check failed; inspect companion.log for details." } else { "Timed out waiting for the service-context PowerShell smoke check; inspect companion.log and verify the service account can launch PowerShell 7." })
+	}
 } catch {
-	sc.exe delete "PiPersonalAgentCompanion" | Out-Null
-	throw
+	$startError = $_.Exception.Message
+	Stop-Service -Name "PiPersonalAgentCompanion" -Force -ErrorAction SilentlyContinue
+	& sc.exe delete "PiPersonalAgentCompanion" | Out-Null
+	throw "Companion service installation failed: $startError The newly created service was stopped and removed."
 }
 Write-Output "Installed and started PiPersonalAgentCompanion as $serviceUser. It starts automatically before interactive sign-in."
