@@ -2,11 +2,14 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
+import { buildCatalog } from "../catalog/build.ts";
+import fireworks from "../catalog/providers/fireworks.ts";
 import { stream as streamAnthropic } from "../src/api/anthropic-messages.ts";
 import { getModel, normalizeContext, streamSimple } from "../src/compat.ts";
 import { findEnvKeys, getEnvApiKey } from "../src/env-api-keys.ts";
 import { getSupportedThinkingLevels } from "../src/models.ts";
 import type { Context, Model, Tool } from "../src/types.ts";
+import { catalogSources, modelsDevChatModel, modelsDevProvider } from "./provider-catalog-fixtures.ts";
 
 const originalFireworksApiKey = process.env.FIREWORKS_API_KEY;
 
@@ -66,8 +69,25 @@ describe("Fireworks models", () => {
 	);
 
 	it("routes Kimi K3 through the OpenAI-compatible API with native effort controls", async () => {
-		const base = getModel("fireworks", "accounts/fireworks/models/kimi-k3");
-		const fast = getModel("fireworks", "accounts/fireworks/routers/kimi-k3-fast");
+		const catalog = buildCatalog(
+			[fireworks],
+			catalogSources(
+				modelsDevProvider("fireworks-ai", [
+					modelsDevChatModel("accounts/fireworks/models/kimi-k3", {
+						reasoning: true,
+						effort: ["low", "high", "max"],
+					}),
+					modelsDevChatModel("accounts/fireworks/routers/kimi-k3-fast", {
+						reasoning: true,
+						effort: ["low", "high", "max"],
+					}),
+				]),
+			),
+			false,
+		).fireworks.chat;
+		const base = catalog.find((model) => model.id === "accounts/fireworks/models/kimi-k3");
+		const fast = catalog.find((model) => model.id === "accounts/fireworks/routers/kimi-k3-fast");
+		if (!base || !fast) throw new Error("Missing Kimi K3 catalog fixtures");
 		const compat = {
 			supportsStore: false,
 			supportsDeveloperRole: false,

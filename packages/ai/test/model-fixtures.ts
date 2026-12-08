@@ -27,6 +27,8 @@ const MODEL_APIS = {
 	"together/deepseek-ai/DeepSeek-V4-Pro-0813": "openai-completions",
 	"zai-coding-cn/glm-4.6v": "openai-completions",
 	"zai-coding-cn/glm-5.3-highspeed": "openai-completions",
+	"azure/deepseek-v4-pro": "openai-completions",
+	"azure/gpt-4o-mini": "azure-openai-responses",
 	"openai/gpt-oss-120b": "openai-completions",
 	"openai/gpt-5": "openai-completions",
 	"together/moonshotai/Kimi-K3": "openai-completions",
@@ -115,6 +117,20 @@ export function modelFixture<TKey extends FixtureKey>(key: TKey): Model<FixtureA
 				supportsStrictMode: true,
 				supportsLongCacheRetention: false,
 			},
+		} as Model<FixtureApi<TKey>>;
+	}
+	if (key === "azure/deepseek-v4-pro") {
+		return {
+			...model,
+			compat: {
+				supportsDeveloperRole: false,
+				supportsMidConvoSystemMessages: true,
+				requiresReasoningContentOnAssistantMessages: true,
+				supportsLongCacheRetention: false,
+				thinkingFormat: "openai",
+				supportsReasoningEffort: true,
+			},
+			thinkingLevelMap: { minimal: null, low: "low", medium: "medium", high: "high", xhigh: null, max: null },
 		} as Model<FixtureApi<TKey>>;
 	}
 	return model as Model<FixtureApi<TKey>>;

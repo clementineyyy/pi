@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { getModel } from "../src/compat.ts";
+import { buildCatalog } from "../catalog/build.ts";
+import together from "../catalog/providers/together.ts";
 import { findEnvKeys, getEnvApiKey } from "../src/env-api-keys.ts";
+import { catalogSources, modelsDevChatModel, modelsDevProvider } from "./provider-catalog-fixtures.ts";
 
 const originalTogetherApiKey = process.env.TOGETHER_API_KEY;
 
@@ -14,7 +16,23 @@ afterEach(() => {
 
 describe("Together models", () => {
 	it("registers the current Kimi K3 model via OpenAI-compatible Chat Completions API", () => {
-		const model = getModel("together", "moonshotai/Kimi-K3");
+		const catalog = buildCatalog(
+			[together],
+			catalogSources(
+				modelsDevProvider("togetherai", [
+					modelsDevChatModel("moonshotai/Kimi-K3", {
+						input: ["text", "image"],
+						reasoning: true,
+						effort: ["low", "medium", "high"],
+						contextWindow: 1048576,
+						maxTokens: 1048576,
+						cost: { input: 3, output: 15, cacheRead: 0.3 },
+					}),
+				]),
+			),
+			false,
+		).together.chat;
+		const model = catalog[0];
 
 		expect(model).toBeDefined();
 		expect(model.api).toBe("openai-completions");
@@ -43,8 +61,19 @@ describe("Together models", () => {
 	});
 
 	it("marks reasoning controls unsupported by current Together models", () => {
+		const catalog = buildCatalog(
+			[together],
+			catalogSources(
+				modelsDevProvider("togetherai", [
+					modelsDevChatModel("moonshotai/Kimi-K3", { reasoning: true }),
+					modelsDevChatModel("deepseek-ai/DeepSeek-V4.1-Flash-1017", { reasoning: true }),
+				]),
+			),
+			false,
+		).together.chat;
 		for (const id of ["moonshotai/Kimi-K3", "deepseek-ai/DeepSeek-V4.1-Flash-1017"] as const) {
-			const model = getModel("together", id);
+			const model = catalog.find((candidate) => candidate.id === id);
+			if (!model) throw new Error(`Missing model fixture: ${id}`);
 			expect(model.thinkingLevelMap).toEqual({ minimal: null, low: null, medium: null });
 			expect(model.compat).toMatchObject({ supportsReasoningEffort: false, thinkingFormat: "together" });
 		}

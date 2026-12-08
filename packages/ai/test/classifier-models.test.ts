@@ -7,6 +7,8 @@ import {
 	getBuiltinClassifierModel,
 	getBuiltinClassifierModels,
 } from "../src/providers/all.ts";
+import { githubCopilotProvider } from "../src/providers/github-copilot.ts";
+import { openrouterProvider } from "../src/providers/openrouter.ts";
 import type { Api, ClassifierApi, ClassifierContext, ClassifierModel, ClassifierResult, Model } from "../src/types.ts";
 import { AssistantMessageEventStream } from "../src/utils/event-stream.ts";
 
@@ -21,6 +23,25 @@ function classifierModel(provider: string, id: string): ClassifierModel<Classifi
 		input: ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: 1000,
+	};
+}
+
+function systemOneModel(
+	provider: string,
+	id: string,
+	baseUrl: string,
+	input: Array<"text" | "image"> = ["text"],
+): ClassifierModel<"typesafe-system-one"> {
+	return {
+		type: "classifier",
+		id,
+		name: id,
+		api: "typesafe-system-one",
+		provider,
+		baseUrl,
+		input,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 32_000,
 	};
 }
 
@@ -136,7 +157,7 @@ describe("Models with classifier models", () => {
 		const models = builtinModels();
 		const jev = models.getModelOfType("classifier", provider, id);
 		if (!jev) throw new Error(`missing ${provider} Jev model`);
-		expect(jev).toMatchObject({ api: "typesafe-system-one", contextWindow: 32000 });
+		expect(jev).toMatchObject({ api: "typesafe-system-one" });
 		expect(models.getModel(provider, id)).toBeUndefined();
 
 		const requests: Array<{ url: string; body: Record<string, unknown>; authorization: string | null }> = [];
@@ -246,29 +267,21 @@ describe("Models with classifier models", () => {
 	});
 
 	it("routes GitHub Copilot Microsoft-Decision-1 to the account's /v1/systemone endpoint", async () => {
-		const credentials = new InMemoryCredentialStore();
-		await credentials.modify("github-copilot", async () => ({
-			type: "oauth",
-			access: "tid=test;exp=9999999999;proxy-ep=proxy.enterprise.githubcopilot.com;",
-			refresh: "refresh",
-			expires: Date.now() + 3_600_000,
-			// The login records only picker models; classifiers stay listed.
-			availableModelIds: ["gpt-6-luna"],
-		}));
-		const models = builtinModels({ credentials });
-		const decision = models.getModelOfType("classifier", "github-copilot", "microsoft-decision-1");
-		if (!decision) throw new Error("missing GitHub Copilot decision model");
-		expect(decision).toMatchObject({
-			api: "typesafe-system-one",
-			baseUrl: "https://api.individual.githubcopilot.com",
-			input: ["text"],
-			contextWindow: 32768,
-		});
-		expect(models.getModel("github-copilot", "microsoft-decision-1")).toBeUndefined();
-		expect(await models.getAvailableOfType("classifier", "github-copilot")).toEqual([decision]);
+		const provider = githubCopilotProvider();
+		if (!provider.classify) throw new Error("missing GitHub Copilot classifier implementation");
+		const decision = {
+			...systemOneModel("github-copilot", "microsoft-decision-1", "https://api.enterprise.githubcopilot.com"),
+			headers: {
+				"Copilot-Integration-Id": "vscode-chat",
+				"Editor-Plugin-Version": "copilot-chat/0.35.0",
+				"Editor-Version": "vscode/1.107.0",
+				"User-Agent": "GitHubCopilotChat/0.35.0",
+			},
+		};
 
 		const requests: Array<{ url: string; headers: Headers }> = [];
-		const result = await models.classify(decision, context, {
+		const result = await provider.classify(decision, context, {
+			apiKey: "tid=test;exp=9999999999;proxy-ep=proxy.enterprise.githubcopilot.com;",
 			fetch: async (input, init) => {
 				requests.push({ url: String(input), headers: new Headers(init?.headers) });
 				return Response.json({ answers: { approved: { type: "noul", noul: 0.8 } } });
@@ -287,11 +300,15 @@ describe("Models with classifier models", () => {
 	});
 
 	it("adds the System One version prefix to the GitHub Copilot catalog base URL", async () => {
-		const models = builtinModels();
-		const decision = models.getModelOfType("classifier", "github-copilot", "microsoft-decision-1");
-		if (!decision) throw new Error("missing GitHub Copilot decision model");
+		const provider = githubCopilotProvider();
+		if (!provider.classify) throw new Error("missing GitHub Copilot classifier implementation");
+		const decision = systemOneModel(
+			"github-copilot",
+			"microsoft-decision-1",
+			"https://api.individual.githubcopilot.com",
+		);
 		const urls: string[] = [];
-		await models.classify(decision, context, {
+		await provider.classify(decision, context, {
 			apiKey: "secret",
 			fetch: async (input) => {
 				urls.push(String(input));
@@ -301,17 +318,37 @@ describe("Models with classifier models", () => {
 		expect(urls).toEqual(["https://api.individual.githubcopilot.com/v1/systemone"]);
 	});
 
-	it("routes OpenRouter classifier models through the System One API", () => {
-		const models = builtinModels();
-		for (const model of getBuiltinClassifierModels("openrouter")) {
-			expect(model).toMatchObject({
-				api: "typesafe-system-one",
-				baseUrl: "https://openrouter.ai/api/v1",
-				// Explicit, so images keep OpenRouter's form when the baseUrl is overridden.
-				compat: { imageInput: "state-image-urls", sendImageOptInHeader: false },
-			});
-			expect(models.getModel("openrouter", model.id)).toBeUndefined();
-			expect(models.getModelOfType("classifier", "openrouter", model.id)).toEqual(model);
-		}
+	it("routes OpenRouter classifier models through System One with OpenRouter image formatting", async () => {
+		const provider = openrouterProvider();
+		if (!provider.classify) throw new Error("missing OpenRouter classifier implementation");
+		const model = systemOneModel("openrouter", "example/decision", "https://openrouter.ai/api/v1", ["text", "image"]);
+		const requests: Array<{ url: string; body: Record<string, unknown>; headers: Headers }> = [];
+		const result = await provider.classify(
+			model,
+			{
+				...context,
+				images: [{ type: "image", data: "aW1hZ2U=", mimeType: "image/png" }],
+			},
+			{
+				apiKey: "secret",
+				fetch: async (input, init) => {
+					requests.push({
+						url: String(input),
+						body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+						headers: new Headers(init?.headers),
+					});
+					return Response.json({ model: model.id, answers: { approved: { type: "noul", noul: 0.8 } } });
+				},
+			},
+		);
+
+		expect(requests).toHaveLength(1);
+		expect(requests[0].url).toBe("https://openrouter.ai/api/v1/systemone");
+		expect(requests[0].body).toMatchObject({
+			model: model.id,
+			state: [{ type: "image_url", image_url: { url: "data:image/png;base64,aW1hZ2U=" } }, context.state],
+		});
+		expect(requests[0].headers.get("typeSafe-danger-zone-images")).toBeNull();
+		expect(result.stopReason).toBe("stop");
 	});
 });

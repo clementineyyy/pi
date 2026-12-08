@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { AuthContext } from "../src/auth/types.ts";
-import { getModels as getCompatModels } from "../src/compat.ts";
 import {
 	type CreateProviderOptions,
 	createModels,
@@ -11,14 +10,6 @@ import {
 	type Provider,
 } from "../src/models.ts";
 import { InMemoryModelsStore } from "../src/models-store.ts";
-import {
-	builtinModels,
-	getAllBuiltinModels,
-	getBuiltinClassifierModels,
-	getBuiltinImageModel,
-	getBuiltinImageModels,
-	getBuiltinModels,
-} from "../src/providers/all.ts";
 import type {
 	AnyModel,
 	Api,
@@ -371,40 +362,38 @@ describe("Models with image models", () => {
 		expect(stored?.models.map((model) => model.id)).toEqual(["listed", "chat"]);
 	});
 
-	it("keeps existing built-in and compat model reads chat-only", () => {
-		const chat = getBuiltinModels("openrouter");
-		const images = getBuiltinImageModels("openrouter");
-		const all = getAllBuiltinModels("openrouter");
-		const compat = getCompatModels("openrouter");
+	it("keeps chat and image reads separate when the model id is shared", () => {
+		const chat = chatModel("openrouter", "shared");
+		const image = imageModel("openrouter", "shared");
+		const provider = testProvider({ id: "openrouter", models: [chat, image] });
+		const models = createModels();
+		models.setProvider(provider);
 
-		expect(chat.every((model) => isModelType(model, "chat"))).toBe(true);
-		expect(images.every((model) => isModelType(model, "image"))).toBe(true);
-		expect(all.some((model) => isModelType(model, "image"))).toBe(true);
-		expect(compat).toEqual(chat);
-		expect(chat.every((model) => model.contextWindow > 0)).toBe(true);
-		expect(chat.length + images.length + getBuiltinClassifierModels("openrouter").length).toBe(all.length);
-		expect(getBuiltinImageModel("openrouter", "black-forest-labs/flux.2-pro").type).toBe("image");
+		expect(provider.getModels()).toEqual([chat]);
+		expect(models.getModel("openrouter", "shared")).toEqual(chat);
+		expect(models.getModelOfType("image", "openrouter", "shared")).toEqual(image);
+		expect(provider.getAllModels?.()).toEqual([chat, image]);
+		expect(models.getModelsOfType("image")).toEqual([image]);
 	});
 
-	it("builtinModels exposes OpenRouter image models under the openrouter provider", async () => {
-		const models = builtinModels({ authContext: fakeAuthContext({ OPENROUTER_API_KEY: "or-key" }) });
-		const provider = models.getProvider("openrouter")!;
+	it("exposes image models under their provider without adding them to chat models", async () => {
+		const chat = chatModel("openrouter", "shared");
+		const image = imageModel("openrouter", "shared");
+		const provider = testProvider({
+			id: "openrouter",
+			models: [chat, image],
+			envVar: "OPENROUTER_API_KEY",
+		});
+		const models = createModels({ authContext: fakeAuthContext({ OPENROUTER_API_KEY: "or-key" }) });
+		models.setProvider(provider);
 		const images = models.getModelsOfType("image", "openrouter");
-		expect(images.length).toBeGreaterThan(0);
+		expect(images).toEqual([image]);
 		expect(provider.getModels().every((model) => isModelType(model, "chat"))).toBe(true);
 		expect(provider.getAllModels?.().some((model) => isModelType(model, "image"))).toBe(true);
-		expect(images.every((m) => m.type === "image" && m.api === "openrouter-images")).toBe(true);
+		expect(images.every((m) => m.type === "image" && m.api === "test-images")).toBe(true);
 		expect(models.getModelsOfType("image").every((m) => m.provider === "openrouter")).toBe(true);
-
-		// One upstream id can expose separate chat and image operations.
-		const chat = models.getModel("openrouter", "google/gemini-3-pro-image");
-		const image = models.getModelOfType("image", "openrouter", "google/gemini-3-pro-image");
-		expect(chat?.api).toBe("openai-completions");
-		expect(image?.api).toBe("openrouter-images");
-
-		// One credential covers both.
-		expect((await models.getAuth(images[0]))?.auth.apiKey).toBe("or-key");
-		expect((await models.getAuth(chat!))?.auth.apiKey).toBe("or-key");
+		expect((await models.getAuth(image))?.auth.apiKey).toBe("or-key");
+		expect((await models.getAuth(chat))?.auth.apiKey).toBe("or-key");
 		expect(provider.generateImages).toBeDefined();
 	});
 });

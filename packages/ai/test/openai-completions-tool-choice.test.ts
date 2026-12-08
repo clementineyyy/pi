@@ -1,5 +1,13 @@
 import { Type } from "typebox";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { buildCatalog } from "../catalog/build.ts";
+import openrouterCatalog from "../catalog/providers/openrouter.ts";
+import qwenTokenPlanCatalog from "../catalog/providers/qwen-token-plan.ts";
+import qwenTokenPlanCnCatalog from "../catalog/providers/qwen-token-plan-cn.ts";
+import qwenTokenPlanIndividualCatalog from "../catalog/providers/qwen-token-plan-individual.ts";
+import qwenTokenPlanIndividualCnCatalog from "../catalog/providers/qwen-token-plan-individual-cn.ts";
+import type { CatalogSources } from "../catalog/sources/index.ts";
+import type { ModelsDevV2Model } from "../catalog/sources/models-dev.ts";
 import { convertMessages } from "../src/api/openai-completions.ts";
 import { getModel, normalizeContext, stream, streamSimple } from "../src/compat.ts";
 import type { AssistantMessage, Model, SimpleStreamOptions, Tool, ToolResultMessage } from "../src/types.ts";
@@ -262,8 +270,13 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("preserves strict tools for capable built-in Chat Completions models", async () => {
-		const model = getModel("groq", "openai/gpt-oss-20b")!;
-		expect(model.compat?.supportsStrictMode).toBe(true);
+		const model: Model<"openai-completions"> = {
+			...localOpenAICompletionsModel,
+			id: "openai/gpt-oss-20b",
+			name: "GPT OSS 20B",
+			provider: "groq",
+			compat: { supportsStrictMode: true },
+		};
 		const tool: Tool = {
 			name: "ping",
 			description: "Ping tool",
@@ -1225,11 +1238,37 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("stores OpenRouter Kimi K2.6 reasoning replay compat in built-in metadata", () => {
-		// `:free` variant delisted from the OpenRouter API; the generator override
-		// matches any `moonshotai/kimi-k2.6*` variant that is listed.
-		const model = getModel("openrouter", "moonshotai/kimi-k2.6")!;
-		expect(model.compat?.supportsDeveloperRole).toBe(false);
-		expect(model.compat?.requiresReasoningContentOnAssistantMessages).toBe(true);
+		const sources: CatalogSources = {
+			modelsDev: {},
+			modelsDevDecisions: {},
+			openRouter: {
+				chat: [
+					{
+						type: "chat",
+						id: "moonshotai/kimi-k2.6",
+						name: "Kimi K2.6",
+						api: "openai-completions",
+						provider: "openrouter",
+						baseUrl: "https://openrouter.ai/api/v1",
+						reasoning: true,
+						input: ["text"],
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+						contextWindow: 128000,
+						maxTokens: 8192,
+					},
+				],
+				images: [],
+				classifiers: [],
+			},
+			aiGateway: { chat: [], classifiers: [] },
+			nvidiaModelIds: new Map(),
+			radius: [],
+		};
+		const [model] = buildCatalog([openrouterCatalog], sources, false).openrouter.chat;
+		expect(model?.compat).toMatchObject({
+			supportsDeveloperRole: false,
+			requiresReasoningContentOnAssistantMessages: true,
+		});
 	});
 
 	it("stores Xiaomi MiMo reasoning replay compat in built-in metadata", () => {
@@ -1252,12 +1291,45 @@ describe("openai-completions tool_choice", () => {
 			"qwen-token-plan-individual-cn",
 		] as const;
 
+		const sourceModel: ModelsDevV2Model = {
+			id: "qwen3.7-max",
+			type: "chat",
+			name: "Qwen3.7 Max",
+			modalities: { input: ["text"], output: ["text"] },
+			capabilities: { tools: { supported: true }, reasoning: { supported: true } },
+			api: { "openai-completions": { base_url: "https://api.example.test/v1" } },
+		};
+		const sources: CatalogSources = {
+			modelsDev: {
+				"alibaba-token-plan": { models: { "qwen3.7-max": sourceModel } },
+				"alibaba-token-plan-cn": { models: { "qwen3.7-max": sourceModel } },
+			},
+			modelsDevDecisions: {},
+			openRouter: { chat: [], images: [], classifiers: [] },
+			aiGateway: { chat: [], classifiers: [] },
+			nvidiaModelIds: new Map(),
+			radius: [],
+		};
+		const catalogs = buildCatalog(
+			[
+				qwenTokenPlanCatalog,
+				qwenTokenPlanCnCatalog,
+				qwenTokenPlanIndividualCatalog,
+				qwenTokenPlanIndividualCnCatalog,
+			],
+			sources,
+			false,
+		);
 		for (const provider of providers) {
-			const model = getModel(provider, "qwen3.7-max")!;
-			expect(model.compat?.thinkingFormat).toBe("qwen");
-			expect(model.compat?.requiresReasoningContentOnAssistantMessages).toBeUndefined();
-			expect(model.compat?.supportsDeveloperRole).toBe(false);
-			expect(model.compat?.supportsStore).toBe(false);
+			const model = catalogs[provider]?.chat[0];
+			if (!model) throw new Error(`Missing fixture model for ${provider}`);
+			if (model.api !== "openai-completions") throw new Error(`Unexpected API for ${provider}: ${model.api}`);
+			expect(model.compat).toMatchObject({
+				thinkingFormat: "qwen",
+				supportsDeveloperRole: false,
+				supportsStore: false,
+			});
+			expect(model.compat).not.toHaveProperty("requiresReasoningContentOnAssistantMessages");
 		}
 	});
 

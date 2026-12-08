@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { getModels, streamSimple } from "../src/compat.ts";
+import { streamSimple } from "../src/compat.ts";
 import { findEnvKeys, getEnvApiKey } from "../src/env-api-keys.ts";
 import { createModels } from "../src/models.ts";
 import { qwenTokenPlanProvider } from "../src/providers/qwen-token-plan.ts";
 import { qwenTokenPlanCnProvider } from "../src/providers/qwen-token-plan-cn.ts";
 import { qwenTokenPlanIndividualProvider } from "../src/providers/qwen-token-plan-individual.ts";
 import { qwenTokenPlanIndividualCnProvider } from "../src/providers/qwen-token-plan-individual-cn.ts";
+import type { Model } from "../src/types.ts";
 
 vi.mock("openai", () => {
 	class FakeOpenAI {
@@ -136,6 +137,74 @@ const QWEN_REASONING_EFFORT_MODEL_CASES: QwenTokenPlanModelCase[] = [
 const QWEN38_MODEL_CASES: QwenTokenPlanModelCase[] = (
 	["qwen-token-plan", "qwen-token-plan-cn", "qwen-token-plan-individual", "qwen-token-plan-individual-cn"] as const
 ).flatMap((provider) => QWEN38_MODELS.map((modelId) => ({ provider, modelId })));
+
+const TEAM_MODEL_IDS = TEXT_MODELS;
+const QWEN_REASONING_EFFORT_MODEL_IDS = new Set<string>(QWEN_REASONING_EFFORT_MODELS);
+const QWEN38_MODEL_ID_SET = new Set<string>(QWEN38_MODELS);
+
+const REASONING_LEVELS = {
+	minimal: null,
+	low: null,
+	medium: null,
+	high: "high",
+	xhigh: null,
+	max: "max",
+} as const;
+const QWEN38_REASONING_LEVELS = {
+	minimal: null,
+	low: "low",
+	medium: "medium",
+	high: null,
+	xhigh: "xhigh",
+	max: null,
+} as const;
+
+const QWEN_TEST_MODELS = {
+	"qwen-token-plan": makeModels("qwen-token-plan", TEAM_MODEL_IDS),
+	"qwen-token-plan-cn": makeModels("qwen-token-plan-cn", TEAM_MODEL_IDS),
+	"qwen-token-plan-individual": makeModels("qwen-token-plan-individual", INDIVIDUAL_TEXT_MODELS),
+	"qwen-token-plan-individual-cn": makeModels("qwen-token-plan-individual-cn", INDIVIDUAL_TEXT_MODELS),
+};
+
+function makeModels(provider: QwenTokenPlanProvider, modelIds: readonly string[]): Model<"openai-completions">[] {
+	return modelIds.map((id) => {
+		const supportsReasoningEffort =
+			QWEN_REASONING_EFFORT_MODEL_IDS.has(id) ||
+			id === "deepseek-v4-flash-0731" ||
+			id === "deepseek-v4-pro-0813" ||
+			id === "glm-5.3" ||
+			QWEN38_MODEL_ID_SET.has(id);
+		const thinkingLevelMap = QWEN38_MODEL_ID_SET.has(id)
+			? QWEN38_REASONING_LEVELS
+			: supportsReasoningEffort
+				? id === "glm-5.3"
+					? { ...REASONING_LEVELS, low: "low" as const }
+					: REASONING_LEVELS
+				: undefined;
+		return {
+			id,
+			name: id,
+			api: "openai-completions",
+			provider,
+			baseUrl: "https://qwen.example.test/v1",
+			reasoning: true,
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 100_000,
+			maxTokens: 16_000,
+			compat: {
+				thinkingFormat: "qwen",
+				supportsStore: false,
+				supportsReasoningEffort,
+			},
+			...(thinkingLevelMap ? { thinkingLevelMap } : {}),
+		};
+	});
+}
+
+function getModels(provider: QwenTokenPlanProvider): Model<"openai-completions">[] {
+	return QWEN_TEST_MODELS[provider];
+}
 
 describe("Qwen Token Plan models", () => {
 	// #9021
