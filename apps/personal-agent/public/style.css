@@ -257,7 +257,7 @@ a { color: inherit; }
 .tool-use strong { font-size: 10px; font-weight: 600; }
 .tool-use small { color: #92949a; font-size: 9px; }
 .assistant-progress { margin: 5px 0 10px; border-top: 1px solid #eeeeef; color: #777980; font-size: 12px; }
-.assistant-progress summary { display: flex; min-height: 42px; align-items: center; gap: 9px; overflow: hidden; cursor: pointer; list-style: none; }
+.assistant-progress summary { display: flex; min-height: 42px; align-items: center; gap: 9px; overflow: hidden; padding-right: 12px; cursor: pointer; list-style: none; }
 .assistant-progress summary::-webkit-details-marker { display: none; }
 .assistant-progress summary::after { width: 8px; height: 8px; flex: 0 0 auto; margin-left: auto; border-right: 1.5px solid #85868d; border-bottom: 1.5px solid #85868d; content: ""; transform: rotate(45deg) translateY(-2px); transition: transform .16s ease; }
 .assistant-progress[open] summary::after { transform: rotate(225deg) translate(-2px, -1px); }
