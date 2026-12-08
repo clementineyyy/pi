@@ -9,12 +9,13 @@ if (process.platform !== "win32") throw new Error("The PC companion runs on Wind
 
 const cloudUrl = requiredEnvironment("AGENT_PC_COMPANION_URL");
 const companionToken = requiredEnvironment("AGENT_PC_COMPANION_TOKEN");
+const powerShellPath = requiredEnvironment("AGENT_PC_COMPANION_POWERSHELL_PATH");
 const endpoint = new URL(cloudUrl);
 if (endpoint.protocol !== "https:" && !isLoopback(endpoint.hostname))
 	throw new Error("AGENT_PC_COMPANION_URL must use HTTPS outside localhost.");
 const stateDirectory = process.env.AGENT_PC_COMPANION_STATE?.trim() || join(process.env.ProgramData || "C:\\ProgramData", "pi-personal-agent");
 await mkdir(stateDirectory, { recursive: true });
-const processManager = await openPcProcessManager(join(stateDirectory, "commands.json"), reportProcessUpdate);
+const processManager = await openPcProcessManager(join(stateDirectory, "commands.json"), reportProcessUpdate, powerShellPath);
 const shutdown = new AbortController();
 const activeCommands = new Set<Promise<void>>();
 process.once("SIGINT", () => shutdown.abort());
@@ -48,11 +49,23 @@ process.once("SIGTERM", () => shutdown.abort());
 }
 
 async function handleCommand(command: PcCommand): Promise<void> {
+	let result: PcCommandResult;
 	try {
-		const result = await processManager.handle(command);
+		result = await processManager.handle(command);
+	} catch (error) {
+		const message = errorText(error);
+		console.error("PC command handling failed:", command.kind, command.commandId, message);
+		result = {
+			state: "unknown",
+			...("processId" in command ? { processId: command.processId } : {}),
+			stdout: "",
+			stderr: message,
+		};
+	}
+	try {
 		await reportCommandResult(command.commandId, result);
 	} catch (error) {
-		console.error("PC command handling failed:", errorText(error));
+		console.error("PC command result delivery failed:", command.kind, command.commandId, errorText(error));
 	}
 }
 

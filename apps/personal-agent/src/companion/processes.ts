@@ -47,6 +47,7 @@ type Journal = {
 export async function openPcProcessManager(
 	journalPath: string,
 	onProcessUpdate: (result: PcCommandResult) => void | Promise<void>,
+	powerShellPath = "pwsh.exe",
 ): Promise<PcProcessManager> {
 	const path = resolve(journalPath);
 	await mkdir(dirname(path), { recursive: true });
@@ -67,7 +68,7 @@ export async function openPcProcessManager(
 		if (globalThis.process.platform === "win32" && saved.pid !== undefined) await killProcessTree(saved.pid).catch(() => {});
 	}
 	for (const command of Object.values(journal.commands)) if (!command.deliverable) command.deliverable = true;
-	const manager = new PcProcessManager(path, journal, onProcessUpdate);
+	const manager = new PcProcessManager(path, journal, onProcessUpdate, powerShellPath);
 	await manager.save();
 	return manager;
 }
@@ -83,12 +84,14 @@ export class PcProcessManager {
 	private readonly processUpdateFlights = new Map<string, Promise<void>>();
 	private readonly progressTimers = new Map<string, NodeJS.Timeout>();
 	private readonly onProcessUpdate: (result: PcCommandResult) => void | Promise<void>;
+	private readonly powerShellPath: string;
 	private saveTail: Promise<void> = Promise.resolve();
 
-	constructor(journalPath: string, journal: Journal, onProcessUpdate: (result: PcCommandResult) => void | Promise<void>) {
+	constructor(journalPath: string, journal: Journal, onProcessUpdate: (result: PcCommandResult) => void | Promise<void>, powerShellPath: string) {
 		this.journalPath = journalPath;
 		this.journal = journal;
 		this.onProcessUpdate = onProcessUpdate;
+		this.powerShellPath = powerShellPath;
 		for (const record of Object.values(journal.processes)) {
 			if (record.updatePending) this.pendingProcessUpdates.set(record.processId, resultFor(record, 0, 0));
 		}
@@ -175,7 +178,7 @@ export class PcProcessManager {
 
 		let child: ChildProcessWithoutNullStreams;
 		try {
-			child = spawn("pwsh.exe", ["-NoLogo", "-NoProfile", "-Command", command.command], {
+			child = spawn(this.powerShellPath, ["-NoLogo", "-NoProfile", "-Command", command.command], {
 				...(command.cwd === undefined ? {} : { cwd: command.cwd }),
 				windowsHide: true,
 				stdio: "pipe",

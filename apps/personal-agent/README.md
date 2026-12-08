@@ -128,8 +128,9 @@ system-disk loss still requires a separately retained ECS disk snapshot or an of
 
 ## Windows PC companion
 
-The companion requires Windows, Node.js 22.19 or newer, PowerShell 7 (`pwsh.exe`), and the same `AGENT_PC_COMPANION_TOKEN`
-configured on the cloud service. PowerShell commands run as the Windows account used by the companion service. Cloud
+The companion requires Windows, Node.js 22.19 or newer, PowerShell 7, and the same `AGENT_PC_COMPANION_TOKEN`
+configured on the cloud service. The installer stores the selected PowerShell executable's absolute path so the service
+does not depend on its `PATH`. PowerShell commands run as the Windows account used by the companion service. Cloud
 approval is the execution gate; the companion never decides whether a command is safe.
 
 On the PC, open **Windows PowerShell 5.1 as Administrator** from the owner's administrator account and install the
@@ -144,7 +145,8 @@ The installer prompts for the bearer token and service account password, copies 
 starts an automatic Windows service. It connects before interactive sign-in and resumes polling after network loss. The
 local command journal survives service and Windows restarts; interrupted process outcomes are reported as `unknown`.
 
-For foreground development, set `AGENT_PC_COMPANION_URL`, `AGENT_PC_COMPANION_TOKEN`, and optionally
-`AGENT_PC_COMPANION_STATE`, then run `npm run companion --workspace=pi-personal-agent`. Remove the service from an
+For foreground development, set `AGENT_PC_COMPANION_URL`, `AGENT_PC_COMPANION_TOKEN`, and the absolute executable path
+in `AGENT_PC_COMPANION_POWERSHELL_PATH`; `AGENT_PC_COMPANION_STATE` is optional. Then run
+`npm run companion --workspace=pi-personal-agent`. Remove the service from an
 elevated Windows PowerShell 5.1 session with `.\Uninstall-CompanionService.ps1`. Uninstalling keeps its local
 configuration and command journal for recovery or manual removal.

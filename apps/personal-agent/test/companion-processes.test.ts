@@ -1,6 +1,7 @@
 // Windows PowerShell 7 process behavior for the PC companion (issue #18).
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,6 +71,28 @@ test("a failed process start releases the next PowerShell command", { skip: proc
 	assert.equal(failed.state, "not_started");
 	const next = await manager.handle({ commandId: "powershell-after-start-failure", kind: "execute", command: "Get-Location" });
 	const completed = await waitUntilExited(manager, next, "powershell-after-start-failure-wait");
+	assert.equal(completed.state, "exited");
+	assert.equal(completed.exitCode, 0);
+});
+
+test("the configured PowerShell executable is used and its launch error is returned", { skip: process.platform !== "win32", timeout: 15_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-pc-process-configured-executable-"));
+	const executable = join(directory, "missing-pwsh.exe");
+	const failedManager = await openPcProcessManager(join(directory, "failed-commands.json"), () => {}, executable);
+	const availableExecutable = execFileSync("where.exe", ["pwsh.exe"], { encoding: "utf8" }).trim().split(/\r?\n/u)[0]!;
+	const successfulManager = await openPcProcessManager(join(directory, "successful-commands.json"), () => {}, availableExecutable);
+	t.after(async () => {
+		await failedManager.close();
+		await successfulManager.close();
+		await rm(directory, { recursive: true, force: true });
+	});
+
+	const failed = await failedManager.handle({ commandId: "powershell-configured-executable-missing", kind: "execute", command: "Get-Location" });
+	assert.equal(failed.state, "not_started");
+	assert.ok(failed.stderr.includes(executable), failed.stderr);
+
+	const started = await successfulManager.handle({ commandId: "powershell-configured-executable-existing", kind: "execute", command: "Get-Location" });
+	const completed = await waitUntilExited(successfulManager, started, "powershell-configured-executable-existing-wait");
 	assert.equal(completed.state, "exited");
 	assert.equal(completed.exitCode, 0);
 });

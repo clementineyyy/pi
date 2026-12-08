@@ -70,6 +70,7 @@ internal sealed class PiPersonalAgentCompanionService : ServiceBase
 				start.EnvironmentVariables["AGENT_PC_COMPANION_URL"] = config["cloudUrl"];
 				start.EnvironmentVariables["AGENT_PC_COMPANION_TOKEN"] = config["token"];
 				start.EnvironmentVariables["AGENT_PC_COMPANION_STATE"] = config["statePath"];
+				start.EnvironmentVariables["AGENT_PC_COMPANION_POWERSHELL_PATH"] = config["powerShellPath"];
 				Process next = new Process();
 				next.StartInfo = start;
 				next.EnableRaisingEvents = true;

@@ -24,8 +24,26 @@ $node = Get-Command "node.exe" -CommandType Application -ErrorAction Stop
 $nodeVersionText = (& $node.Source --version).Trim().TrimStart("v")
 $nodeVersion = [version]$nodeVersionText
 if ($nodeVersion -lt [version]"22.19") { throw "Node.js 22.19 or newer is required; found $nodeVersionText." }
-$powerShell = Get-Command "pwsh.exe" -CommandType Application -ErrorAction Stop
-$powerShellVersionText = (& $powerShell.Source -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()').Trim()
+$packagedPowerShell = Get-AppxPackage -Name "Microsoft.PowerShell" -ErrorAction SilentlyContinue |
+	Sort-Object { [version]$_.Version } -Descending |
+	Select-Object -First 1
+$powerShellCandidates = @(
+	(Join-Path $env:ProgramFiles "PowerShell\7\pwsh.exe"),
+	(Join-Path $env:LOCALAPPDATA "Programs\PowerShell\7\pwsh.exe")
+)
+if ($packagedPowerShell) {
+	$powerShellCandidates += Join-Path $packagedPowerShell.InstallLocation "pwsh.exe"
+}
+$powerShellCandidates += @(
+	Get-Command "pwsh.exe" -CommandType Application -All -ErrorAction SilentlyContinue |
+		Where-Object { $_.Source -and $_.Source -notmatch '(?i)\\WindowsApps\\' } |
+		ForEach-Object Source
+)
+$powerShellPath = $powerShellCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $powerShellPath) {
+	throw "PowerShell 7 (MSI, ZIP, or Microsoft.PowerShell package) is required before installing the PC companion."
+}
+$powerShellVersionText = (& $powerShellPath -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()').Trim()
 $powerShellVersion = [version]$powerShellVersionText
 if ($powerShellVersion.Major -lt 7) { throw "PowerShell 7 or newer is required; found $powerShellVersionText." }
 $tokenSecure = Read-Host "Cloud companion bearer token" -AsSecureString
@@ -64,6 +82,7 @@ $config = @(
 	"nodePath=$(Encode-ConfigValue $node.Source)",
 	"entryPath=$(Encode-ConfigValue (Join-Path $appDirectory "main.ts"))",
 	"cloudUrl=$(Encode-ConfigValue $CloudUrl.AbsoluteUri)",
+	"powerShellPath=$(Encode-ConfigValue $powerShellPath)",
 	"token=$(Encode-ConfigValue $token)",
 	"statePath=$(Encode-ConfigValue $stateDirectory)",
 	"logPath=$(Encode-ConfigValue (Join-Path $installDirectory "companion.log"))"
