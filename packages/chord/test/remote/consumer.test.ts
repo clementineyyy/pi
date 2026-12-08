@@ -1056,6 +1056,7 @@ forEachCodec(() => {
 
 		it("keep the event window exhausted while an asynchronous inflate holds the message: acknowledged once consumed", async () => {
 			const gate = Promise.withResolvers<void>();
+			const started = Promise.withResolvers<void>();
 			const Real = globalThis.DecompressionStream;
 			class Held {
 				readonly writable: WritableStream<BufferSource>;
@@ -1066,6 +1067,7 @@ forEachCodec(() => {
 					this.readable = real.readable.pipeThrough(
 						new TransformStream<Uint8Array, Uint8Array>({
 							async transform(chunk, controller) {
+								started.resolve();
 								await gate.promise;
 								controller.enqueue(chunk);
 							},
@@ -1076,19 +1078,23 @@ forEachCodec(() => {
 			vi.stubGlobal("DecompressionStream", Held);
 			try {
 				const { peer, paddle, hold } = await eventClient();
+				const delivered = Promise.withResolvers<void>();
 				const seen: unknown[] = [];
-				await paddle.on(({ value }) => void seen.push(value.y), context);
+				await paddle.on(({ value }) => {
+					seen.push(value.y);
+					delivered.resolve();
+				}, context);
 				const json = new TextEncoder().encode(JSON.stringify({ y: 1 }));
 				const value = new DeflatedPart(nodeCompression.deflate(json));
 				peer.send({ kind: "event", events: [{ hold, member: PLAYER.events.paddle!, at: 1, value }] });
-				for (let turn = 0; turn < 5; turn++) await transported();
+				await started.promise;
 				expect(eventAcks(peer)).toEqual([]);
 				gate.resolve();
-				for (let turn = 0; turn < 5 && seen.length === 0; turn++) await transported();
-				await transported();
+				await delivered.promise;
 				expect(seen).toEqual([1]);
-				expect(eventAcks(peer)).toEqual([1]);
+				await vi.waitFor(() => expect(eventAcks(peer)).toEqual([1]));
 			} finally {
+				gate.resolve();
 				vi.unstubAllGlobals();
 			}
 		});
