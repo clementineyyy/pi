@@ -84,7 +84,12 @@ a { color: inherit; }
 .connection-indicator.is-offline i { background: #c95353; }
 .topbar-more { width: 44px; height: 44px; }
 .mobile-menu { display: none; }
-.conversation-scroll { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow-y: auto; padding: 76px 24px 24px; scroll-behavior: smooth; }
+.chat-view > .topbar { position: sticky; z-index: 4; top: 0; right: auto; left: auto; display: grid; width: 100%; height: auto; min-height: 58px; flex: 0 0 auto; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 7px 21px; }
+.chat-view > .topbar .model-menu { grid-column: 1; grid-row: 1; }
+.chat-view > .topbar .current-conversation-title:not([hidden]) { grid-column: 2; grid-row: 1; }
+.chat-view > .topbar .topbar-more { grid-column: 3; grid-row: 1; }
+.current-conversation-title { min-width: 0; color: #414247; font-size: 12px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
+.conversation-scroll { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow-y: auto; padding: 18px 24px 24px; scroll-behavior: smooth; }
 .conversation-content { display: flex; width: min(100%, 770px); flex: 1; flex-direction: column; align-self: center; margin: 0 auto; }
 .welcome-state { display: flex; min-height: min(68vh, 690px); flex-direction: column; align-items: center; justify-content: center; padding: 70px 0 40px; text-align: center; }
 .welcome-symbol { display: grid; width: 52px; height: 52px; place-items: center; margin-bottom: 17px; border: 1px solid #e9e7fb; border-radius: 17px; background: linear-gradient(145deg, #f6f4ff, #fff); color: var(--accent); }
@@ -369,9 +374,14 @@ a { color: inherit; }
 	.sidebar.is-open { transform: translateX(0); }
 	.sidebar-scrim:not([hidden]) { position: fixed; z-index: 20; inset: 0; display: block; background: rgb(20 20 24 / 30%); }
 	.topbar { height: 54px; padding: 0 11px; }
+	.chat-view > .topbar { min-height: 54px; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 5px; padding: 5px 11px 7px; }
 	.mobile-menu { display: grid; }
 	.model-menu { margin-right: auto; margin-left: 5px; }
-	.conversation-scroll { padding: 70px 15px 12px; }
+	.chat-view > .topbar .mobile-menu { grid-column: 1; grid-row: 1; }
+	.chat-view > .topbar .model-menu { grid-column: 2; grid-row: 1; }
+	.chat-view > .topbar .current-conversation-title:not([hidden]) { grid-column: 2 / 4; grid-row: 2; margin: -1px 9px 0; }
+	.chat-view > .topbar .topbar-more { grid-column: 3; grid-row: 1; }
+	.conversation-scroll { padding: 12px 15px 12px; }
 	.welcome-state { min-height: 65vh; padding-top: 54px; }
 	.suggestion-grid { grid-template-columns: minmax(0, 1fr); gap: 7px; }
 	.suggestion-card { min-height: 58px; }

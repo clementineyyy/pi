@@ -76,6 +76,33 @@ test("the sidebar replaces its request fallback with the streamed title and supp
 	task = { ...task, conversationTitle: "排查登录接口的 401 错误" };
 	conversationEvents!.write(`event: task\ndata: ${JSON.stringify(task)}\n\n`);
 	await browser.waitFor("document.querySelector('.history-item')?.title === '排查登录接口的 401 错误'");
+	await browser.click(".history-item");
+	await browser.waitFor(`document.querySelector('#current-conversation-title')?.textContent === "排查登录接口的 401 错误"`);
+	assert.deepEqual(await browser.evaluate<{ readonly text: string; readonly hidden: boolean; readonly position: string }>(`(() => {
+		const title = document.querySelector("#current-conversation-title");
+		return { text: title.textContent, hidden: title.hidden, position: getComputedStyle(document.querySelector("#chat-view > .topbar")).position };
+	})()`), { text: "排查登录接口的 401 错误", hidden: false, position: "sticky" });
+	const initialTopbarTop = await browser.evaluate<number>("document.querySelector('.topbar').getBoundingClientRect().top");
+	const conversationScroll = await browser.evaluate<{ readonly topbarTop: number; readonly scrollTop: number }>(`(() => {
+		const spacer = document.createElement("div");
+		spacer.style.height = "2000px";
+		spacer.style.flexShrink = "0";
+		document.querySelector("#conversation-content").append(spacer);
+		const scroll = document.querySelector("#conversation-scroll");
+		scroll.style.height = "400px";
+		scroll.style.flex = "0 0 400px";
+		scroll.style.scrollBehavior = "auto";
+		scroll.scrollTop = scroll.scrollHeight;
+		return { topbarTop: document.querySelector(".topbar").getBoundingClientRect().top, scrollTop: scroll.scrollTop };
+	})()`);
+	assert.ok(conversationScroll.scrollTop > 0, "the conversation area should scroll down");
+	assert.equal(conversationScroll.topbarTop, initialTopbarTop, "scrolling down through the conversation should leave the topbar in place");
+	const conversationScrollTop = await browser.evaluate<number>(`(() => {
+		const scroll = document.querySelector("#conversation-scroll");
+		scroll.scrollTop = 0;
+		return document.querySelector(".topbar").getBoundingClientRect().top;
+	})()`);
+	assert.equal(conversationScrollTop, initialTopbarTop, "scrolling up through the conversation should leave the topbar in place");
 
 	await browser.click("#task-list .history-item-menu .proactive-task-menu-trigger");
 	const menuItems = await browser.evaluate<readonly { readonly label: string; readonly icon: boolean }[]>(

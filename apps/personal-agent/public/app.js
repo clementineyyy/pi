@@ -1,6 +1,7 @@
 const taskList = document.querySelector("#task-list");
 const conversationContent = document.querySelector("#conversation-content");
 const conversationScroll = document.querySelector("#conversation-scroll");
+const currentConversationTitle = document.querySelector("#current-conversation-title");
 const taskForm = document.querySelector("#task-form");
 const requestInput = document.querySelector("#task-request");
 const formMessage = document.querySelector("#form-message");
@@ -854,6 +855,12 @@ function renderHistory() {
 	for (const popup of document.querySelectorAll(".conversation-menu-popup")) popup.remove();
 	taskList.replaceChildren();
 	const items = conversations();
+	const currentConversation = items.find((conversation) => conversation.id === selectedConversationId);
+	const currentTitle = currentConversation?.turns[0].conversationTitle || currentConversation?.turns[0].request;
+	currentConversationTitle.hidden = currentTitle === undefined;
+	currentConversationTitle.textContent = currentTitle ?? "";
+	if (currentTitle !== undefined) currentConversationTitle.title = currentTitle;
+	else currentConversationTitle.removeAttribute("title");
 	if (!items.length) {
 		const empty = document.createElement("p");
 		empty.className = "history-empty";
@@ -1308,6 +1315,7 @@ function newConversation(historyMode = "push") {
 	clearInterval(pollTimer);
 	showView("chat", "restore");
 	updateUrlState(historyMode);
+	renderHistory();
 	renderConversation();
 	requestInput.value = "";
 	updateCharacterCount();
