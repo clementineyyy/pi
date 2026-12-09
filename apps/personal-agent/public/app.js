@@ -1606,7 +1606,8 @@ function updateSearchPackageStatus(message) {
 async function loadCapabilityPackages() {
 	capabilityLoadMessage.textContent = "";
 	try {
-		const packages = await readJson(await fetch("/api/capability-packages", { headers: { Accept: "application/json" } }));
+		const packages = (await readJson(await fetch("/api/capability-packages", { headers: { Accept: "application/json" } })))
+			.filter((packageInfo) => packageInfo.id !== "pi/core");
 		capabilityPackageList.replaceChildren();
 		if (packages.length === 0) {
 			capabilityPackageList.append(createCapabilityText("p", "当前没有可用的能力包。"));

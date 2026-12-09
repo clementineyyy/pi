@@ -26,7 +26,7 @@
 					</button>
 					<nav class="sidebar-nav" aria-label="主导航">
 						<button class="nav-item" type="button" data-view="proactive"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5v2m0 11v2m7.5-7.5h-2m-11 0h-2m12.8-5.3-1.4 1.4M5.1 14.9l-1.4 1.4m12.8 0-1.4-1.4M5.1 5.1 3.7 3.7"/><circle cx="10" cy="10" r="4.2"/><path d="M10 7.5v2.8l1.8 1.2"/></svg><span>定时任务</span><span id="proactive-nav-count" class="nav-trailing" hidden></span></button>
-						<button class="nav-item" type="button" data-view="plugins"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3v4m6-4v4M5 7h10v3a5 5 0 0 1-10 0V7Zm5 8v2"/></svg><span>插件</span></button>
+						<button class="nav-item" type="button" data-view="plugins"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3v4m6-4v4M5 7h10v3a5 5 0 0 1-10 0V7Zm5 8v2"/></svg><span>能力包</span></button>
 					</nav>
 				</div>
 				<section class="history-section" aria-labelledby="history-title">
@@ -132,9 +132,9 @@
 				</section>
 
 				<section id="plugins-view" class="view secondary-view" aria-labelledby="plugins-title" hidden>
-					<header class="secondary-header"><button class="back-to-chat" type="button" data-view="chat">返回对话</button><p class="eyebrow">EXTENSIONS</p><h1 id="plugins-title">插件</h1><p>插件由能力包提供。安装后，pi 会按需发现能力并通过 Harness 调用包内操作。</p></header>
+					<header class="secondary-header"><button class="back-to-chat" type="button" data-view="chat">返回对话</button><p class="eyebrow">EXTENSIONS</p><h1 id="plugins-title">能力包</h1><p>每个能力包提供一套完整工作流。安装后，模型通过 Harness 搜索并调用包内操作</p></header>
 					<p id="capability-load-message" class="settings-error" role="status" aria-live="polite"></p>
-					<header class="secondary-header capability-catalog-heading"><h2>插件能力包</h2><p>每个能力包提供一套完整工作流。安装后，模型通过 Harness 搜索并调用包内操作。</p></header>
+					<header class="secondary-header capability-catalog-heading"><h2>插件能力包</h2></header>
 					<div id="capability-package-list" class="plugin-library" aria-live="polite"><p class="proactive-empty">正在加载插件能力包…</p></div>
 				</section>
 
