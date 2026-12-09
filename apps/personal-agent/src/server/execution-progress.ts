@@ -23,7 +23,7 @@ type PcCommandDetails = { readonly state: string; readonly processId?: string; r
 
 /** Installs hooks that persist model and tool activity as conversation progress steps. */
 export function createExecutionProgressExtension(report: ProgressReporter) {
-	const requestByCall = new Map<string, { readonly conversationId: string; readonly requestId: string; readonly summary: string }>();
+	const requestByCall = new Map<string, ToolOwner>();
 	const ownerByProcess = new Map<string, ToolOwner>();
 	const originalCallByWait = new Map<string, string>();
 	const thinkingStepByRequest = new Map<string, string>();
