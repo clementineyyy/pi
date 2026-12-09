@@ -53,7 +53,6 @@ const views = {
 	chat: document.querySelector("#chat-view"),
 	proactive: document.querySelector("#proactive-view"),
 	plugins: document.querySelector("#plugins-view"),
-	capabilities: document.querySelector("#capabilities-view"),
 	settings: document.querySelector("#settings-view"),
 };
 
@@ -62,7 +61,7 @@ let proactiveTasks = [];
 let pendingApprovals = [];
 const initialQuery = new URLSearchParams(location.search);
 const requestedView = initialQuery.get("view");
-let activeView = requestedView === "settings" || requestedView === "plugins" || requestedView === "capabilities" || requestedView === "proactive" ? requestedView : "chat";
+let activeView = requestedView === "settings" || requestedView === "plugins" || requestedView === "proactive" ? requestedView : requestedView === "capabilities" ? "plugins" : "chat";
 let selectedConversationId = initialQuery.get("conversation");
 let conversationSelectionInitialized = selectedConversationId !== null;
 const initialProactiveTask = initialQuery.get("proactiveTask");
@@ -91,6 +90,7 @@ let pendingProactiveSubmission = readPendingProactiveSubmission();
 let pendingProactiveRetryTimer;
 let pendingProactiveRetryDelay = 1000;
 let searchEnabled = localStorage.getItem("pi.public-search-enabled") === "true";
+let searchServiceReady = false;
 let pendingCapabilityInstallation;
 
 if (pendingSubmission) requestInput.value = pendingSubmission.request;
@@ -1299,8 +1299,11 @@ function setSearchEnabled(enabled) {
 	toggle.setAttribute("aria-pressed", String(enabled));
 	toggle.classList.toggle("is-enabled", enabled);
 	toggle.querySelector(".plugin-chip-state").textContent = enabled ? "已启用" : "关闭";
-	document.querySelector("#plugin-enable").setAttribute("aria-pressed", String(enabled));
-	document.querySelector("#plugin-enable").textContent = enabled ? "已在对话中启用" : "在对话中启用";
+	const pluginEnable = document.querySelector("#plugin-enable");
+	if (pluginEnable) {
+		pluginEnable.setAttribute("aria-pressed", String(enabled));
+		pluginEnable.textContent = enabled ? "已在对话中启用" : "在对话中启用";
+	}
 	document.querySelector("#composer-hint").textContent = enabled ? "将使用公开网页搜索插件" : "普通对话 · 不调用搜索插件";
 }
 
@@ -1582,15 +1585,22 @@ async function loadConfiguration() {
 		for (const [key, selector] of Object.entries(fields)) document.querySelector(selector).textContent = config[key] || "未配置";
 		setCredentialStatus("#config-model-credential", config.modelCredentialConfigured);
 		setCredentialStatus("#config-search-credential", config.searchCredentialConfigured);
-		const ready = Boolean(config.searchEndpoint);
-		document.querySelector("#plugin-ready").textContent = ready ? "服务已配置" : "等待服务配置";
-		document.querySelector("#plugin-ready").classList.toggle("is-ready", ready);
+		searchServiceReady = Boolean(config.searchEndpoint);
+		updateSearchPackageStatus();
 	} catch (error) {
 		for (const selector of Object.values(fields)) document.querySelector(selector).textContent = "暂不可用";
 		for (const selector of ["#config-model-credential", "#config-search-credential"]) document.querySelector(selector).textContent = "无法读取状态";
 		document.querySelector("#settings-error").textContent = error instanceof Error ? error.message : "无法读取运行配置。";
-		document.querySelector("#plugin-ready").textContent = "无法检查配置";
+		searchServiceReady = false;
+		updateSearchPackageStatus("无法检查配置");
 	}
+}
+
+function updateSearchPackageStatus(message) {
+	const status = document.querySelector("#plugin-ready");
+	if (!status) return;
+	status.textContent = message ?? (searchServiceReady ? "服务已配置" : "等待服务配置");
+	status.classList.toggle("is-ready", searchServiceReady && message === undefined);
 }
 
 async function loadCapabilityPackages() {
@@ -1611,20 +1621,33 @@ async function loadCapabilityPackages() {
 			icon.className = "plugin-card-icon";
 			icon.textContent = "◈";
 			const state = document.createElement("span");
-			state.className = packageInfo.installed ? "plugin-ready is-ready" : "plugin-ready";
-			state.textContent = packageInfo.installed ? "已安装" : `版本 ${packageInfo.version}`;
+			const isPublicSearch = packageInfo.id === "personal-agent/public-web-search";
+			state.className = isPublicSearch
+				? searchServiceReady ? "plugin-ready is-ready" : "plugin-ready"
+				: packageInfo.installed ? "plugin-ready is-ready" : "plugin-ready";
+			if (isPublicSearch) state.id = "plugin-ready";
+			state.textContent = isPublicSearch
+				? searchServiceReady ? "服务已配置" : "等待服务配置"
+				: packageInfo.installed ? "已安装" : `版本 ${packageInfo.version}`;
 			top.append(icon, state);
 			card.append(top, createCapabilityText("h2", packageInfo.name), createCapabilityText("p", packageInfo.purpose), createCapabilityText("p", `ID：${packageInfo.id}`));
 			const capabilities = packageInfo.capabilities.map((item) => item.name).join("、") || "无独立操作";
 			card.append(createCapabilityText("p", `包含能力：${capabilities}`));
 			const footer = document.createElement("div");
 			footer.className = "plugin-card-footer";
-			footer.append(createCapabilityText("span", `${packageInfo.publisher ?? packageInfo.id.split("/")[0]} · ${packageInfo.version}`));
+			footer.append(createCapabilityText("span", isPublicSearch ? "内置插件 · MCP" : `${packageInfo.publisher ?? packageInfo.id.split("/")[0]} · ${packageInfo.version}`));
 			if (packageInfo.installed) {
+				if (isPublicSearch) {
+					const toggle = createCapabilityButton(searchEnabled ? "已在对话中启用" : "在对话中启用", () => setSearchEnabled(!searchEnabled));
+					toggle.id = "plugin-enable";
+					toggle.classList.add("plugin-enable");
+					toggle.setAttribute("aria-pressed", String(searchEnabled));
+					footer.append(toggle);
+				}
 				if (packageInfo.settingsPageAvailable) {
 					footer.append(createCapabilityButton("设置", () => void openCapabilitySettings(packageInfo.id, packageInfo.name)));
 				}
-				if (packageInfo.id !== "pi/core") {
+				if (packageInfo.id !== "pi/core" && !packageInfo.builtIn) {
 					const remove = createCapabilityButton("移除", () => void removeCapabilityPackage(packageInfo.id));
 					footer.append(remove);
 				}
@@ -1906,7 +1929,7 @@ document.querySelectorAll("[data-view]").forEach((button) => button.addEventList
 	if (button.dataset.view === "proactive") navigateProactive("home");
 	else showView(button.dataset.view);
 	if (button.dataset.view === "settings" || button.dataset.view === "plugins") void loadConfiguration();
-	if (button.dataset.view === "capabilities") void loadCapabilityPackages();
+	if (button.dataset.view === "plugins") void loadCapabilityPackages();
 }));
 capabilityInstallForm.addEventListener("submit", (event) => {
 	event.preventDefault();
@@ -1928,7 +1951,6 @@ conversationContent.addEventListener("click", (event) => {
 	requestInput.focus();
 });
 document.querySelector("#research-toggle").addEventListener("click", () => setSearchEnabled(!searchEnabled));
-document.querySelector("#plugin-enable").addEventListener("click", () => setSearchEnabled(!searchEnabled));
 document.querySelector("#plugin-picker").addEventListener("click", () => {
 	const menu = document.querySelector("#plugin-menu");
 	menu.hidden = !menu.hidden;
@@ -1971,15 +1993,16 @@ window.addEventListener("popstate", () => {
 	const query = new URLSearchParams(location.search);
 	conversationSelectionInitialized = true;
 	const nextView = query.get("view");
-	activeView = nextView === "settings" || nextView === "plugins" || nextView === "capabilities" || nextView === "proactive" ? nextView : "chat";
+	activeView = nextView === "settings" || nextView === "plugins" || nextView === "proactive" ? nextView : nextView === "capabilities" ? "plugins" : "chat";
 	selectedConversationId = query.get("conversation");
 	const task = query.get("proactiveTask");
 	proactiveScreen = task === "create" ? "create" : task === "history" ? "history" : task ? "detail" : "home";
 	selectedProactiveTaskId = proactiveScreen === "detail" ? task : undefined;
 	renderProactiveTasks();
 	showView(activeView, "restore");
+	if (nextView === "capabilities") updateUrlState("replace");
 	if (activeView === "settings" || activeView === "plugins") void loadConfiguration();
-	if (activeView === "capabilities") void loadCapabilityPackages();
+	if (activeView === "plugins") void loadCapabilityPackages();
 	if (selectedConversationId) {
 		renderConversation();
 		renderHistory();
@@ -2044,4 +2067,4 @@ if (pendingSubmission !== undefined) {
 }
 if (pendingProactiveSubmission !== undefined) void sendProactiveSubmission();
 if (activeView === "settings" || activeView === "plugins") void loadConfiguration();
-if (activeView === "capabilities") void loadCapabilityPackages();
+if (activeView === "plugins") void loadCapabilityPackages();

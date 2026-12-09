@@ -58,6 +58,8 @@ import { validateCapabilityPackageManifest } from "./capabilities/manifest.ts";
 
 const USER_ENTRY_KIND = "personal-agent.user";
 const PAGE_SIZE = 256;
+const PUBLIC_SEARCH_PACKAGE_ID = "personal-agent/public-web-search";
+const PUBLIC_SEARCH_CAPABILITY_ID = "personal-agent/public-web-search";
 
 type PersonalAgentTaskMetadata = {
 	request: string;
@@ -294,7 +296,6 @@ export async function openDurableTaskService(
 			// Keep the cloud service available when the optional search source is temporarily offline.
 		}
 	}
-	if (searchExtension) registry.install(searchExtension);
 	let taskService: DurableTaskService | undefined;
 	const executionProgress = createExecutionProgressExtension(async (conversationId, requestId, step) => {
 		await taskService?.recordExecutionStep(conversationId, requestId, step);
@@ -421,7 +422,11 @@ export class DurableTaskService {
 			? createGeneratedCloudFileExtension(this.generatedCloudFilesDir, (registration) => this.recordGeneratedCloudFile(registration))
 			: undefined;
 		if (this.generatedCloudFileExtension) this.registry.install(this.generatedCloudFileExtension);
-		this.capabilityPackages = [...(options.capabilityPackages ?? [])];
+		this.searchExtension = searchExtension;
+		this.capabilityPackages = [
+			...(options.capabilityPackages ?? []),
+			publicSearchCapabilityPackage(searchExtension),
+		];
 		this.availableCapabilityPackages = options.availableCapabilityPackages ?? [];
 		this.capabilityPermissionRules = options.capabilityPermissionRules;
 		this.capabilityPermissionSettings = options.capabilityPermissionSettings;
@@ -433,7 +438,6 @@ export class DurableTaskService {
 		this.sessionIndex = sessionIndex;
 		this.deletedProactiveTaskIds = deletedProactiveTaskIds;
 		this.deletedProactiveTasks = deletedProactiveTasks;
-		this.searchExtension = searchExtension;
 		if (searchConfiguration && !searchExtension) {
 			this.searchRetryTimer = setInterval(() => {
 				void this.ensureSearchExtension().catch(() => {});
@@ -572,10 +576,9 @@ export class DurableTaskService {
 			{
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
 				extensions: [
-					...(mode === "research" && this.searchExtension ? [this.searchExtension] : []),
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
-					...this.capabilityAdapterExtensions(),
-					this.capabilityExtension,
+					...this.capabilityAdapterExtensions(mode),
+					this.capabilityExtensionForMode(mode),
 				],
 				instructions: instructionsFor(mode, false, this.hasCapabilityAdapterTool("public_web_search")),
 			},
@@ -639,10 +642,9 @@ export class DurableTaskService {
 			{
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
 				extensions: [
-					...(mode === "research" && this.searchExtension ? [this.searchExtension] : []),
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
-					...this.capabilityAdapterExtensions(),
-					this.capabilityExtension,
+					...this.capabilityAdapterExtensions(mode),
+					this.capabilityExtensionForMode(mode),
 				],
 				instructions: instructionsFor(mode, false, this.hasCapabilityAdapterTool("public_web_search")),
 			},
@@ -956,12 +958,11 @@ export class DurableTaskService {
 			{
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
 				extensions: [
-					...(submission.mode === "research" && this.searchExtension ? [this.searchExtension] : []),
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
 					...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
 					this.executionProgress.extension,
-					...this.capabilityAdapterExtensions(),
-					this.capabilityExtension,
+					...this.capabilityAdapterExtensions(submission.mode),
+					this.capabilityExtensionForMode(submission.mode),
 				],
 				instructions: instructionsFor(submission.mode, false, this.hasCapabilityAdapterTool("public_web_search")),
 			},
@@ -1059,12 +1060,11 @@ export class DurableTaskService {
 			{
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
 			extensions: [
-				...(mode === "research" && this.searchExtension ? [this.searchExtension] : []),
 				...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
 				...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
 				this.executionProgress.extension,
-				...this.capabilityAdapterExtensions(),
-				this.capabilityExtension,
+				...this.capabilityAdapterExtensions(mode),
+				this.capabilityExtensionForMode(mode),
 			],
 				instructions: instructionsFor(mode, generateTitle, this.hasCapabilityAdapterTool("public_web_search")),
 			},
@@ -1228,11 +1228,13 @@ export class DurableTaskService {
 		const all = new Map<string, InstalledCapabilityPackage>();
 		for (const item of [...this.availableCapabilityPackages, ...this.capabilityPackages]) all.set(item.manifest.id, item);
 		all.set("pi/core", coreCapabilityPackage());
-		return [...all.values()].map(({ manifest }) => {
+		return [...all.values()].map((item) => {
+			const { manifest } = item;
 			const { skillFile: _skillFile, settingsPageFile: _settingsPageFile, ...packageData } = manifest;
 			return {
 				...packageData,
 				capabilities: manifest.capabilities.map(({ skillFile: _capabilitySkillFile, ...capability }) => capability),
+				builtIn: item.builtIn,
 				installed: manifest.id === "pi/core" || this.capabilityPackages.some((item) => item.manifest.id === manifest.id),
 				settingsPageAvailable: manifest.settingsPageFile !== undefined,
 			};
@@ -1323,7 +1325,7 @@ export class DurableTaskService {
 
 	/** Removes an explicitly selected package unless another installed package still needs its capabilities. */
 	async uninstallCapabilityPackage(packageId: string): Promise<{ readonly removed: boolean; readonly retainedCapabilityIds: readonly string[] }> {
-		if (this.configuredCapabilityPackageIds.has(packageId)) throw new Error("This package is part of the server's built-in configuration and cannot be removed here.");
+		if (packageId === PUBLIC_SEARCH_PACKAGE_ID || this.configuredCapabilityPackageIds.has(packageId)) throw new Error("This package is part of the server's built-in configuration and cannot be removed here.");
 		const target = this.capabilityPackages.find((item) => item.manifest.id === packageId);
 		if (!target) throw new Error(`Installed capability package ${packageId} was not found.`);
 		const referenceCounts = installedCapabilityReferenceCounts(this.capabilityPackages.map((item) => item.manifest));
@@ -2085,10 +2087,11 @@ export class DurableTaskService {
 		return archive;
 	}
 
-	private capabilityAdapterExtensions() {
-		const toolNames = new Set(this.capabilityPackages.flatMap((item) => Object.values(item.adapterTools)));
+	private capabilityAdapterExtensions(mode?: TaskMode) {
+		const packages = mode === "chat" ? this.capabilityPackagesForMode(mode) : this.capabilityPackages;
+		const toolNames = new Set(packages.flatMap((item) => Object.values(item.adapterTools)));
 		const extensions = new Map<string, NonNullable<InstalledCapabilityPackage["adapterExtensions"]>[number]>();
-		for (const item of this.capabilityPackages) {
+		for (const item of packages) {
 			for (const extension of item.adapterExtensions ?? []) {
 				if (!extension.tools?.some((tool) => toolNames.has(tool.name))) continue;
 				extensions.set(extension.name, defineExtension({
@@ -2118,6 +2121,16 @@ export class DurableTaskService {
 			updateActiveContext: (conversationId, update) => this.updateActiveCapabilityContext(conversationId, update),
 			now: this.now,
 		});
+	}
+
+	private capabilityPackagesForMode(mode: TaskMode): InstalledCapabilityPackage[] {
+		return mode === "research"
+			? this.capabilityPackages
+			: this.capabilityPackages.filter((item) => item.manifest.id !== PUBLIC_SEARCH_PACKAGE_ID);
+	}
+
+	private capabilityExtensionForMode(mode: TaskMode) {
+		return this.createCapabilityExtension(this.capabilityPackagesForMode(mode));
 	}
 
 	private refreshCapabilityExtensions(): void {
@@ -2173,8 +2186,11 @@ export class DurableTaskService {
 		if (!this.searchConfiguration) throw new Error("Configure AGENT_SEARCH_MCP_URL before enabling public web search.");
 		if (!this.searchExtensionPromise) {
 			this.searchExtensionPromise = createDurableMcpPublicSearchExtension(this.searchConfiguration, async () => {}).then((extension) => {
-				this.registry.install(extension);
 				this.searchExtension = extension;
+			const packageIndex = this.capabilityPackages.findIndex((item) => item.manifest.id === PUBLIC_SEARCH_PACKAGE_ID);
+			this.capabilityPackages[packageIndex] = publicSearchCapabilityPackage(extension);
+			this.capabilityExtension = this.createCapabilityExtension();
+			this.refreshCapabilityExtensions();
 				if (this.searchRetryTimer) clearInterval(this.searchRetryTimer);
 				this.searchRetryTimer = undefined;
 			});
@@ -2402,6 +2418,34 @@ async function scanPages<T, C>(
 		cursor = page.next;
 	} while (cursor !== undefined);
 	return items;
+}
+
+function publicSearchCapabilityPackage(
+	extension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined,
+): InstalledCapabilityPackage {
+	return {
+		manifest: {
+			schemaVersion: 1,
+			id: PUBLIC_SEARCH_PACKAGE_ID,
+			name: "公开网页搜索",
+			purpose: "搜索公开网络信息，整理摘要并附上来源。",
+			version: "1.0.0",
+			inputFormat: "自然语言搜索请求",
+			capabilities: [{
+				id: PUBLIC_SEARCH_CAPABILITY_ID,
+				version: "1.0.0",
+				name: "网页搜索",
+				purpose: "搜索公开网页并返回可核验来源。",
+				inputFormat: "MCP 搜索工具定义的参数",
+				operations: [{ name: "search", description: "搜索公开网页。", permission: "allow" }],
+			}],
+			dependencies: [],
+		},
+		builtIn: true,
+		packageRoot: process.cwd(),
+		adapterTools: { [`${PUBLIC_SEARCH_CAPABILITY_ID}/search`]: "public_web_search" },
+		adapterExtensions: extension ? [extension] : [],
+	};
 }
 
 function coreCapabilityPackage(): InstalledCapabilityPackage {
