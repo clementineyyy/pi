@@ -27,6 +27,7 @@
 					<nav class="sidebar-nav" aria-label="主导航">
 						<button class="nav-item" type="button" data-view="proactive"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5v2m0 11v2m7.5-7.5h-2m-11 0h-2m12.8-5.3-1.4 1.4M5.1 14.9l-1.4 1.4m12.8 0-1.4-1.4M5.1 5.1 3.7 3.7"/><circle cx="10" cy="10" r="4.2"/><path d="M10 7.5v2.8l1.8 1.2"/></svg><span>定时任务</span><span id="proactive-nav-count" class="nav-trailing" hidden></span></button>
 						<button class="nav-item" type="button" data-view="plugins"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3v4m6-4v4M5 7h10v3a5 5 0 0 1-10 0V7Zm5 8v2"/></svg><span>插件</span><span class="nav-trailing">1</span></button>
+						<button class="nav-item" type="button" data-view="capabilities"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4.5h12v11H4zM7 8h6M7 11h4"/><path d="M7 2.5v2M13 2.5v2M7 15.5v2M13 15.5v2"/></svg><span>能力包</span></button>
 					</nav>
 				</div>
 				<section class="history-section" aria-labelledby="history-title">
@@ -136,6 +137,12 @@
 					<div class="plugin-library"><article class="plugin-card"><div class="plugin-card-top"><span class="plugin-card-icon"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4 4"/></svg></span><span class="plugin-ready" id="plugin-ready">检查配置中</span></div><h2>公开网页搜索</h2><p>搜索公开网络信息，整理摘要并附上可核验的来源。此插件只读公开网页。</p><div class="plugin-card-footer"><span>工具 · MCP</span><button type="button" class="plugin-enable" id="plugin-enable" aria-pressed="false">在对话中启用</button></div></article></div>
 				</section>
 
+				<section id="capabilities-view" class="view secondary-view" aria-labelledby="capabilities-title" hidden>
+					<header class="secondary-header"><button class="back-to-chat" type="button" data-view="chat">返回对话</button><p class="eyebrow">CAPABILITIES</p><h1 id="capabilities-title">能力包</h1><p>按用户场景安装完整能力。安装前会显示依赖、操作和权限计划。</p></header>
+					<p id="capability-load-message" class="settings-error" role="status" aria-live="polite"></p>
+					<div id="capability-package-list" class="plugin-library" aria-live="polite"><p class="proactive-empty">正在加载已安装能力包…</p></div>
+				</section>
+
 				<section id="settings-view" class="view secondary-view" aria-labelledby="settings-title" hidden>
 					<header class="secondary-header"><button class="back-to-chat" type="button" data-view="chat">返回对话</button><p class="eyebrow">WORKSPACE</p><h1 id="settings-title">账号与设置</h1><p>管理个人工作区和服务连接状态。</p></header>
 					<div class="settings-grid">
@@ -157,6 +164,18 @@
 					<button type="submit" class="proactive-submit" id="save-conversation-title">保存</button>
 				</div>
 			</form>
+		</dialog>
+		<dialog id="capability-install-dialog" class="conversation-rename-dialog" aria-labelledby="capability-install-heading">
+			<form id="capability-install-form" class="conversation-rename-form">
+				<h2 id="capability-install-heading">确认安装能力包</h2>
+				<div id="capability-install-plan" class="capability-install-plan"></div>
+				<p id="capability-install-error" role="alert" aria-live="polite"></p>
+				<div class="conversation-rename-actions"><button type="button" class="back-to-chat" id="cancel-capability-install">取消</button><button type="submit" class="proactive-submit" id="confirm-capability-install">安装</button></div>
+			</form>
+		</dialog>
+		<dialog id="capability-settings-dialog" class="capability-settings-dialog" aria-labelledby="capability-settings-heading">
+			<div class="capability-settings-heading"><div><h2 id="capability-settings-heading">能力包设置</h2><p id="capability-settings-status" role="status" aria-live="polite"></p></div><button type="button" class="back-to-chat" id="close-capability-settings">关闭</button></div>
+			<iframe id="capability-settings-frame" title="能力包设置" sandbox="allow-scripts"></iframe>
 		</dialog>
 		<div class="sidebar-scrim" id="sidebar-scrim" hidden></div>
 	</body>

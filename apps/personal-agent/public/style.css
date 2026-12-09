@@ -346,6 +346,14 @@ a { color: inherit; }
 .plugin-enable { min-height: 44px; padding: 0 11px; border: 1px solid #dedee3; border-radius: 8px; background: #fff; font-size: 10px; cursor: pointer; }
 .plugin-enable:hover { background: #f7f7f8; }
 .plugin-enable[aria-pressed="true"] { border-color: #d6d2f5; background: var(--accent-soft); color: #5146bb; }
+.capability-card > p { min-height: 0; overflow-wrap: anywhere; }
+.capability-plan-package { padding: 12px 0; border-top: 1px solid #eeeef0; }
+.capability-plan-package h3 { margin: 0 0 6px; font-size: 13px; }
+.capability-plan-package p, .capability-plan-package li { color: #666870; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.capability-plan-package p { margin: 4px 0; }
+.capability-plan-package ul { display: grid; gap: 4px; margin: 7px 0 0; padding-left: 18px; }
+.capability-install-plan { max-height: min(55vh, 460px); overflow: auto; }
+.capability-install-plan:empty { display: none; }
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
 .settings-card-heading { display: flex; align-items: center; gap: 12px; }
 .settings-card-heading h2 { margin: 0; font-size: 13px; font-weight: 600; }
@@ -416,4 +424,38 @@ a { color: inherit; }
 }
 @media (prefers-reduced-motion: reduce) {
 	*, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+.capability-settings-dialog {
+	width: min(900px, calc(100vw - 32px));
+	height: min(720px, calc(100vh - 32px));
+	padding: 0;
+	border: 1px solid var(--border);
+	border-radius: 16px;
+	background: var(--surface);
+	color: var(--text);
+}
+
+.capability-settings-dialog::backdrop {
+	background: rgb(0 0 0 / 45%);
+}
+
+.capability-settings-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 12px 16px;
+	border-bottom: 1px solid var(--border);
+}
+
+.capability-settings-heading h2 {
+	margin: 0;
+	font-size: 16px;
+}
+
+.capability-settings-dialog iframe {
+	width: 100%;
+	height: calc(100% - 58px);
+	border: 0;
+	background: var(--surface);
 }

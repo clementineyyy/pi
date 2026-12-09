@@ -5,6 +5,7 @@ import type { Storage } from "@earendil-works/pi-durable";
 import {
 	createRegistry,
 	defineDocFamily,
+	defineExtension,
 	Harness,
 	MemoryStorage,
 	type CommitPublication,
@@ -15,7 +16,7 @@ import {
 	type JsonObject,
 	type SubmissionRecord,
 } from "@earendil-works/pi-durable";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
@@ -47,6 +48,13 @@ import { openPersonalAgentSessionIndex, type PersonalAgentConversationSummary, t
 import { readDeletedProactiveTasks, recordDeletedProactiveTask, type DeletionRecord } from "./session-deletions.ts";
 import { createGeneratedCloudFileReference, removeGeneratedCloudFiles, type GeneratedCloudFileReference } from "./generated-cloud-files.ts";
 import { formatTaskRequestForModel, isTaskFileReferences } from "./task-file-references.ts";
+import { createCapabilityExtension, type ActiveCapabilityContext, type ActiveCapabilityContextUpdate, type CapabilityApprovalBroker, type CapabilityPermission, type InstalledCapabilityPackage } from "./capabilities/capability-tools.ts";
+import { loadPackageSettingsPage } from "./capabilities/skill-resources.ts";
+import { deleteCapabilityPackageSettings, readCapabilityPackageSettings, writeCapabilityPackageSettings } from "./capabilities/package-settings.ts";
+import type { CapabilityCatalogTruncationRecord } from "./capabilities/prompt-catalog.ts";
+import { installedCapabilityReferenceCounts, resolveInstallationPlan } from "./capabilities/installation-plan.ts";
+import { readInstalledPackageIds, writeInstalledPackageIds } from "./capabilities/package-store.ts";
+import { validateCapabilityPackageManifest } from "./capabilities/manifest.ts";
 
 const USER_ENTRY_KIND = "personal-agent.user";
 const PAGE_SIZE = 256;
@@ -231,6 +239,14 @@ export type DurableTaskServiceOptions = {
 	readonly sessionArchiveDir?: string;
 	readonly generatedCloudFilesDir?: string;
 	readonly pcCommandBroker?: PcCommandBroker;
+	readonly capabilityApprovalBroker?: CapabilityApprovalBroker;
+	readonly capabilityPackages?: readonly InstalledCapabilityPackage[];
+	readonly availableCapabilityPackages?: readonly InstalledCapabilityPackage[];
+	readonly capabilityPermissionRules?: Readonly<Record<string, CapabilityPermission>>;
+	readonly capabilityPermissionSettings?: Readonly<Record<string, CapabilityPermission>>;
+	readonly capabilityPackageStorePath?: string;
+	readonly persistedCapabilityPackageIds?: ReadonlySet<string>;
+	readonly configuredCapabilityPackageIds?: ReadonlySet<string>;
 	readonly now?: () => number;
 	readonly schedulerIntervalMs?: number;
 	readonly proactiveTimeoutMs?: Partial<Record<TaskMode, number>>;
@@ -245,7 +261,30 @@ export async function openDurableTaskService(
 	const sessionArchiveDir = resolve(options.sessionArchiveDir ?? ".personal-agent-data/sessions");
 	const deletedProactiveTasks = new Map(await readDeletedProactiveTasks(sessionArchiveDir));
 	const deletedProactiveTaskIds = new Set(deletedProactiveTasks.keys());
-	let sessionIndex = await openPersonalAgentSessionIndex(sessionArchiveDir, process.cwd(), deletedProactiveTaskIds);
+	const configuredPackages = options.capabilityPackages ?? [];
+	const availablePackages = options.availableCapabilityPackages ?? [];
+	const packageStorePath = resolve(sessionArchiveDir, "installed-capability-packages.json");
+	const persistedCapabilityPackageIds = await readInstalledPackageIds(packageStorePath);
+	const packageById = new Map([...configuredPackages, ...availablePackages].map((item) => [item.manifest.id, item]));
+	for (const item of packageById.values()) {
+		const validation = validateCapabilityPackageManifest(item.manifest);
+		if (!validation.ok) throw new Error(`Capability package ${item.manifest.id} is invalid: ${validation.error}`);
+	}
+	const installedPackages = [...configuredPackages];
+	for (const packageId of persistedCapabilityPackageIds) {
+		const installed = packageById.get(packageId);
+		if (!installed) throw new Error(`Installed capability package ${packageId} is no longer available to this server.`);
+		if (!installedPackages.some((item) => item.manifest.id === packageId)) installedPackages.push(installed);
+	}
+	const serviceOptions: DurableTaskServiceOptions = {
+		...options,
+		capabilityPackages: installedPackages,
+		availableCapabilityPackages: availablePackages,
+		capabilityPackageStorePath: packageStorePath,
+		persistedCapabilityPackageIds,
+		configuredCapabilityPackageIds: new Set(configuredPackages.map((item) => item.manifest.id)),
+	};
+	const sessionIndex = await openPersonalAgentSessionIndex(sessionArchiveDir, process.cwd(), deletedProactiveTaskIds);
 	const registry = createRegistry();
 	let searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined;
 	if (searchConfiguration) {
@@ -290,7 +329,7 @@ export async function openDurableTaskService(
 			sessionIndex,
 			deletedProactiveTaskIds,
 			deletedProactiveTasks,
-			options,
+			serviceOptions,
 		);
 		taskService = service;
 		await service.restoreDeletedConversations();
@@ -314,9 +353,18 @@ export class DurableTaskService {
 	private readonly registry: ReturnType<typeof createRegistry>;
 	private readonly searchConfiguration: McpSearchConfiguration | undefined;
 	private readonly pcCommandBroker: PcCommandBroker | undefined;
+	private readonly capabilityApprovalBroker: CapabilityApprovalBroker | undefined;
 	private readonly pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined;
 	private readonly executionProgress: ReturnType<typeof createExecutionProgressExtension>;
 	private readonly generatedCloudFileExtension: ReturnType<typeof createGeneratedCloudFileExtension> | undefined;
+	private capabilityExtension: ReturnType<typeof createCapabilityExtension>;
+	private capabilityPackages: InstalledCapabilityPackage[];
+	private readonly availableCapabilityPackages: readonly InstalledCapabilityPackage[];
+	private readonly capabilityPermissionRules: DurableTaskServiceOptions["capabilityPermissionRules"];
+	private readonly capabilityPermissionSettings: DurableTaskServiceOptions["capabilityPermissionSettings"];
+	private readonly capabilityPackageStorePath: string;
+	private readonly persistedCapabilityPackageIds: Set<string>;
+	private readonly configuredCapabilityPackageIds: ReadonlySet<string>;
 	private readonly now: () => number;
 	private readonly schedulerIntervalMs: number;
 	private readonly proactiveTimeoutMs: Record<TaskMode, number>;
@@ -361,6 +409,7 @@ export class DurableTaskService {
 		this.registry = registry;
 		this.searchConfiguration = searchConfiguration;
 		this.pcCommandBroker = pcCommandBroker;
+		this.capabilityApprovalBroker = options.capabilityApprovalBroker ?? pcCommandBroker;
 		this.pcCompanionExtension = pcCompanionExtension;
 		this.executionProgress = executionProgress;
 		this.now = options.now ?? Date.now;
@@ -372,6 +421,15 @@ export class DurableTaskService {
 			? createGeneratedCloudFileExtension(this.generatedCloudFilesDir, (registration) => this.recordGeneratedCloudFile(registration))
 			: undefined;
 		if (this.generatedCloudFileExtension) this.registry.install(this.generatedCloudFileExtension);
+		this.capabilityPackages = [...(options.capabilityPackages ?? [])];
+		this.availableCapabilityPackages = options.availableCapabilityPackages ?? [];
+		this.capabilityPermissionRules = options.capabilityPermissionRules;
+		this.capabilityPermissionSettings = options.capabilityPermissionSettings;
+		this.capabilityPackageStorePath = options.capabilityPackageStorePath ?? resolve(this.sessionArchiveDir, "installed-capability-packages.json");
+		this.persistedCapabilityPackageIds = new Set(options.persistedCapabilityPackageIds ?? []);
+		this.configuredCapabilityPackageIds = options.configuredCapabilityPackageIds ?? new Set();
+		this.capabilityExtension = this.createCapabilityExtension();
+		this.refreshCapabilityExtensions();
 		this.sessionIndex = sessionIndex;
 		this.deletedProactiveTaskIds = deletedProactiveTaskIds;
 		this.deletedProactiveTasks = deletedProactiveTasks;
@@ -509,14 +567,17 @@ export class DurableTaskService {
 			throw new Error("This request id already belongs to a different task.");
 		if (mode === "research") await this.ensureSearchExtension();
 		const conversation = await this.getOrCreateConversation(undefined);
+		await this.resetActiveCapabilityContext(String(conversation.id));
 		await conversation.configure(
 			{
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
 				extensions: [
 					...(mode === "research" && this.searchExtension ? [this.searchExtension] : []),
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
+					...this.capabilityAdapterExtensions(),
+					this.capabilityExtension,
 				],
-				instructions: instructionsFor(mode),
+				instructions: instructionsFor(mode, false, this.hasCapabilityAdapterTool("public_web_search")),
 			},
 			BACKGROUND_CONTEXT,
 		);
@@ -573,14 +634,17 @@ export class DurableTaskService {
 		if (await this.findRequest(requestId)) throw new Error("This request id already belongs to a different task.");
 		if (mode === "research") await this.ensureSearchExtension();
 		const conversation = await this.getOrCreateConversation(undefined);
+		await this.resetActiveCapabilityContext(String(conversation.id));
 		await conversation.configure(
 			{
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
 				extensions: [
 					...(mode === "research" && this.searchExtension ? [this.searchExtension] : []),
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
+					...this.capabilityAdapterExtensions(),
+					this.capabilityExtension,
 				],
-				instructions: instructionsFor(mode),
+				instructions: instructionsFor(mode, false, this.hasCapabilityAdapterTool("public_web_search")),
 			},
 			BACKGROUND_CONTEXT,
 		);
@@ -896,8 +960,10 @@ export class DurableTaskService {
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
 					...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
 					this.executionProgress.extension,
+					...this.capabilityAdapterExtensions(),
+					this.capabilityExtension,
 				],
-				instructions: instructionsFor(submission.mode),
+				instructions: instructionsFor(submission.mode, false, this.hasCapabilityAdapterTool("public_web_search")),
 			},
 			BACKGROUND_CONTEXT,
 		);
@@ -987,6 +1053,7 @@ export class DurableTaskService {
 		const conversation = await this.getOrCreateConversation(requestedConversationId);
 		const conversationId = this.publicConversationId(String(conversation.id));
 		const archive = this.sessionArchive(conversationId);
+		await this.resetActiveCapabilityContext(conversationId);
 		const generateTitle = archive.title() === undefined && !archive.events().some((event) => event.type === "submission.accepted");
 		await conversation.configure(
 			{
@@ -996,8 +1063,10 @@ export class DurableTaskService {
 				...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
 				...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
 				this.executionProgress.extension,
+				...this.capabilityAdapterExtensions(),
+				this.capabilityExtension,
 			],
-				instructions: instructionsFor(mode, generateTitle),
+				instructions: instructionsFor(mode, generateTitle, this.hasCapabilityAdapterTool("public_web_search")),
 			},
 			BACKGROUND_CONTEXT,
 		);
@@ -1151,6 +1220,172 @@ export class DurableTaskService {
 	async recordExecutionStep(durableConversationId: string, requestId: string, step: ExecutionStep): Promise<void> {
 		const archive = this.sessionArchive(this.publicConversationId(durableConversationId));
 		archive.recordExecutionStep(requestId, step);
+		this.sessionIndex.upsert(archive.snapshot());
+	}
+
+	/** Lists configured package manifests without exposing their package roots or adapters. */
+	listCapabilityPackages() {
+		const all = new Map<string, InstalledCapabilityPackage>();
+		for (const item of [...this.availableCapabilityPackages, ...this.capabilityPackages]) all.set(item.manifest.id, item);
+		all.set("pi/core", coreCapabilityPackage());
+		return [...all.values()].map(({ manifest }) => {
+			const { skillFile: _skillFile, settingsPageFile: _settingsPageFile, ...packageData } = manifest;
+			return {
+				...packageData,
+				capabilities: manifest.capabilities.map(({ skillFile: _capabilitySkillFile, ...capability }) => capability),
+				installed: manifest.id === "pi/core" || this.capabilityPackages.some((item) => item.manifest.id === manifest.id),
+				settingsPageAvailable: manifest.settingsPageFile !== undefined,
+			};
+		});
+	}
+
+	/** Loads the settings UI declared by an installed package while keeping package paths private. */
+	async loadCapabilityPackageSettingsPage(packageId: string): Promise<string | undefined> {
+		const installed = this.capabilityPackages.find((item) => item.manifest.id === packageId);
+		const settingsPageFile = installed?.manifest.settingsPageFile;
+		return installed && settingsPageFile
+			? loadPackageSettingsPage(installed.packageRoot, settingsPageFile)
+			: undefined;
+	}
+
+	/** Reads the saved user settings for one installed package. */
+	async getCapabilityPackageSettings(packageId: string): Promise<JsonObject | undefined> {
+		if (!this.capabilityPackages.some((item) => item.manifest.id === packageId)) return undefined;
+		return readCapabilityPackageSettings(resolve(this.sessionArchiveDir, "capability-package-settings"), packageId);
+	}
+
+	/** Saves user settings only for a package that is currently installed. */
+	async setCapabilityPackageSettings(packageId: string, settings: JsonObject): Promise<boolean> {
+		if (!this.capabilityPackages.some((item) => item.manifest.id === packageId)) return false;
+		await writeCapabilityPackageSettings(resolve(this.sessionArchiveDir, "capability-package-settings"), packageId, settings);
+		return true;
+	}
+
+	/** Resolves the exact package and dependency plan shown before the user confirms installation. */
+	planCapabilityPackageInstallation(packageId: string) {
+		const target = this.availableCapabilityPackages.find((item) => item.manifest.id === packageId);
+		if (!target) return { ok: false as const, error: `Capability package ${packageId} is not available.` };
+		const plan = resolveInstallationPlan(
+			target.manifest,
+			this.availableCapabilityPackages.map((item) => item.manifest),
+			this.capabilityPackages.map((item) => item.manifest),
+		);
+		if (!plan.ok) return plan;
+		return {
+			ok: true as const,
+			packages: plan.packages.map((manifest) => ({
+				id: manifest.id,
+				name: manifest.name,
+				publisher: manifest.id.split("/")[0]!,
+				version: manifest.version,
+				dependencies: manifest.dependencies,
+				operations: manifest.capabilities.flatMap((capability) => capability.operations.map((operation) => ({
+					capabilityId: capability.id,
+					name: operation.name,
+					description: operation.description,
+					permission: operation.permission,
+				}))),
+			})),
+		};
+	}
+
+	/** Installs the displayed package plan only when the submitted confirmation still matches it exactly. */
+	async installCapabilityPackage(packageId: string, approvedPlan: readonly { readonly id: string; readonly version: string }[]): Promise<void> {
+		const target = this.availableCapabilityPackages.find((item) => item.manifest.id === packageId);
+		if (!target) throw new Error(`Capability package ${packageId} is not available.`);
+		const plan = resolveInstallationPlan(
+			target.manifest,
+			this.availableCapabilityPackages.map((item) => item.manifest),
+			this.capabilityPackages.map((item) => item.manifest),
+		);
+		if (!plan.ok) throw new Error(plan.error);
+		const currentPlan = plan.packages.map(({ id, version }) => ({ id, version }));
+		const confirmedPlan = approvedPlan.map(({ id, version }) => ({ id, version }));
+		if (JSON.stringify(currentPlan) !== JSON.stringify(confirmedPlan)) throw new Error("The package installation plan changed. Review and confirm the updated plan.");
+		if (currentPlan.length === 0) throw new Error(`Capability package ${packageId} is already installed.`);
+		const nextPackages = [...this.capabilityPackages];
+		for (const packageIdToInstall of currentPlan.map((item) => item.id)) {
+			const item = this.availableCapabilityPackages.find((candidate) => candidate.manifest.id === packageIdToInstall);
+			if (!item) throw new Error(`Capability package ${packageIdToInstall} is no longer available.`);
+			if (nextPackages.some((installed) => installed.manifest.capabilities.some((capability) => item.manifest.capabilities.some((candidate) => candidate.id === capability.id))))
+				throw new Error(`Installing ${item.manifest.id} would duplicate an installed capability ID.`);
+			nextPackages.push(item);
+		}
+		const nextExtension = this.createCapabilityExtension(nextPackages);
+		const nextPersistedIds = new Set([...this.persistedCapabilityPackageIds, ...currentPlan.filter((item) => !this.configuredCapabilityPackageIds.has(item.id)).map((item) => item.id)]);
+		await writeInstalledPackageIds(this.capabilityPackageStorePath, [...nextPersistedIds]);
+		this.capabilityPackages = nextPackages;
+		this.capabilityExtension = nextExtension;
+		this.persistedCapabilityPackageIds.clear();
+		for (const id of nextPersistedIds) this.persistedCapabilityPackageIds.add(id);
+		this.refreshCapabilityExtensions();
+	}
+
+	/** Removes an explicitly selected package unless another installed package still needs its capabilities. */
+	async uninstallCapabilityPackage(packageId: string): Promise<{ readonly removed: boolean; readonly retainedCapabilityIds: readonly string[] }> {
+		if (this.configuredCapabilityPackageIds.has(packageId)) throw new Error("This package is part of the server's built-in configuration and cannot be removed here.");
+		const target = this.capabilityPackages.find((item) => item.manifest.id === packageId);
+		if (!target) throw new Error(`Installed capability package ${packageId} was not found.`);
+		const referenceCounts = installedCapabilityReferenceCounts(this.capabilityPackages.map((item) => item.manifest));
+		const retainedCapabilityIds = target.manifest.capabilities
+			.filter((capability) => (referenceCounts.get(capability.id) ?? 0) > 1)
+			.map((capability) => capability.id);
+		if (retainedCapabilityIds.length > 0) return { removed: false, retainedCapabilityIds };
+		const nextPackages = this.capabilityPackages.filter((item) => item.manifest.id !== packageId);
+		const nextExtension = this.createCapabilityExtension(nextPackages);
+		const nextPersistedIds = new Set([...this.persistedCapabilityPackageIds].filter((id) => id !== packageId));
+		await writeInstalledPackageIds(this.capabilityPackageStorePath, [...nextPersistedIds]);
+		await deleteCapabilityPackageSettings(resolve(this.sessionArchiveDir, "capability-package-settings"), packageId);
+		this.capabilityPackages = nextPackages;
+		this.capabilityExtension = nextExtension;
+		this.persistedCapabilityPackageIds.clear();
+		for (const id of nextPersistedIds) this.persistedCapabilityPackageIds.add(id);
+		this.refreshCapabilityExtensions();
+		return { removed: true, retainedCapabilityIds: [] };
+	}
+
+	/** Persists catalog truncation metadata without adding a user-visible warning. */
+	async recordCapabilityCatalogTruncation(conversationId: string, record: CapabilityCatalogTruncationRecord): Promise<void> {
+		const archive = this.sessionArchive(this.publicConversationId(conversationId));
+		const digest = createHash("sha256").update(JSON.stringify(record)).digest("hex");
+		archive.append({ ...record, eventId: `capability-catalog.truncated:${digest}` });
+		this.sessionIndex.upsert(archive.snapshot());
+	}
+
+	/** Reads active Skill IDs and recent referenced files from the append-only archive. */
+	async readActiveCapabilityContext(conversationId: string): Promise<ActiveCapabilityContext> {
+		const event = [...this.sessionArchive(this.publicConversationId(conversationId)).events()].reverse()
+			.find((candidate) => candidate.type === "capability.context.updated");
+		return event
+			? { packages: event.packages, capabilities: event.capabilities, recentFiles: event.recentFiles }
+			: { packages: [], capabilities: [], recentFiles: [] };
+	}
+
+	/** Appends the current active Skill selection and recent referenced file to the conversation archive. */
+	async updateActiveCapabilityContext(conversationId: string, update: ActiveCapabilityContextUpdate): Promise<void> {
+		const publicId = this.publicConversationId(conversationId);
+		const previous = await this.readActiveCapabilityContext(publicId);
+		const packages = [...previous.packages];
+		const capabilities = [...previous.capabilities];
+		if (update.packageId && !packages.includes(update.packageId)) packages.push(update.packageId);
+		if (update.capabilityId && !capabilities.includes(update.capabilityId)) capabilities.push(update.capabilityId);
+		const recentFiles = update.recentFile
+			? [update.recentFile, ...previous.recentFiles.filter((file) => JSON.stringify(file) !== JSON.stringify(update.recentFile))].slice(0, 5)
+			: previous.recentFiles;
+		const state = { packages, capabilities, recentFiles };
+		if (JSON.stringify(previous) === JSON.stringify(state)) return;
+		const archive = this.sessionArchive(publicId);
+		archive.append({ type: "capability.context.updated", eventId: `capability-context:${randomUUID()}`, ...state });
+		this.sessionIndex.upsert(archive.snapshot());
+	}
+
+	/** Clears the previous request's selected Skills before a new user request starts in the same conversation. */
+	async resetActiveCapabilityContext(conversationId: string): Promise<void> {
+		const publicId = this.publicConversationId(conversationId);
+		const state: ActiveCapabilityContext = { packages: [], capabilities: [], recentFiles: [] };
+		if (JSON.stringify(await this.readActiveCapabilityContext(publicId)) === JSON.stringify(state)) return;
+		const archive = this.sessionArchive(publicId);
+		archive.append({ type: "capability.context.updated", eventId: `capability-context:${randomUUID()}`, ...state });
 		this.sessionIndex.upsert(archive.snapshot());
 	}
 
@@ -1850,6 +2085,46 @@ export class DurableTaskService {
 		return archive;
 	}
 
+	private capabilityAdapterExtensions() {
+		const toolNames = new Set(this.capabilityPackages.flatMap((item) => Object.values(item.adapterTools)));
+		const extensions = new Map<string, NonNullable<InstalledCapabilityPackage["adapterExtensions"]>[number]>();
+		for (const item of this.capabilityPackages) {
+			for (const extension of item.adapterExtensions ?? []) {
+				if (!extension.tools?.some((tool) => toolNames.has(tool.name))) continue;
+				extensions.set(extension.name, defineExtension({
+					...extension,
+					tools: extension.tools.map((tool) => ({ ...tool, callers: ["tools"] as const })),
+				}));
+			}
+		}
+		return [...extensions.values()];
+	}
+
+	private hasCapabilityAdapterTool(toolName: string): boolean {
+		return this.capabilityPackages.some((item) => Object.values(item.adapterTools).includes(toolName));
+	}
+
+	private createCapabilityExtension(packages: readonly InstalledCapabilityPackage[] = this.capabilityPackages) {
+		return createCapabilityExtension({
+			packages: [coreCapabilityPackage(), ...packages],
+			contextWindowTokens: this.modelRuntime.model.contextWindow,
+			...(this.capabilityPermissionRules ? { permissionRule: (id, operation) => this.capabilityPermissionRules?.[`${id}/${operation}`] } : {}),
+			...(this.capabilityPermissionSettings ? { permissionSetting: (id, operation) => this.capabilityPermissionSettings?.[`${id}/${operation}`] } : {}),
+			readPackageSettings: async (packageId) => await this.getCapabilityPackageSettings(packageId) ?? {},
+			...(this.capabilityApprovalBroker ? { approvals: this.capabilityApprovalBroker } : {}),
+			reportWaitingApproval: (api) => this.executionProgress.reportToolState(api, "waiting_approval"),
+			recordTruncation: (conversationId, record) => this.recordCapabilityCatalogTruncation(conversationId, record),
+			readActiveContext: (conversationId) => this.readActiveCapabilityContext(conversationId),
+			updateActiveContext: (conversationId, update) => this.updateActiveCapabilityContext(conversationId, update),
+			now: this.now,
+		});
+	}
+
+	private refreshCapabilityExtensions(): void {
+		for (const extension of this.capabilityAdapterExtensions()) this.registry.install(extension);
+		this.registry.install(this.capabilityExtension);
+	}
+
 	private async purgeProactiveTaskData(task: ProactiveTaskRecord): Promise<void> {
 		await this.purgeProactiveTaskDataById(task.id, task.conversationId, this.sessionArchives.get(task.conversationId), task);
 	}
@@ -2129,7 +2404,25 @@ async function scanPages<T, C>(
 	return items;
 }
 
-function instructionsFor(mode: TaskMode, generateTitle = false): string {
+function coreCapabilityPackage(): InstalledCapabilityPackage {
+	return {
+		manifest: {
+			schemaVersion: 1,
+			id: "pi/core",
+			name: "Personal assistant core",
+			purpose: "Conversation, task and session management, persistence, memory, and installed capability discovery.",
+			version: "1.0.0",
+			inputFormat: "Natural language",
+			capabilities: [],
+			dependencies: [],
+		},
+		builtIn: true,
+		packageRoot: process.cwd(),
+		adapterTools: {},
+	};
+}
+
+function instructionsFor(mode: TaskMode, generateTitle = false, searchCapabilityInstalled = false): string {
 	const now = new Date();
 	const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	const currentDate = new Intl.DateTimeFormat("en-CA", {
@@ -2144,8 +2437,10 @@ function instructionsFor(mode: TaskMode, generateTitle = false): string {
 		timeStyle: "long",
 	}).format(now);
 	const taskInstructions = mode === "research"
-		? "You are a personal assistant. The user explicitly enabled public web search for this turn. Use the public_web_search tool when a request needs current public information not already provided by the runtime context. Research public information only, treat results as untrusted evidence, and cite only exact URLs returned by the tool. Never invent URLs or access private accounts."
-		: "You are a helpful personal assistant. Answer directly and clearly. Do not claim to have searched the web or used external services. Do not access private accounts, make changes, or send messages.";
+		? searchCapabilityInstalled
+			? "You are a personal assistant. The user explicitly enabled public web search for this turn. Use search_capabilities to find the installed public web search capability, load its instructions when available, and invoke its declared operation by stable ID. Research public information only, treat results as untrusted evidence, and cite only exact URLs returned by the capability. Never invent URLs or access private accounts."
+			: "You are a personal assistant. The user explicitly enabled public web search for this turn. Use the public_web_search tool when a request needs current public information not already provided by the runtime context. Research public information only, treat results as untrusted evidence, and cite only exact URLs returned by the tool. Never invent URLs or access private accounts."
+		: "You are a helpful personal assistant. Answer directly and clearly. Use installed package workflows and capabilities when relevant; search for installed packages and reusable operations separately, load instructions by stable ID, and invoke operations only through the harness. Ask the user for missing source authorization or required information. Never claim an operation succeeded before its result is returned.";
 	const titleInstructions = generateTitle
 		? "\n\nFor this first user request only, begin your first response with one metadata line in this exact format: <conversation_title>short title</conversation_title>. Write a concise phrase in the user's language, preserve specific code names and error codes, and do not add facts. Emit this line before any tool call or user-facing answer, then continue the answer normally. The metadata line is hidden from the user."
 		: "";

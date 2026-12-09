@@ -32,10 +32,28 @@ const proactiveNavCount = document.querySelector("#proactive-nav-count");
 const proactiveLoadMessage = document.querySelector("#proactive-load-message");
 const proactiveFormMessage = document.querySelector("#proactive-form-message");
 const proactiveSubmitButton = document.querySelector("#proactive-submit");
+const capabilityPackageList = document.querySelector("#capability-package-list");
+const capabilityLoadMessage = document.querySelector("#capability-load-message");
+const capabilityInstallDialog = document.querySelector("#capability-install-dialog");
+const capabilityInstallForm = document.querySelector("#capability-install-form");
+const capabilityInstallPlan = document.querySelector("#capability-install-plan");
+const capabilityInstallError = document.querySelector("#capability-install-error");
+const capabilitySettingsDialog = document.querySelector("#capability-settings-dialog");
+const capabilitySettingsFrame = document.querySelector("#capability-settings-frame");
+const closeCapabilitySettingsButton = document.querySelector("#close-capability-settings");
+const capabilitySettingsStatus = document.querySelector("#capability-settings-status");
+let capabilitySettingsNonce;
+let capabilitySettingsFrameLoadVersion = 0;
+let capabilitySettingsFrameReady = false;
+let capabilitySettingsFrameLoaded = false;
+let capabilitySettingsReadyNonce;
+let capabilitySettingsReadyPort;
+let capabilitySettingsBridgePort;
 const views = {
 	chat: document.querySelector("#chat-view"),
 	proactive: document.querySelector("#proactive-view"),
 	plugins: document.querySelector("#plugins-view"),
+	capabilities: document.querySelector("#capabilities-view"),
 	settings: document.querySelector("#settings-view"),
 };
 
@@ -44,7 +62,7 @@ let proactiveTasks = [];
 let pendingApprovals = [];
 const initialQuery = new URLSearchParams(location.search);
 const requestedView = initialQuery.get("view");
-let activeView = requestedView === "settings" || requestedView === "plugins" || requestedView === "proactive" ? requestedView : "chat";
+let activeView = requestedView === "settings" || requestedView === "plugins" || requestedView === "capabilities" || requestedView === "proactive" ? requestedView : "chat";
 let selectedConversationId = initialQuery.get("conversation");
 let conversationSelectionInitialized = selectedConversationId !== null;
 const initialProactiveTask = initialQuery.get("proactiveTask");
@@ -73,6 +91,7 @@ let pendingProactiveSubmission = readPendingProactiveSubmission();
 let pendingProactiveRetryTimer;
 let pendingProactiveRetryDelay = 1000;
 let searchEnabled = localStorage.getItem("pi.public-search-enabled") === "true";
+let pendingCapabilityInstallation;
 
 if (pendingSubmission) requestInput.value = pendingSubmission.request;
 if (pendingProactiveSubmission) {
@@ -1343,6 +1362,10 @@ async function readJson(response) {
 	return body;
 }
 
+function isPlainObject(value) {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function readPendingSubmission() {
 	try {
 		const value = JSON.parse(localStorage.getItem(pendingSubmissionKey) || "null");
@@ -1570,6 +1593,231 @@ async function loadConfiguration() {
 	}
 }
 
+async function loadCapabilityPackages() {
+	capabilityLoadMessage.textContent = "";
+	try {
+		const packages = await readJson(await fetch("/api/capability-packages", { headers: { Accept: "application/json" } }));
+		capabilityPackageList.replaceChildren();
+		if (packages.length === 0) {
+			capabilityPackageList.append(createCapabilityText("p", "当前没有可用的能力包。"));
+			return;
+		}
+		for (const packageInfo of packages) {
+			const card = document.createElement("article");
+			card.className = "plugin-card capability-card";
+			const top = document.createElement("div");
+			top.className = "plugin-card-top";
+			const icon = document.createElement("span");
+			icon.className = "plugin-card-icon";
+			icon.textContent = "◈";
+			const state = document.createElement("span");
+			state.className = packageInfo.installed ? "plugin-ready is-ready" : "plugin-ready";
+			state.textContent = packageInfo.installed ? "已安装" : `版本 ${packageInfo.version}`;
+			top.append(icon, state);
+			card.append(top, createCapabilityText("h2", packageInfo.name), createCapabilityText("p", packageInfo.purpose), createCapabilityText("p", `ID：${packageInfo.id}`));
+			const capabilities = packageInfo.capabilities.map((item) => item.name).join("、") || "无独立操作";
+			card.append(createCapabilityText("p", `包含能力：${capabilities}`));
+			const footer = document.createElement("div");
+			footer.className = "plugin-card-footer";
+			footer.append(createCapabilityText("span", `${packageInfo.publisher ?? packageInfo.id.split("/")[0]} · ${packageInfo.version}`));
+			if (packageInfo.installed) {
+				if (packageInfo.settingsPageAvailable) {
+					footer.append(createCapabilityButton("设置", () => void openCapabilitySettings(packageInfo.id, packageInfo.name)));
+				}
+				if (packageInfo.id !== "pi/core") {
+					const remove = createCapabilityButton("移除", () => void removeCapabilityPackage(packageInfo.id));
+					footer.append(remove);
+				}
+			} else {
+				footer.append(createCapabilityButton("查看并安装", () => void reviewCapabilityPackage(packageInfo.id)));
+			}
+			card.append(footer);
+			capabilityPackageList.append(card);
+		}
+	} catch (error) {
+		capabilityLoadMessage.textContent = error instanceof Error ? error.message : "无法读取能力包目录。";
+	}
+}
+
+function openCapabilitySettings(packageId, packageName) {
+	document.querySelector("#capability-settings-heading").textContent = `${packageName} · 设置`;
+	capabilitySettingsStatus.textContent = "正在加载设置…";
+	capabilitySettingsNonce = crypto.randomUUID();
+	capabilitySettingsFrameReady = false;
+	capabilitySettingsFrameLoaded = false;
+	capabilitySettingsReadyNonce = undefined;
+	capabilitySettingsReadyPort?.close();
+	capabilitySettingsReadyPort = undefined;
+	capabilitySettingsFrameLoadVersion = 0;
+	capabilitySettingsBridgePort?.close();
+	capabilitySettingsBridgePort = undefined;
+	capabilitySettingsFrame.src = `/api/capability-packages/${encodeURIComponent(packageId)}/settings#bridge=${capabilitySettingsNonce}`;
+	capabilitySettingsDialog.showModal();
+}
+
+closeCapabilitySettingsButton.addEventListener("click", () => capabilitySettingsDialog.close());
+capabilitySettingsDialog.addEventListener("close", () => {
+	capabilitySettingsNonce = undefined;
+	capabilitySettingsFrameReady = false;
+	capabilitySettingsReadyPort?.close();
+	capabilitySettingsReadyPort = undefined;
+	capabilitySettingsBridgePort?.close();
+	capabilitySettingsBridgePort = undefined;
+	capabilitySettingsFrame.src = "about:blank";
+});
+capabilitySettingsFrame.addEventListener("load", () => {
+	const pendingNonce = capabilitySettingsReadyNonce;
+	const pendingPort = capabilitySettingsReadyPort;
+	capabilitySettingsBridgePort?.close();
+	capabilitySettingsBridgePort = undefined;
+	capabilitySettingsFrameReady = false;
+	capabilitySettingsFrameLoadVersion++;
+	capabilitySettingsFrameLoaded = true;
+	if (pendingNonce && pendingPort && pendingNonce === capabilitySettingsNonce)
+		connectCapabilitySettingsFrame(pendingNonce, capabilitySettingsFrameLoadVersion, pendingPort);
+});
+window.addEventListener("message", (event) => {
+	if (event.source !== capabilitySettingsFrame.contentWindow || event.origin !== "null" || !isPlainObject(event.data)) return;
+	if (event.data.nonce !== capabilitySettingsNonce) return;
+	if (event.data.type === "pi-capability-settings:ready" && !capabilitySettingsFrameReady && event.ports[0]) {
+		capabilitySettingsReadyNonce = event.data.nonce;
+		capabilitySettingsReadyPort = event.ports[0];
+		if (capabilitySettingsFrameLoaded)
+			connectCapabilitySettingsFrame(event.data.nonce, capabilitySettingsFrameLoadVersion, event.ports[0]);
+	}
+});
+
+function connectCapabilitySettingsFrame(nonce, loadVersion, port) {
+	capabilitySettingsFrameReady = true;
+	capabilitySettingsReadyNonce = undefined;
+	capabilitySettingsReadyPort = undefined;
+	capabilitySettingsBridgePort?.close();
+	capabilitySettingsBridgePort = port;
+	port.onmessage = (event) => {
+		if (!isPlainObject(event.data) || event.data.nonce !== nonce) return;
+		if (event.data.type === "pi-capability-settings:save" && isPlainObject(event.data.settings))
+			void saveCapabilitySettings(nonce, event.data.settings, loadVersion, port);
+	};
+	void initializeCapabilitySettingsFrame(nonce, loadVersion, port);
+}
+
+async function initializeCapabilitySettingsFrame(nonce, loadVersion, port) {
+	const packageId = capabilitySettingsFrame.src.match(/\/api\/capability-packages\/([^/]+)\/settings(?:#.*)?$/u)?.[1];
+	if (!packageId || packageId === "about:blank") return;
+	try {
+		const settings = await readJson(await fetch(`/api/capability-packages/${packageId}/settings/data`, { headers: { Accept: "application/json" } }));
+		if (nonce !== capabilitySettingsNonce || loadVersion !== capabilitySettingsFrameLoadVersion || port !== capabilitySettingsBridgePort) return;
+		port.postMessage({ type: "pi-capability-settings:init", nonce, settings });
+		capabilitySettingsStatus.textContent = "设置已加载。保存后会保留在此安装中。";
+	} catch (error) {
+		if (nonce !== capabilitySettingsNonce || loadVersion !== capabilitySettingsFrameLoadVersion || port !== capabilitySettingsBridgePort) return;
+		capabilitySettingsStatus.textContent = error instanceof Error ? error.message : "无法加载能力包设置。";
+	}
+}
+
+async function saveCapabilitySettings(nonce, settings, loadVersion, port) {
+	const packageId = capabilitySettingsFrame.src.match(/\/api\/capability-packages\/([^/]+)\/settings(?:#.*)?$/u)?.[1];
+	if (!packageId) return;
+	capabilitySettingsStatus.textContent = "正在保存设置…";
+	try {
+		const response = await fetch(`/api/capability-packages/${packageId}/settings/data`, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify(settings),
+		});
+		await readJson(response);
+		if (nonce !== capabilitySettingsNonce || loadVersion !== capabilitySettingsFrameLoadVersion || port !== capabilitySettingsBridgePort) return;
+		capabilitySettingsStatus.textContent = "设置已保存。";
+		port.postMessage({ type: "pi-capability-settings:saved", nonce });
+	} catch (error) {
+		if (nonce !== capabilitySettingsNonce || loadVersion !== capabilitySettingsFrameLoadVersion || port !== capabilitySettingsBridgePort) return;
+		capabilitySettingsStatus.textContent = error instanceof Error ? error.message : "无法保存能力包设置。";
+		port.postMessage({ type: "pi-capability-settings:error", nonce, message: capabilitySettingsStatus.textContent });
+	}
+}
+
+async function reviewCapabilityPackage(packageId) {
+	capabilityInstallError.textContent = "";
+	try {
+		const plan = await readJson(await fetch(`/api/capability-packages/${encodeURIComponent(packageId)}/plan`, { headers: { Accept: "application/json" } }));
+		if (!plan.ok) throw new Error(plan.error);
+		if (plan.packages.length === 0) throw new Error("该能力包已安装。");
+		pendingCapabilityInstallation = { packageId, plan };
+		capabilityInstallPlan.replaceChildren();
+		for (const item of plan.packages) {
+			const section = document.createElement("section");
+			section.className = "capability-plan-package";
+			section.append(createCapabilityText("h3", `${item.name} · ${item.version}`), createCapabilityText("p", `ID：${item.id} · 发布者：${item.publisher}`));
+			if (item.dependencies.length > 0) section.append(createCapabilityText("p", `依赖：${item.dependencies.map((dependency) => `${dependency.id}@${dependency.version}`).join("、")}`));
+			if (item.operations.length > 0) {
+				const list = document.createElement("ul");
+				for (const operation of item.operations) {
+					const label = operation.permission === "allow" ? "允许" : operation.permission === "ask" ? "需确认" : "禁止";
+					list.append(createCapabilityText("li", `${operation.capabilityId}/${operation.name}：${operation.description}（${label}）`));
+				}
+				section.append(list);
+			}
+			capabilityInstallPlan.append(section);
+		}
+		capabilityInstallDialog.showModal();
+	} catch (error) {
+		capabilityLoadMessage.textContent = error instanceof Error ? error.message : "无法生成安装计划。";
+	}
+}
+
+async function installCapabilityPackage() {
+	if (!pendingCapabilityInstallation) return;
+	const { packageId, plan } = pendingCapabilityInstallation;
+	const button = document.querySelector("#confirm-capability-install");
+	button.disabled = true;
+	capabilityInstallError.textContent = "";
+	try {
+		await readJson(await fetch(`/api/capability-packages/${encodeURIComponent(packageId)}`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ approvedPlan: plan.packages.map(({ id, version }) => ({ id, version })) }),
+		}));
+		capabilityInstallDialog.close();
+		pendingCapabilityInstallation = undefined;
+		await loadCapabilityPackages();
+	} catch (error) {
+		capabilityInstallError.textContent = error instanceof Error ? error.message : "安装失败。";
+		if (capabilityInstallError.textContent.includes("plan changed")) {
+			capabilityInstallDialog.close();
+			pendingCapabilityInstallation = undefined;
+			await reviewCapabilityPackage(packageId);
+		}
+	} finally {
+		button.disabled = false;
+	}
+}
+
+async function removeCapabilityPackage(packageId) {
+	capabilityLoadMessage.textContent = "";
+	try {
+		const result = await readJson(await fetch(`/api/capability-packages/${encodeURIComponent(packageId)}`, { method: "DELETE" }));
+		if (!result.removed) capabilityLoadMessage.textContent = `仍有已安装 package 使用这些共享能力：${result.retainedCapabilityIds.join(", ")}`;
+		await loadCapabilityPackages();
+	} catch (error) {
+		capabilityLoadMessage.textContent = error instanceof Error ? error.message : "无法移除该能力包。";
+	}
+}
+
+function createCapabilityText(tag, content) {
+	const element = document.createElement(tag);
+	element.textContent = content;
+	return element;
+}
+
+function createCapabilityButton(label, action) {
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = "plugin-enable";
+	button.textContent = label;
+	button.addEventListener("click", action);
+	return button;
+}
+
 function setCredentialStatus(selector, configured) {
 	const element = document.querySelector(selector);
 	element.textContent = configured ? "已配置" : "尚未配置";
@@ -1658,7 +1906,16 @@ document.querySelectorAll("[data-view]").forEach((button) => button.addEventList
 	if (button.dataset.view === "proactive") navigateProactive("home");
 	else showView(button.dataset.view);
 	if (button.dataset.view === "settings" || button.dataset.view === "plugins") void loadConfiguration();
+	if (button.dataset.view === "capabilities") void loadCapabilityPackages();
 }));
+capabilityInstallForm.addEventListener("submit", (event) => {
+	event.preventDefault();
+	void installCapabilityPackage();
+});
+document.querySelector("#cancel-capability-install").addEventListener("click", () => {
+	capabilityInstallDialog.close();
+	pendingCapabilityInstallation = undefined;
+});
 document.querySelectorAll("[data-proactive-screen]").forEach((button) => button.addEventListener("click", () => {
 	if (button.dataset.proactiveScreen === "home") navigateProactive("home");
 }));
@@ -1714,7 +1971,7 @@ window.addEventListener("popstate", () => {
 	const query = new URLSearchParams(location.search);
 	conversationSelectionInitialized = true;
 	const nextView = query.get("view");
-	activeView = nextView === "settings" || nextView === "plugins" || nextView === "proactive" ? nextView : "chat";
+	activeView = nextView === "settings" || nextView === "plugins" || nextView === "capabilities" || nextView === "proactive" ? nextView : "chat";
 	selectedConversationId = query.get("conversation");
 	const task = query.get("proactiveTask");
 	proactiveScreen = task === "create" ? "create" : task === "history" ? "history" : task ? "detail" : "home";
@@ -1722,6 +1979,7 @@ window.addEventListener("popstate", () => {
 	renderProactiveTasks();
 	showView(activeView, "restore");
 	if (activeView === "settings" || activeView === "plugins") void loadConfiguration();
+	if (activeView === "capabilities") void loadCapabilityPackages();
 	if (selectedConversationId) {
 		renderConversation();
 		renderHistory();
@@ -1786,3 +2044,4 @@ if (pendingSubmission !== undefined) {
 }
 if (pendingProactiveSubmission !== undefined) void sendProactiveSubmission();
 if (activeView === "settings" || activeView === "plugins") void loadConfiguration();
+if (activeView === "capabilities") void loadCapabilityPackages();

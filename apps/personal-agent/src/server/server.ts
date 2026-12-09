@@ -10,6 +10,8 @@ import { DurableTaskService, openDurableTaskService, type DurableTaskServiceOpti
 import { PcCommandBroker, type PcCommandResult } from "./pc-companion.ts";
 import { normalizeConversationTitle } from "./conversation-title.ts";
 import { isTaskFileReferences } from "./task-file-references.ts";
+import { isStableId } from "./capabilities/manifest.ts";
+import { isCapabilityPackageSettings } from "./capabilities/package-settings.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 
@@ -18,7 +20,7 @@ export type PersonalAgentServerOptions = {
 	readonly port?: number;
 	readonly env?: NodeJS.ProcessEnv;
 	readonly taskService?: DurableTaskService;
-	readonly taskServiceOptions?: Pick<DurableTaskServiceOptions, "now" | "schedulerIntervalMs" | "proactiveTimeoutMs">;
+	readonly taskServiceOptions?: Pick<DurableTaskServiceOptions, "now" | "schedulerIntervalMs" | "proactiveTimeoutMs" | "capabilityPackages" | "availableCapabilityPackages" | "capabilityPermissionRules" | "capabilityPermissionSettings">;
 	readonly modelRuntime?: ModelRuntime;
 	readonly authorize?: (request: IncomingMessage) => boolean | Promise<boolean>;
 	readonly pcCommandBroker?: PcCommandBroker;
@@ -43,6 +45,7 @@ export async function startPersonalAgentServer(
 	const modelRuntime = options.modelRuntime ?? createModelRuntime(env);
 	const pcCompanionToken = options.pcCompanionToken ?? env.AGENT_PC_COMPANION_TOKEN?.trim();
 	const pcCommandBroker = options.pcCommandBroker ?? (pcCompanionToken ? new PcCommandBroker() : undefined);
+	const approvalBroker = pcCommandBroker ?? new PcCommandBroker();
 	const ownsTaskService = options.taskService === undefined;
 	const tasks = options.taskService ?? await openDurableTaskService(
 		modelRuntime,
@@ -53,11 +56,12 @@ export async function startPersonalAgentServer(
 			...(env.AGENT_CLOUD_OUTPUT_DIR ? { generatedCloudFilesDir: env.AGENT_CLOUD_OUTPUT_DIR } : {}),
 			...(pcCommandBroker ? { pcCommandBroker } : {}),
 			...options.taskServiceOptions,
+			capabilityApprovalBroker: approvalBroker,
 		},
 	);
 	const authorize = options.authorize ?? loopbackOnly;
 	const server = createServer((request, response) => {
-		void handleRequest(request, response, tasks, modelRuntime.configuration, authorize, options.staticAssets ?? {}, pcCommandBroker, pcCompanionToken).catch(
+		void handleRequest(request, response, tasks, modelRuntime.configuration, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken).catch(
 			(error: unknown) => {
 				if (response.headersSent) {
 					response.destroy(error instanceof Error ? error : undefined);
@@ -94,6 +98,7 @@ async function handleRequest(
 	authorize: (request: IncomingMessage) => boolean | Promise<boolean>,
 	staticAssets: PersonalAgentServerOptions["staticAssets"],
 	pcCommandBroker: PcCommandBroker | undefined,
+	approvalBroker: PcCommandBroker,
 	pcCompanionToken: string | undefined,
 ): Promise<void> {
 	const url = new URL(request.url ?? "/", "http://localhost");
@@ -171,12 +176,12 @@ async function handleRequest(
 	}
 	if (!(await authorize(request))) return writeJson(response, 401, { error: "Sign in to use this personal agent." });
 	if (request.method === "GET" && url.pathname === "/api/approvals")
-		return writeJson(response, 200, (pcCommandBroker?.pendingApprovals() ?? []).map((approval) => ({
+		return writeJson(response, 200, approvalBroker.pendingApprovals().map((approval) => ({
 			...approval,
 			conversationId: tasks.publicConversationId(approval.conversationId),
 		})));
 	const approvalPath = /^\/api\/approvals\/([^/]+)$/u.exec(url.pathname);
-	if (request.method === "POST" && approvalPath && pcCommandBroker) {
+	if (request.method === "POST" && approvalPath) {
 		let commandId: string;
 		try {
 			commandId = decodeURIComponent(approvalPath[1]!);
@@ -190,7 +195,7 @@ async function handleRequest(
 			return writeJson(response, 400, { error: errorText(error) });
 		}
 		if (!isApprovalDecision(input)) return writeJson(response, 400, { error: "Provide the exact command and an approve or reject decision." });
-		const decision = pcCommandBroker.decideApproval(commandId, input.command, input.approved);
+		const decision = approvalBroker.decideApproval(commandId, input.command, input.approved);
 		return decision === "accepted"
 			? writeJson(response, 202, { accepted: true })
 			: decision === "mismatch"
@@ -198,6 +203,100 @@ async function handleRequest(
 				: writeJson(response, 404, { error: "Approval request is no longer pending." });
 	}
 	if (request.method === "GET" && url.pathname === "/api/config") return writeJson(response, 200, configuration);
+	if (request.method === "GET" && url.pathname === "/api/capability-packages")
+		return writeJson(response, 200, tasks.listCapabilityPackages());
+	const capabilityPlanPath = /^\/api\/capability-packages\/([^/]+)\/plan$/u.exec(url.pathname);
+	if (request.method === "GET" && capabilityPlanPath) {
+		let packageId: string;
+		try {
+			packageId = decodeURIComponent(capabilityPlanPath[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid package id." });
+		}
+		return writeJson(response, 200, tasks.planCapabilityPackageInstallation(packageId));
+	}
+	const capabilitySettingsPath = /^\/api\/capability-packages\/([^/]+)\/settings$/u.exec(url.pathname);
+	if (request.method === "GET" && capabilitySettingsPath) {
+		let packageId: string;
+		try {
+			packageId = decodeURIComponent(capabilitySettingsPath[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid package id." });
+		}
+		const page = await tasks.loadCapabilityPackageSettingsPage(packageId);
+		if (page === undefined) return writeJson(response, 404, { error: "This installed package has no settings page." });
+		response.writeHead(200, {
+			"Content-Type": "text/html; charset=utf-8",
+			"Cache-Control": "no-store",
+			"X-Content-Type-Options": "nosniff",
+			"Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; navigate-to 'none'; base-uri 'none'; frame-ancestors 'self'",
+			"Referrer-Policy": "no-referrer",
+		});
+		response.end(page);
+		return;
+	}
+	const capabilitySettingsDataPath = /^\/api\/capability-packages\/([^/]+)\/settings\/data$/u.exec(url.pathname);
+	if (capabilitySettingsDataPath) {
+		let packageId: string;
+		try {
+			packageId = decodeURIComponent(capabilitySettingsDataPath[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid package id." });
+		}
+		if (request.method === "GET") {
+			const settings = await tasks.getCapabilityPackageSettings(packageId);
+			return settings === undefined
+				? writeJson(response, 404, { error: "The capability package is not installed." })
+				: writeJson(response, 200, settings);
+		}
+		if (request.method === "PUT") {
+			let input: unknown;
+			try {
+				input = await readRequest(request);
+			} catch (error) {
+				return writeJson(response, 400, { error: errorText(error) });
+			}
+			if (!isCapabilityPackageSettings(input)) return writeJson(response, 400, { error: "Package settings must be a JSON object." });
+			return await tasks.setCapabilityPackageSettings(packageId, input)
+				? writeJson(response, 200, { saved: true })
+				: writeJson(response, 404, { error: "The capability package is not installed." });
+		}
+	}
+	const capabilityPackagePath = /^\/api\/capability-packages\/([^/]+)$/u.exec(url.pathname);
+	if (capabilityPackagePath) {
+		let packageId: string;
+		try {
+			packageId = decodeURIComponent(capabilityPackagePath[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid package id." });
+		}
+		if (request.method === "POST") {
+			let input: unknown;
+			try {
+				input = await readRequest(request);
+			} catch (error) {
+				return writeJson(response, 400, { error: errorText(error) });
+			}
+			if (!isCapabilityInstallConfirmation(input))
+				return writeJson(response, 400, { error: "Confirm the exact package and dependency plan shown before installation." });
+			try {
+				await tasks.installCapabilityPackage(packageId, input.approvedPlan);
+				return writeJson(response, 202, { installed: true, packageId });
+			} catch (error) {
+				return writeJson(response, 409, { error: errorText(error) });
+			}
+		}
+		if (request.method === "DELETE") {
+			try {
+				const result = await tasks.uninstallCapabilityPackage(packageId);
+				return result.removed
+					? writeJson(response, 200, result)
+					: writeJson(response, 409, { ...result, error: "The package is still needed by another installed package." });
+			} catch (error) {
+				return writeJson(response, 409, { error: errorText(error) });
+			}
+		}
+	}
 	if (request.method === "GET" && url.pathname === "/api/proactive-tasks")
 		return writeJson(response, 200, await tasks.listProactiveTasks());
 	if (request.method === "POST" && url.pathname === "/api/proactive-tasks") {
@@ -446,6 +545,19 @@ function isApprovalDecision(value: unknown): value is { readonly command: string
 		"approved" in value && typeof value.approved === "boolean"
 	);
 }
+
+function isCapabilityInstallConfirmation(value: unknown): value is { readonly approvedPlan: readonly { readonly id: string; readonly version: string }[] } {
+	if (value === null || typeof value !== "object" || Array.isArray(value) || !("approvedPlan" in value) || !Array.isArray(value.approvedPlan)) return false;
+	return value.approvedPlan.every(isCapabilityInstallPlanEntry) &&
+		new Set(value.approvedPlan.map((item) => item.id)).size === value.approvedPlan.length;
+}
+
+function isCapabilityInstallPlanEntry(value: unknown): value is { readonly id: string; readonly version: string } {
+	return value !== null && typeof value === "object" && !Array.isArray(value) &&
+		"id" in value && typeof value.id === "string" && isStableId(value.id) &&
+		"version" in value && typeof value.version === "string" && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(value.version);
+}
+
 
 async function readRequest(request: IncomingMessage): Promise<unknown> {
 	const chunks: Buffer[] = [];

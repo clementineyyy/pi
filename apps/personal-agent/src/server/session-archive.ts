@@ -7,6 +7,7 @@ import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-age
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { Message } from "@earendil-works/pi-ai";
 import type { ExecutionStep, ProactiveNotification, ProactiveTask, TaskFileReference, TaskMode } from "../shared/contracts.ts";
+import type { CapabilityCatalogTruncationRecord } from "./capabilities/prompt-catalog.ts";
 import { isGeneratedCloudFileReference, type GeneratedCloudFileReference } from "./generated-cloud-files.ts";
 import { formatTaskRequestForModel, isTaskFileReferences } from "./task-file-references.ts";
 
@@ -86,6 +87,14 @@ export type PersonalAgentSessionEvent =
 			readonly documentKey: string;
 			readonly document: JsonObject;
 			readonly migratedAt: string;
+	  }
+	| (CapabilityCatalogTruncationRecord & { readonly eventId: string })
+	| {
+			readonly type: "capability.context.updated";
+			readonly eventId: string;
+			readonly packages: readonly string[];
+			readonly capabilities: readonly string[];
+			readonly recentFiles: readonly { readonly packageId: string; readonly capabilityId?: string; readonly path: string }[];
 	  }
 	| {
 			readonly type: "migration.message";
@@ -416,6 +425,17 @@ function isPersonalAgentSessionEvent(value: unknown): value is PersonalAgentSess
 			return typeof value.taskId === "string" && (value.recordType === "task" || value.recordType === "monitor-event" || value.recordType === "occurrence") && typeof value.recordKey === "string" && isRecord(value.record) && typeof value.recordedAt === "string";
 		case "migration.document":
 			return (value.documentKind === "personal-agent.proactive-task" || value.documentKind === "personal-agent.proactive-occurrence" || value.documentKind === "personal-agent.proactive-monitor-event") && typeof value.documentKey === "string" && isRecord(value.document) && typeof value.migratedAt === "string";
+		case "capability-catalog.truncated":
+			return Number.isSafeInteger(value.contextWindowTokens) && Number.isSafeInteger(value.budgetTokens) &&
+				Number.isSafeInteger(value.originalEstimatedTokens) && Number.isSafeInteger(value.includedEstimatedTokens) &&
+				Array.isArray(value.shortenedPackageIds) && value.shortenedPackageIds.every((id) => typeof id === "string") &&
+				Array.isArray(value.namesOnlyPackageIds) && value.namesOnlyPackageIds.every((id) => typeof id === "string");
+		case "capability.context.updated":
+			return Array.isArray(value.packages) && value.packages.every((id) => typeof id === "string") &&
+				Array.isArray(value.capabilities) && value.capabilities.every((id) => typeof id === "string") &&
+				Array.isArray(value.recentFiles) && value.recentFiles.every((file) => isRecord(file) &&
+					typeof file.packageId === "string" && typeof file.path === "string" &&
+					(file.capabilityId === undefined || typeof file.capabilityId === "string"));
 		case "migration.message":
 			return (value.requestId === undefined || typeof value.requestId === "string") && typeof value.sourceEntryId === "string" && typeof value.messageIndex === "number" && Number.isSafeInteger(value.messageIndex) && value.messageIndex >= 0 && isMessage(value.message);
 		default:
