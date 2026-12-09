@@ -239,6 +239,16 @@ export class PersonalAgentSessionArchive {
 		return this.session.getSessionFile();
 	}
 
+	/** Returns the durable session name used as the conversation title. */
+	title(): string | undefined {
+		return this.session.getSessionName();
+	}
+
+	/** Appends a durable session name used as the conversation title. */
+	setTitle(title: string): void {
+		this.session.appendSessionInfo(title);
+	}
+
 	/** Returns session metadata and task state that can be reconstructed from this JSONL archive. */
 	snapshot(): PersonalAgentSessionSnapshot {
 		const sessionPath = this.session.getSessionFile();

@@ -38,8 +38,11 @@ test(
 				return originalFetch(input, init);
 			};
 		`);
-		await browser.click(".history-item-menu .proactive-task-menu-trigger");
-		await browser.waitFor("document.querySelector('.history-item-menu .proactive-task-menu-trigger')?.getAttribute('aria-expanded') === 'true'");
+		assert.equal(await browser.evaluate(`(() => {
+			const trigger = document.querySelector(".history-item-menu .proactive-task-menu-trigger");
+			trigger.click();
+			return trigger.getAttribute("aria-expanded");
+		})()`), "true");
 		await browser.click(".cancel-task-button");
 		await browser.waitFor("window.__cancelRequestSeen === true");
 		assert.equal(await browser.evaluate<string>(`document.querySelector('.cancel-task-button')?.textContent ?? ''`), "正在停止…");

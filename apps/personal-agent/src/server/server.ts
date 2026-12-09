@@ -8,6 +8,7 @@ import { createModelRuntime, type ModelRuntime } from "./model.ts";
 import { readMcpSearchConfiguration } from "./search.ts";
 import { DurableTaskService, openDurableTaskService, type DurableTaskServiceOptions } from "./durable-tasks.ts";
 import { PcCommandBroker, type PcCommandResult } from "./pc-companion.ts";
+import { normalizeConversationTitle } from "./conversation-title.ts";
 import { isTaskFileReferences } from "./task-file-references.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
@@ -343,8 +344,29 @@ async function handleRequest(
 	if (request.method === "GET" && url.pathname === "/api/export")
 		return writeJson(response, 200, await tasks.exportSessions());
 	const conversationEvents = /^\/api\/conversations\/([^/]+)\/events$/u.exec(url.pathname);
+	const conversationTitle = /^\/api\/conversations\/([^/]+)\/title$/u.exec(url.pathname);
 	const conversationCancel = /^\/api\/conversations\/([^/]+)\/cancel$/u.exec(url.pathname);
 	const conversationDelete = /^\/api\/conversations\/([^/]+)$/u.exec(url.pathname);
+	if (request.method === "PATCH" && conversationTitle) {
+		let id: string;
+		try {
+			id = decodeURIComponent(conversationTitle[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid conversation id." });
+		}
+		let input: unknown;
+		try {
+			input = await readRequest(request);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (input === null || typeof input !== "object" || !("title" in input) || typeof input.title !== "string")
+			return writeJson(response, 400, { error: "Provide a conversation title." });
+		const title = normalizeConversationTitle(input.title);
+		if (title === undefined) return writeJson(response, 400, { error: "Titles must contain 1 to 80 characters." });
+		const renamed = await tasks.renameConversation(id, title);
+		return renamed ? writeJson(response, 200, { title: renamed }) : writeJson(response, 404, { error: "Conversation not found." });
+	}
 	if (request.method === "DELETE" && conversationDelete) {
 		let id: string;
 		try {

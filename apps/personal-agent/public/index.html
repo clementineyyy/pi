@@ -145,6 +145,18 @@
 				</section>
 			</main>
 		</div>
+		<dialog id="rename-conversation-dialog" class="conversation-rename-dialog" aria-labelledby="rename-conversation-heading">
+			<form id="rename-conversation-form" class="conversation-rename-form">
+				<h2 id="rename-conversation-heading">重命名对话</h2>
+				<label for="rename-conversation-title">标题</label>
+				<input id="rename-conversation-title" name="title" type="text" maxlength="80" required autocomplete="off" />
+				<p id="rename-conversation-error" role="alert" aria-live="polite"></p>
+				<div class="conversation-rename-actions">
+					<button type="button" class="back-to-chat" id="cancel-conversation-title">取消</button>
+					<button type="submit" class="proactive-submit" id="save-conversation-title">保存</button>
+				</div>
+			</form>
+		</dialog>
 		<div class="sidebar-scrim" id="sidebar-scrim" hidden></div>
 	</body>
 </html>

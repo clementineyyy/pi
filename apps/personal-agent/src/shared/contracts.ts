@@ -26,6 +26,7 @@ export type ResearchTask = {
 	readonly conversationId: string;
 	readonly mode: TaskMode;
 	readonly request: string;
+	readonly conversationTitle?: string;
 	readonly state: TaskState;
 	readonly createdAt: string;
 	readonly updatedAt: string;

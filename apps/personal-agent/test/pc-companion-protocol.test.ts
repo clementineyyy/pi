@@ -127,6 +127,7 @@ test("a cloud task invokes the authenticated PC companion and uses its result", 
 			AGENT_MODEL_ID: "controlled-model",
 			AGENT_MODEL_API_KEY: "test-key",
 			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 		},
 		authorize: () => true,
 		pcCommandBroker: broker,
@@ -138,11 +139,14 @@ test("a cloud task invokes the authenticated PC companion and uses its result", 
 		await rm(directory, { recursive: true, force: true });
 	});
 	const origin = `http://${server.host}:${server.port}`;
-	const accepted = await fetch(`${origin}/api/tasks`, {
+	const acceptedResponse = await fetch(`${origin}/api/tasks`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({ requestId: "pc-agent-request-1", request: "List a folder on my PC." }),
-	}).then((response) => response.json()) as ResearchTask;
+	});
+	const acceptedBody = await acceptedResponse.json() as ResearchTask | { readonly error: string };
+	assert.equal(acceptedResponse.status, 202, JSON.stringify(acceptedBody));
+	const accepted = acceptedBody as ResearchTask;
 	assert.ok(accepted.id);
 	const approval = await waitFor(async () => {
 		const pending = await fetch(`${origin}/api/approvals`).then((response) => response.json()) as readonly { readonly commandId: string; readonly command: string }[];

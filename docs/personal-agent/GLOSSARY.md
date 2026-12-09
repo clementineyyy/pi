@@ -75,6 +75,10 @@ The record of a proactive task's completed, attempted, or canceled executions, r
 **Session archive**:
 The durable record of a session's conversation history, configuration, and metadata, including content included in model requests.
 
+**Conversation title**:
+A short label for finding a conversation in the recent-conversations list; it starts as a summary of the first user request and may be renamed by the user.
+_Avoid_: preview, conversation summary
+
 **Execution step**:
 A concise, user-visible record of a meaningful activity or state change during one agent task, such as thinking, invoking a capability, waiting for approval or a PC, and receiving a result.
 _Avoid_: chain of thought, internal reasoning

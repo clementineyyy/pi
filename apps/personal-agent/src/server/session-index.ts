@@ -113,6 +113,12 @@ export class PersonalAgentSessionIndex {
 		return row?.jsonl_path;
 	}
 
+	/** Returns the stored session name used as the conversation title. */
+	title(conversationId: string): string | undefined {
+		const row = this.database.prepare("SELECT title FROM session_metadata WHERE conversation_id = ?").get(conversationId) as { title?: string | null } | undefined;
+		return row?.title ?? undefined;
+	}
+
 	/** Lists cached session metadata in most-recently-used order. */
 	list(): readonly PersonalAgentConversationSummary[] {
 		const rows = this.database.prepare("SELECT conversation_id, session_id, preview, title, cwd, model_provider, model_id, recency FROM session_metadata ORDER BY recency DESC, conversation_id").all() as unknown as SessionRow[];

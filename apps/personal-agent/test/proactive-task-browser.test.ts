@@ -182,7 +182,8 @@ test(
 			return { besideTrigger, top: popup.top, bottom: popup.bottom, height: window.innerHeight, position: getComputedStyle(popupElement).position, inlineTop: popupElement.style.top, trigger: { left: trigger.left, right: trigger.right } };
 		})()`);
 		assert.equal(popupPosition.besideTrigger && popupPosition.top >= 0 && popupPosition.bottom <= popupPosition.height, true, JSON.stringify(popupPosition));
-		await browser.click(".conversation-menu-popup [role=menuitem]");
+		await browser.evaluate(`[...document.querySelectorAll(".conversation-menu-popup [role=menuitem]")]
+			.find((item) => item.textContent.includes("永久删除")).click()`);
 		await browser.waitFor(`!document.querySelector("#task-list")?.textContent.includes("First turn to delete")`);
 		assert.equal(new URL(await browser.evaluate<string>("location.href")).searchParams.has("conversation"), false);
 		const remainingTasks = await fetch(`${origin}/api/tasks`).then((response) => response.json()) as readonly { readonly conversationId: string }[];

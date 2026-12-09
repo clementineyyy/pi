@@ -5,6 +5,12 @@ const taskForm = document.querySelector("#task-form");
 const requestInput = document.querySelector("#task-request");
 const formMessage = document.querySelector("#form-message");
 const submitButton = document.querySelector("#submit-task");
+const renameConversationDialog = document.querySelector("#rename-conversation-dialog");
+const renameConversationForm = document.querySelector("#rename-conversation-form");
+const renameConversationInput = document.querySelector("#rename-conversation-title");
+const renameConversationError = document.querySelector("#rename-conversation-error");
+const saveConversationTitleButton = document.querySelector("#save-conversation-title");
+const cancelConversationTitleButton = document.querySelector("#cancel-conversation-title");
 const charCount = document.querySelector("#char-count");
 const connectionStatus = document.querySelector("#connection-status");
 const proactiveForm = document.querySelector("#proactive-task-form");
@@ -862,8 +868,9 @@ function renderHistory() {
 		button.type = "button";
 		button.className = `history-item${conversation.id === selectedConversationId ? " is-active" : ""}`;
 		button.setAttribute("aria-current", conversation.id === selectedConversationId ? "page" : "false");
-		button.textContent = first.request;
-		button.title = first.request;
+		const title = first.conversationTitle || first.request;
+		button.textContent = title;
+		button.title = title;
 		const meta = document.createElement("span");
 		meta.className = "history-item-meta";
 		meta.textContent = latest.state === "queued" || latest.state === "running" ? "处理中" : dateLabel(latest.updatedAt);
@@ -871,18 +878,18 @@ function renderHistory() {
 		button.addEventListener("click", () => openConversation(conversation.id));
 		const row = document.createElement("div");
 		row.className = "history-item-row";
-		row.append(button, createConversationMenu(conversation));
+		row.append(button, createConversationMenu(conversation, title));
 		taskList.append(row);
 	}
 }
 
-function createConversationMenu(conversation) {
+function createConversationMenu(conversation, title) {
 	const menu = document.createElement("div");
 	menu.className = "proactive-task-menu history-item-menu";
 	const trigger = document.createElement("button");
 	trigger.type = "button";
 	trigger.className = "proactive-task-menu-trigger";
-	trigger.setAttribute("aria-label", `${conversation.turns[0].request} 的更多操作`);
+	trigger.setAttribute("aria-label", `${title} 的更多操作`);
 	trigger.setAttribute("aria-haspopup", "menu");
 	trigger.setAttribute("aria-expanded", "false");
 	trigger.title = "更多操作";
@@ -900,15 +907,54 @@ function createConversationMenu(conversation) {
 		trigger.setAttribute("aria-expanded", String(!popup.hidden));
 		if (!popup.hidden) positionConversationMenuPopup(trigger, popup);
 	});
+	const rename = document.createElement("button");
+	rename.type = "button";
+	rename.className = "proactive-task-menu-item conversation-menu-item";
+	rename.setAttribute("role", "menuitem");
+	rename.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3.5 13.8-.8 3.5 3.5-.8L16.8 5.9l-2.7-2.7L3.5 13.8Z"/><path d="m12.7 4.6 2.7 2.7"/></svg><span>重命名</span>';
+	rename.addEventListener("click", () => openRenameConversation(conversation, title));
 	const remove = document.createElement("button");
 	remove.type = "button";
-	remove.className = "proactive-task-menu-item";
+	remove.className = "proactive-task-menu-item conversation-menu-item";
 	remove.setAttribute("role", "menuitem");
-	remove.textContent = "永久删除";
+	remove.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 6h11m-9.5 0 .6 10h7.8l.6-10M8 6V3.8h4V6m-3 2.2v5.3m2-5.3v5.3"/></svg><span>永久删除</span>';
 	remove.addEventListener("click", () => void deleteConversation(conversation.id, remove));
-	popup.append(remove);
+	popup.append(rename, remove);
 	menu.append(trigger);
 	return menu;
+}
+
+function openRenameConversation(conversation, title) {
+	renameConversationInput.value = title;
+	renameConversationError.textContent = "";
+	renameConversationDialog.dataset.conversationId = conversation.id;
+	renameConversationDialog.showModal();
+	renameConversationInput.focus();
+	renameConversationInput.select();
+}
+
+async function saveConversationTitle() {
+	if (!renameConversationForm.reportValidity()) return;
+	const conversationId = renameConversationDialog.dataset.conversationId;
+	const title = renameConversationInput.value.trim();
+	saveConversationTitleButton.disabled = true;
+	renameConversationError.textContent = "";
+	try {
+		const result = await readJson(await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/title`, {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify({ title }),
+		}));
+		if (typeof result.title !== "string") throw new Error("服务未返回已保存的标题。");
+		for (const task of tasks)
+			if ((task.conversationId || task.id) === conversationId) task.conversationTitle = result.title;
+		renderHistory();
+		renameConversationDialog.close();
+	} catch (error) {
+		renameConversationError.textContent = error instanceof Error ? error.message : "无法保存标题。";
+	} finally {
+		saveConversationTitleButton.disabled = false;
+	}
 }
 
 function positionConversationMenuPopup(trigger, popup) {
@@ -1306,7 +1352,8 @@ function readPendingSubmission() {
 }
 
 function isResearchTask(value) {
-	return value && typeof value === "object" && typeof value.id === "string" && typeof value.conversationId === "string";
+	return value && typeof value === "object" && typeof value.id === "string" && typeof value.conversationId === "string" &&
+		(value.conversationTitle === undefined || typeof value.conversationTitle === "string");
 }
 
 function replaceConversationTasks(conversationId, snapshot) {
@@ -1585,6 +1632,11 @@ requestInput.addEventListener("keydown", (event) => {
 	}
 });
 document.querySelector("#new-chat").addEventListener("click", () => newConversation());
+renameConversationForm.addEventListener("submit", (event) => {
+	event.preventDefault();
+	void saveConversationTitle();
+});
+cancelConversationTitleButton.addEventListener("click", () => renameConversationDialog.close());
 document.querySelector("#refresh-tasks").addEventListener("click", loadTasks);
 document.querySelector("#open-settings").addEventListener("click", () => {
 	showView("settings");
