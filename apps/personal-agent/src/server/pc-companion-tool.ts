@@ -217,9 +217,12 @@ export async function commandToolResult(result: PcCommandResult) {
 		? ""
 		: `${result.state === "not_started" ? "Command was not executed." : result.state === "unknown" ? "Command outcome is unknown." : result.state === "running" ? "Command started and is still running." : `Command exited with code ${result.exitCode ?? "unknown"}.`}\n`;
 	const limited = await limitMcpContent([{ type: "text", text: `${status}${output}` }]);
-	return result.state === "exited" && result.exitCode === 0
-		? { output: limited.content.filter((block) => block.type === "text") }
-		: { output: limited.content.filter((block) => block.type === "text"), isError: result.state !== "running" || result.exitCode !== 0 };
+	const details = { pcCommand: { state: result.state, ...(result.processId ? { processId: result.processId } : {}), ...(result.exitCode === undefined ? {} : { exitCode: result.exitCode }) } };
+	return result.state === "running"
+		? { output: limited.content.filter((block) => block.type === "text"), details }
+		: result.state === "exited" && result.exitCode === 0
+			? { output: limited.content.filter((block) => block.type === "text"), details }
+			: { output: limited.content.filter((block) => block.type === "text"), details, isError: true };
 }
 
 function toolError(message: string) {

@@ -80,6 +80,82 @@ test("issue #32: PC execution steps show approval, offline, completion, and surv
 	assert.deepEqual(restored.steps, task.steps, "the task snapshot should restore its archived steps after reopening the service");
 });
 
+test("a running PowerShell step follows the final wait_process result", { timeout: 30_000 }, async (t) => {
+	for (const exitCode of [0, 7]) {
+		const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-running-progress-"));
+		const command = `Write-Output 'process-${exitCode}'`;
+		const processId = `execution-progress-process-${exitCode}`;
+		const model = createRunningToolModel(command, processId);
+		await listen(model);
+		const modelAddress = model.address() as AddressInfo;
+		const broker = new PcCommandBroker();
+		const env = {
+			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+			AGENT_MODEL_ID: "execution-progress-model",
+			AGENT_MODEL_API_KEY: "execution-progress-key",
+			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
+		};
+		const service = await startPersonalAgentServer({ env, pcCommandBroker: broker, taskServiceOptions: { schedulerIntervalMs: 25 } });
+		try {
+			const origin = `http://${service.host}:${service.port}`;
+			const createdResponse = await fetch(`${origin}/api/tasks`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ requestId: `running-progress-${exitCode}`, request: "Run a process and wait for its result." }),
+			});
+			assert.equal(createdResponse.status, 202);
+			const created = await createdResponse.json() as ResearchTask;
+
+			const approval = await waitFor(async () => {
+				const approvals = await fetch(`${origin}/api/approvals`).then((response) => response.json()) as readonly { readonly command: string; readonly commandId: string }[];
+				return approvals.find((item) => item.command === command);
+			});
+			const decision = await fetch(`${origin}/api/approvals/${encodeURIComponent(approval.commandId)}`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ command, approved: true }),
+			});
+			assert.equal(decision.status, 202);
+
+			const execute = await broker.next(10_000);
+			assert.ok(execute);
+			assert.equal(execute.kind, "execute");
+			if (execute.kind !== "execute") throw new Error("Expected the PowerShell command to be dispatched.");
+			assert.equal(broker.report(execute.commandId, { state: "running", processId, stdout: "", stderr: "" }), "accepted");
+
+			const wait = await broker.next(10_000);
+			assert.ok(wait);
+			assert.equal(wait.kind, "wait");
+			if (wait.kind !== "wait") throw new Error("Expected the model to wait for the running process.");
+			const runningTask = await readTask(origin, created.id);
+			assert.equal(runningTask.steps?.find((step) => step.summary.startsWith("运行 PowerShell："))?.state, "running");
+			assert.equal(broker.report(wait.commandId, {
+				state: "exited",
+				processId,
+				stdout: "True",
+				stderr: "",
+				exitCode,
+				stdoutOffset: 4,
+				stderrOffset: 0,
+			}), "accepted");
+
+			const finishedTask = await waitFor(async () => {
+				const current = await readTask(origin, created.id);
+				return current.state === "succeeded" || current.state === "failed" ? current : undefined;
+			});
+			assert.equal(
+				finishedTask.steps?.find((step) => step.summary.startsWith("运行 PowerShell："))?.state,
+				exitCode === 0 ? "completed" : "failed",
+			);
+		} finally {
+			await service.close();
+			await close(model);
+			await rm(directory, { recursive: true, force: true });
+		}
+	}
+});
+
 function createToolModel(command: string): Server {
 	let requestCount = 0;
 	return createServer(async (request, response) => {
@@ -109,6 +185,40 @@ function createToolModel(command: string): Server {
 		}
 		response.end("data: [DONE]\n\n");
 	});
+}
+
+function createRunningToolModel(command: string, processId: string): Server {
+	let requestCount = 0;
+	return createServer(async (request, response) => {
+		if (request.method !== "POST" || request.url !== "/chat/completions") return response.writeHead(404).end();
+		for await (const _chunk of request) { /* Consume the model request body. */ }
+		requestCount += 1;
+		response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+		writeChunk(response, { delta: { role: "assistant" }, finish_reason: null });
+		if (requestCount === 1) {
+			writeToolCall(response, "powershell", { command }, requestCount);
+		} else if (requestCount === 2) {
+			writeToolCall(response, "wait_process", { processId, stdoutOffset: 0, stderrOffset: 0, waitMs: 10 }, requestCount);
+		} else {
+			writeChunk(response, { delta: { content: "The process finished." }, finish_reason: "stop" });
+		}
+		response.end("data: [DONE]\n\n");
+	});
+}
+
+function writeToolCall(response: ServerResponse, name: string, args: object, requestCount: number): void {
+	writeChunk(response, {
+		delta: {
+			tool_calls: [{
+				index: 0,
+				id: `execution-progress-running-call-${requestCount}`,
+				type: "function",
+				function: { name, arguments: JSON.stringify(args) },
+			}],
+		},
+		finish_reason: null,
+	});
+	writeChunk(response, { delta: {}, finish_reason: "tool_calls" });
 }
 
 function writeChunk(response: ServerResponse, choice: object): void {

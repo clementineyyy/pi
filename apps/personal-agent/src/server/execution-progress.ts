@@ -18,9 +18,14 @@ type ActiveRequest = {
 	readonly anchorId: string;
 };
 
+type ToolOwner = { readonly conversationId: string; readonly requestId: string; readonly summary: string; readonly callId: string };
+type PcCommandDetails = { readonly state: string; readonly processId?: string; readonly exitCode?: number };
+
 /** Installs hooks that persist model and tool activity as conversation progress steps. */
 export function createExecutionProgressExtension(report: ProgressReporter) {
 	const requestByCall = new Map<string, { readonly conversationId: string; readonly requestId: string; readonly summary: string }>();
+	const ownerByProcess = new Map<string, ToolOwner>();
+	const originalCallByWait = new Map<string, string>();
 	const progress = (api: Pick<ToolExecutionApi, "callId" | "conversationId" | "now">, summary: string, state: ToolProgressState): Promise<void> => {
 		const key = toolProgressKey(String(api.conversationId), api.callId);
 		const owner = requestByCall.get(key);
@@ -64,11 +69,18 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 					beforeTool: async (call, api, context) => {
 						const active = await activeRequest(api, context);
 						if (!active) return;
-						requestByCall.set(toolProgressKey(String(api.conversationId), call.id), {
+						const owner = {
 							conversationId: String(api.conversationId),
 							requestId: active.requestId,
 							summary: toolSummary(call),
-						});
+							callId: call.id,
+						};
+						const key = toolProgressKey(String(api.conversationId), call.id);
+						requestByCall.set(key, owner);
+						if (call.name === "wait_process" && typeof call.arguments.processId === "string") {
+							const original = ownerByProcess.get(toolProgressKey(String(api.conversationId), call.arguments.processId));
+							if (original) originalCallByWait.set(key, toolProgressKey(String(api.conversationId), call.arguments.processId));
+						}
 						await report(String(api.conversationId), active.requestId, {
 							id: `tool:${call.id}`,
 							summary: boundedSummary(toolSummary(call)),
@@ -77,14 +89,45 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 						});
 					},
 					afterTool: async (call, result, api) => {
-						const state = result.isError ? "failed" : "completed";
+						const callKey = toolProgressKey(String(api.conversationId), call.id);
+						const pcCommand = pcCommandDetails(result.details);
+						const state = pcCommand?.state === "running" ? "running" : result.isError ? "failed" : "completed";
 						await progress({ callId: call.id, conversationId: api.conversationId, now: api.now }, toolSummary(call), state);
-						requestByCall.delete(toolProgressKey(String(api.conversationId), call.id));
+						const originalKey = originalCallByWait.get(callKey);
+						if (originalKey && pcCommand?.state !== "running") {
+							const original = ownerByProcess.get(originalKey);
+							if (original) await report(original.conversationId, original.requestId, {
+								id: `tool:${original.callId}`,
+								summary: boundedSummary(original.summary),
+								state: pcCommand?.state === "exited" && pcCommand.exitCode === 0 ? "completed" : "failed",
+								updatedAt: new Date(api.now()).toISOString(),
+							});
+							ownerByProcess.delete(originalKey);
+						}
+						if (call.name === "powershell" && pcCommand?.state === "running" && pcCommand.processId) {
+							const owner = requestByCall.get(callKey);
+							if (owner) ownerByProcess.set(toolProgressKey(String(api.conversationId), pcCommand.processId), owner);
+						}
+						if (state !== "running") requestByCall.delete(callKey);
+						originalCallByWait.delete(callKey);
 					},
 				}),
 			],
 		}),
 			reportToolState: (api: Pick<ToolExecutionApi, "callId" | "conversationId" | "now">, state: ToolProgressState) => progress(api, "", state),
+	};
+}
+
+function pcCommandDetails(details: unknown): PcCommandDetails | undefined {
+	if (details === null || typeof details !== "object" || Array.isArray(details)) return undefined;
+	const pcCommand = (details as { readonly pcCommand?: unknown }).pcCommand;
+	if (pcCommand === null || typeof pcCommand !== "object" || Array.isArray(pcCommand)) return undefined;
+	const value = pcCommand as { readonly state?: unknown; readonly processId?: unknown; readonly exitCode?: unknown };
+	if (typeof value.state !== "string") return undefined;
+	return {
+		state: value.state,
+		...(typeof value.processId === "string" ? { processId: value.processId } : {}),
+		...(typeof value.exitCode === "number" ? { exitCode: value.exitCode } : {}),
 	};
 }
 
