@@ -26,11 +26,28 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 	const requestByCall = new Map<string, { readonly conversationId: string; readonly requestId: string; readonly summary: string }>();
 	const ownerByProcess = new Map<string, ToolOwner>();
 	const originalCallByWait = new Map<string, string>();
+	const thinkingStepByRequest = new Map<string, string>();
+	const publish = async (conversationId: string, requestId: string, step: ExecutionStep): Promise<void> => {
+		const key = requestProgressKey(conversationId, requestId);
+		const currentThinkingStepId = thinkingStepByRequest.get(key);
+		if (currentThinkingStepId && currentThinkingStepId !== step.id) {
+			await report(conversationId, requestId, {
+				id: currentThinkingStepId,
+				summary: "正在思考…",
+				state: "completed",
+				updatedAt: step.updatedAt,
+			});
+			thinkingStepByRequest.delete(key);
+		}
+		if (step.summary === "正在思考…" && step.state === "running") thinkingStepByRequest.set(key, step.id);
+		await report(conversationId, requestId, step);
+		if (step.id === currentThinkingStepId && step.state !== "running") thinkingStepByRequest.delete(key);
+	};
 	const progress = (api: Pick<ToolExecutionApi, "callId" | "conversationId" | "now">, summary: string, state: ToolProgressState): Promise<void> => {
 		const key = toolProgressKey(String(api.conversationId), api.callId);
 		const owner = requestByCall.get(key);
 		if (!owner) return Promise.resolve();
-		return report(owner.conversationId, owner.requestId, {
+		return publish(owner.conversationId, owner.requestId, {
 			id: `tool:${api.callId}`,
 			summary: boundedSummary(owner.summary || summary),
 			state,
@@ -45,8 +62,9 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 					beforeRequest: async (_request, api, context) => {
 						const active = await activeRequest(api, context);
 						if (!active) return;
-						await report(String(api.conversationId), active.requestId, {
-							id: thinkingStepId(api, active.anchorId),
+						const stepId = thinkingStepId(api, active.anchorId);
+						await publish(String(api.conversationId), active.requestId, {
+							id: stepId,
 							summary: "正在思考…",
 							state: "running",
 							updatedAt: new Date(api.now()).toISOString(),
@@ -57,8 +75,11 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 						if (!active) return;
 						const hasToolCall = message.content.some((item) => item.type === "toolCall");
 					if (hasToolCall) return;
-					await report(String(api.conversationId), active.requestId, {
-						id: thinkingStepId(api, active.anchorId),
+						const key = requestProgressKey(String(api.conversationId), active.requestId);
+						const stepId = thinkingStepByRequest.get(key);
+						if (!stepId) return;
+					await publish(String(api.conversationId), active.requestId, {
+							id: stepId,
 						summary: "生成最终回复",
 						state: "completed",
 						updatedAt: new Date(api.now()).toISOString(),
@@ -81,7 +102,7 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 							const original = ownerByProcess.get(toolProgressKey(String(api.conversationId), call.arguments.processId));
 							if (original) originalCallByWait.set(key, toolProgressKey(String(api.conversationId), call.arguments.processId));
 						}
-						await report(String(api.conversationId), active.requestId, {
+						await publish(String(api.conversationId), active.requestId, {
 							id: `tool:${call.id}`,
 							summary: boundedSummary(toolSummary(call)),
 							state: "running",
@@ -96,7 +117,7 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 						const originalKey = originalCallByWait.get(callKey);
 						if (originalKey && pcCommand?.state !== "running") {
 							const original = ownerByProcess.get(originalKey);
-							if (original) await report(original.conversationId, original.requestId, {
+							if (original) await publish(original.conversationId, original.requestId, {
 								id: `tool:${original.callId}`,
 								summary: boundedSummary(original.summary),
 								state: pcCommand?.state === "exited" && pcCommand.exitCode === 0 ? "completed" : "failed",
@@ -152,6 +173,10 @@ function requestIdFrom(entry: EntryRecord): string | undefined {
 
 function thinkingStepId(api: HookApi, anchorId: string): string {
 	return `thinking:${api.taskId}:${anchorId}`;
+}
+
+function requestProgressKey(conversationId: string, requestId: string): string {
+	return JSON.stringify([conversationId, requestId]);
 }
 
 function toolSummary(call: ToolHookCall): string {

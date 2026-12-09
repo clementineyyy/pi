@@ -47,6 +47,7 @@ test("issue #32: PC execution steps show approval, offline, completion, and surv
 	});
 	let task = await readTask(origin, created.id);
 	assert.equal(task.steps?.at(-1)?.state, "waiting_approval");
+	assert.equal(task.steps?.find((step) => step.summary === "正在思考…")?.state, "completed", "the thinking step should complete when the approval step appears");
 	assert.equal(JSON.stringify(task.steps).includes("sample-secret-value"), false, "the persisted progress summary must redact secret-like command values");
 
 	const decision = await fetch(`${origin}/api/approvals/${encodeURIComponent(approval.commandId)}`, {
@@ -130,6 +131,8 @@ test("a running PowerShell step follows the final wait_process result", { timeou
 			if (wait.kind !== "wait") throw new Error("Expected the model to wait for the running process.");
 			const runningTask = await readTask(origin, created.id);
 			assert.equal(runningTask.steps?.find((step) => step.summary.startsWith("运行 PowerShell："))?.state, "running");
+			assert.ok(runningTask.steps?.filter((step) => step.summary === "正在思考…").length >= 2);
+			assert.ok(runningTask.steps?.filter((step) => step.summary === "正在思考…").every((step) => step.state === "completed"), "each thinking step should complete before the next tool step appears");
 			assert.equal(broker.report(wait.commandId, {
 				state: "exited",
 				processId,
