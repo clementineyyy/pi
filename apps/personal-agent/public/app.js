@@ -1618,11 +1618,15 @@ async function loadCapabilityPackages() {
 			card.className = "plugin-card capability-card";
 			const top = document.createElement("div");
 			top.className = "plugin-card-top";
+			const isPublicSearch = packageInfo.id === "personal-agent/public-web-search";
 			const icon = document.createElement("span");
 			icon.className = "plugin-card-icon";
-			icon.textContent = "◈";
+			if (isPublicSearch) {
+				icon.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"></circle><path d="m12.5 12.5 4 4"></path></svg>';
+			} else {
+				icon.textContent = "◈";
+			}
 			const state = document.createElement("span");
-			const isPublicSearch = packageInfo.id === "personal-agent/public-web-search";
 			state.className = isPublicSearch
 				? searchServiceReady ? "plugin-ready is-ready" : "plugin-ready"
 				: packageInfo.installed ? "plugin-ready is-ready" : "plugin-ready";
