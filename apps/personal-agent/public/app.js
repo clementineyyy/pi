@@ -1080,7 +1080,7 @@ function renderConversation() {
 			renderProgressSteps(assistantMessage.body, task);
 			const answer = document.createElement("div");
 			answer.className = "message-text assistant-answer";
-			answer.append(renderMarkdown(task.summary || "pi 没有返回内容。"));
+			answer.append(renderMarkdown(task.summary || "Cooky 没有返回内容。"));
 			assistantMessage.body.append(answer);
 			if (task.mode === "research") renderSources(assistantMessage.body, task.sources, task.id);
 		}
@@ -1118,7 +1118,7 @@ function renderProgressSteps(parent, task) {
 			? `已完成 · ${steps.length} 个步骤`
 			: task.state === "failed"
 				? `任务未完成 · ${steps.length} 个步骤`
-				: currentStep?.summary ?? (task.mode === "research" ? "正在搜索并整理结果…" : "pi 正在思考…");
+				: currentStep?.summary ?? (task.mode === "research" ? "正在搜索并整理结果…" : "Cooky 正在思考…");
 	if (currentStep?.state === "running" && task.state === "running") {
 		const spinner = document.createElement("span");
 		spinner.className = "spinner";
@@ -1230,7 +1230,7 @@ function createWelcome() {
 	const welcome = document.createElement("div");
 	welcome.className = "welcome-state";
 	welcome.id = "welcome-state";
-	welcome.innerHTML = '<div class="welcome-symbol" aria-hidden="true"><img src="/pi-logo.jpg" alt=""></div><h1>今天有什么想做的？</h1><p>和 pi 对话，必要时再调用能力包完成任务。</p><div class="suggestion-grid"><button type="button" class="suggestion-card" data-prompt="帮我梳理一下这周最重要的三件事，并给出一个安排建议。"><span class="suggestion-icon icon-plan" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 15h12M5 12l3-3 2 2 5-6M12 5h3v3"/></svg></span><span><strong>安排计划</strong><small>梳理优先级，明确下一步</small></span></button><button type="button" class="suggestion-card" data-prompt="解释一下 agent loop 是什么，并用一个简短例子说明。"><span class="suggestion-icon icon-think" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3a6 6 0 0 0-3.7 10.7V17h7.4v-3.3A6 6 0 0 0 10 3Zm-2 16h4M8 8a2 2 0 1 1 3.7 1c-.8.6-1.7 1-1.7 2"/></svg></span><span><strong>解释概念</strong><small>把复杂问题讲清楚</small></span></button><button type="button" class="suggestion-card" data-prompt="搜索近期关于个人 AI agent 的重要进展，并列出来源。" data-plugin="research"><span class="suggestion-icon icon-search" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4 4"/></svg></span><span><strong>搜索最新信息</strong><small>按需启用公开网页搜索能力包</small></span></button><button type="button" class="suggestion-card" data-prompt="帮我把下面这段话改写得更清晰、简洁一些："><span class="suggestion-icon icon-write" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m4 14.5 9.7-9.7 2.5 2.5L6.5 17H4v-2.5ZM12.5 6l2.5 2.5M4 4h5"/></svg></span><span><strong>整理文字</strong><small>起草、改写或提炼重点</small></span></button></div>';
+	welcome.innerHTML = '<div class="welcome-symbol" aria-hidden="true"><img src="/pi-logo.jpg" alt=""></div><h1>今天有什么想做的？</h1><p>和 Cooky 对话，必要时再调用能力包完成任务。</p><div class="suggestion-grid"><button type="button" class="suggestion-card" data-prompt="帮我梳理一下这周最重要的三件事，并给出一个安排建议。"><span class="suggestion-icon icon-plan" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 15h12M5 12l3-3 2 2 5-6M12 5h3v3"/></svg></span><span><strong>安排计划</strong><small>梳理优先级，明确下一步</small></span></button><button type="button" class="suggestion-card" data-prompt="解释一下 agent loop 是什么，并用一个简短例子说明。"><span class="suggestion-icon icon-think" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3a6 6 0 0 0-3.7 10.7V17h7.4v-3.3A6 6 0 0 0 10 3Zm-2 16h4M8 8a2 2 0 1 1 3.7 1c-.8.6-1.7 1-1.7 2"/></svg></span><span><strong>解释概念</strong><small>把复杂问题讲清楚</small></span></button><button type="button" class="suggestion-card" data-prompt="搜索近期关于个人 AI agent 的重要进展，并列出来源。" data-plugin="research"><span class="suggestion-icon icon-search" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4 4"/></svg></span><span><strong>搜索最新信息</strong><small>按需启用公开网页搜索能力包</small></span></button><button type="button" class="suggestion-card" data-prompt="帮我把下面这段话改写得更清晰、简洁一些："><span class="suggestion-icon icon-write" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m4 14.5 9.7-9.7 2.5 2.5L6.5 17H4v-2.5ZM12.5 6l2.5 2.5M4 4h5"/></svg></span><span><strong>整理文字</strong><small>起草、改写或提炼重点</small></span></button></div>';
 	return welcome;
 }
 
@@ -1573,7 +1573,7 @@ async function sendPendingSubmission() {
 		updateTask(task);
 		if (requestInput.value.trim() === submission.request) requestInput.value = "";
 		if (!continuingFromProactiveHistory) connectConversationStream(task.conversationId);
-		formMessage.textContent = task.mode === "research" ? "已发送，pi 将调用公开网页搜索插件。" : "已发送给 pi。";
+	formMessage.textContent = task.mode === "research" ? "已发送，Cooky 将调用公开网页搜索插件。" : "已发送给 Cooky。";
 	} catch (error) {
 		setConnection(false, "消息待重试");
 		formMessage.textContent = "消息已保留，服务恢复后会自动重试。";

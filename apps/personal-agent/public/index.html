@@ -4,9 +4,9 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="theme-color" content="#ffffff" />
-		<meta name="description" content="pi 个人智能助理：在对话中按需调用工具完成任务。" />
+		<meta name="description" content="Cooky 个人智能助理：在对话中按需调用工具完成任务。" />
 		<link rel="icon" type="image/jpeg" href="/pi-logo.jpg" />
-		<title>pi · Personal Agent</title>
+		<title>Cooky · Personal Agent</title>
 		<link rel="preconnect" href="https://fonts.googleapis.com" />
 		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 		<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -18,9 +18,9 @@
 		<div class="app-shell">
 			<aside class="sidebar" aria-label="个人助理导航">
 				<div class="sidebar-top">
-					<a class="brand" href="/" aria-label="pi 首页">
+					<a class="brand" href="/" aria-label="Cooky 首页">
 						<img class="brand-mark" src="/pi-logo.jpg" alt="" />
-						<span class="brand-copy"><strong>pi</strong><span>PERSONAL AGENT</span></span>
+						<span class="brand-copy"><strong>Cooky</strong><span>PERSONAL AGENT</span></span>
 					</a>
 					<button class="new-chat-button" id="new-chat" type="button">
 						<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg><span>新对话</span><kbd>Ctrl K</kbd>
@@ -65,8 +65,8 @@
 					</div>
 					<div class="composer-dock">
 						<form id="task-form" class="composer" aria-label="发送消息">
-							<label class="visually-hidden" for="task-request">发送给 pi 的消息</label>
-							<textarea id="task-request" name="request" rows="1" maxlength="4000" placeholder="给 pi 发消息" required></textarea>
+							<label class="visually-hidden" for="task-request">发送给 Cooky 的消息</label>
+							<textarea id="task-request" name="request" rows="1" maxlength="4000" placeholder="给 Cooky 发消息" required></textarea>
 							<div class="composer-toolbar">
 								<div class="composer-tools">
 									<button class="composer-icon-button" id="plugin-picker" type="button" aria-label="选择插件" aria-expanded="false" aria-controls="plugin-menu" title="选择插件"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3v4m6-4v4M5 7h10v3a5 5 0 0 1-10 0V7Zm5 8v2"/></svg></button>
@@ -77,14 +77,14 @@
 								<div class="composer-actions"><span id="char-count" class="char-count">0 / 4000</span><button id="submit-task" class="send-button" type="submit" aria-label="发送消息"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m-5 5 5-5 5 5"/></svg></button></div>
 							</div>
 						</form>
-						<p class="composer-disclaimer" id="form-message" role="status" aria-live="polite">pi 可能会犯错。重要信息请核对。</p>
+						<p class="composer-disclaimer" id="form-message" role="status" aria-live="polite">Cooky 可能会犯错。重要信息请核对。</p>
 					</div>
 				</section>
 
 				<section id="proactive-view" class="view proactive-view" aria-label="定时任务" hidden>
 					<header class="topbar">
 						<button class="mobile-menu icon-button" id="proactive-mobile-menu" type="button" aria-label="打开导航"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button>
-						<div class="model-menu"><span class="model-name">pi</span><span class="model-subtitle">Personal Agent</span><span class="connection-indicator" aria-label="服务已连接"><i aria-hidden="true"></i><span>服务已连接</span></span></div>
+						<div class="model-menu"><span class="model-name">Cooky</span><span class="model-subtitle">Personal Agent</span><span class="connection-indicator" aria-label="服务已连接"><i aria-hidden="true"></i><span>服务已连接</span></span></div>
 						<button class="topbar-more icon-button" id="proactive-open-settings" type="button" aria-label="运行设置" title="运行设置"><img src="/settings.svg" alt="" aria-hidden="true" /></button>
 					</header>
 					<div class="proactive-page-scroll">
