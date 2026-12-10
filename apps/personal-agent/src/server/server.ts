@@ -15,7 +15,7 @@ import { isStableId } from "./capabilities/manifest.ts";
 import { isCapabilityPackageSettings } from "./capabilities/package-settings.ts";
 import { loadCapabilityMarkets } from "./capabilities/market-catalog.ts";
 import { fetchGitHubCapabilityPackage } from "./capabilities/github-package-source.ts";
-import { writeModelEnvironmentSettings } from "./model-settings-store.ts";
+import { writeRuntimeEnvironmentSettings } from "./model-settings-store.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_PACKAGE_IMPORT_REQUEST_BYTES = 23 * 1024 * 1024;
@@ -55,7 +55,6 @@ export async function startPersonalAgentServer(
 	const pcCommandBroker = options.pcCommandBroker ?? (pcCompanionToken ? new PcCommandBroker() : undefined);
 	const approvalBroker = pcCommandBroker ?? new PcCommandBroker();
 	const ownsTaskService = options.taskService === undefined;
-	let runtimeConfiguration = modelRuntime.configuration;
 	const tasks = options.taskService ?? await openDurableTaskService(
 		modelRuntime,
 		readMcpSearchConfiguration(env),
@@ -70,9 +69,7 @@ export async function startPersonalAgentServer(
 	);
 	const authorize = options.authorize ?? loopbackOnly;
 	const server = createServer((request, response) => {
-		void handleRequest(request, response, tasks, runtimeConfiguration, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile, (nextConfiguration) => {
-			runtimeConfiguration = nextConfiguration;
-		}).catch(
+		void handleRequest(request, response, tasks, modelRuntime, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile).catch(
 			(error: unknown) => {
 				if (response.headersSent) {
 					response.destroy(error instanceof Error ? error : undefined);
@@ -93,7 +90,7 @@ export async function startPersonalAgentServer(
 	return {
 		host: hostname,
 		port: address.port,
-		get configuration() { return runtimeConfiguration; },
+		get configuration() { return modelRuntime.configuration; },
 		close: async () => {
 			await closeServer(server);
 			if (ownsTaskService) await tasks.close();
@@ -105,7 +102,7 @@ async function handleRequest(
 	request: IncomingMessage,
 	response: ServerResponse,
 	tasks: DurableTaskService,
-	configuration: RuntimeConfiguration,
+	modelRuntime: ModelRuntime,
 	authorize: (request: IncomingMessage) => boolean | Promise<boolean>,
 	staticAssets: PersonalAgentServerOptions["staticAssets"],
 	pcCommandBroker: PcCommandBroker | undefined,
@@ -113,7 +110,6 @@ async function handleRequest(
 	pcCompanionToken: string | undefined,
 	capabilityMarketConfiguration: string | undefined,
 	modelEnvironmentFile: string,
-	onModelSettingsSaved: (configuration: RuntimeConfiguration) => void,
 ): Promise<void> {
 	const url = new URL(request.url ?? "/", "http://localhost");
 	if (
@@ -216,7 +212,7 @@ async function handleRequest(
 				? writeJson(response, 409, { error: "The command changed after it was shown for approval." })
 				: writeJson(response, 404, { error: "Approval request is no longer pending." });
 	}
-	if (request.method === "GET" && url.pathname === "/api/config") return writeJson(response, 200, configuration);
+	if (request.method === "GET" && url.pathname === "/api/config") return writeJson(response, 200, modelRuntime.configuration);
 	if (request.method === "PUT" && url.pathname === "/api/model-settings") {
 		let input: unknown;
 		try {
@@ -228,27 +224,56 @@ async function handleRequest(
 		const problem = validateModelSettingsUpdate(input);
 		if (problem) return writeJson(response, 400, { error: problem });
 		try {
-			await writeModelEnvironmentSettings(modelEnvironmentFile, {
+			await writeRuntimeEnvironmentSettings(modelEnvironmentFile, {
 				modelId: input.modelId.trim(),
-				endpoint: input.endpoint.trim(),
-				...(input.apiKey?.trim() ? { apiKey: input.apiKey.trim() } : {}),
+				modelEndpoint: input.endpoint.trim(),
+				...(input.apiKey?.trim() ? { modelApiKey: input.apiKey.trim() } : {}),
 			});
-			const nextConfiguration: RuntimeConfiguration = {
-				...configuration,
-				modelId: input.modelId.trim(),
-				modelEndpoint: publicEndpoint(input.endpoint.trim()),
-				modelCredentialConfigured: Boolean(input.apiKey?.trim()) || configuration.modelCredentialConfigured,
-			};
-			onModelSettingsSaved(nextConfiguration);
+			modelRuntime.updateModelSettings(input.modelId.trim(), input.endpoint.trim(), input.apiKey?.trim() || undefined);
+			const nextConfiguration = modelRuntime.configuration;
 			return writeJson(response, 200, {
 				saved: true,
-				restartRequired: true,
+				restartRequired: false,
+				appliedImmediately: true,
 				modelId: nextConfiguration.modelId,
 				modelEndpoint: nextConfiguration.modelEndpoint,
 				modelCredentialConfigured: nextConfiguration.modelCredentialConfigured,
 			});
 		} catch {
 			return writeJson(response, 500, { error: "Could not save the model environment file." });
+		}
+	}
+	if (request.method === "PUT" && url.pathname === "/api/search-settings") {
+		let input: unknown;
+		try {
+			input = await readRequest(request);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (!isSearchSettingsUpdate(input)) return writeJson(response, 400, { error: "Provide an HTTP(S) MCP service address and an optional replacement API key." });
+		const problem = validateSearchSettingsUpdate(input);
+		if (problem) return writeJson(response, 400, { error: problem });
+		try {
+			await writeRuntimeEnvironmentSettings(modelEnvironmentFile, {
+				searchEndpoint: input.endpoint.trim(),
+				...(input.apiKey?.trim() ? { searchToken: input.apiKey.trim() } : {}),
+			});
+			const searchConfiguration = {
+				url: input.endpoint.trim(),
+				...(input.apiKey?.trim() ? { token: input.apiKey.trim() } : {}),
+			};
+			modelRuntime.updateSearchSettings(input.endpoint.trim(), input.apiKey?.trim() || undefined);
+			await tasks.updateSearchConfiguration(searchConfiguration);
+			const nextConfiguration = modelRuntime.configuration;
+			return writeJson(response, 200, {
+				saved: true,
+				restartRequired: false,
+				appliedImmediately: true,
+				searchEndpoint: nextConfiguration.searchEndpoint,
+				searchCredentialConfigured: nextConfiguration.searchCredentialConfigured,
+			});
+		} catch {
+			return writeJson(response, 500, { error: "Could not save the search environment settings." });
 		}
 	}
 	if (request.method === "GET" && url.pathname === "/api/capability-markets")
@@ -670,6 +695,12 @@ function isModelSettingsUpdate(value: unknown): value is {
 		("apiKey" in value ? typeof value.apiKey === "string" : true);
 }
 
+function isSearchSettingsUpdate(value: unknown): value is { readonly endpoint: string; readonly apiKey?: string } {
+	return value !== null && typeof value === "object" && !Array.isArray(value) &&
+		"endpoint" in value && typeof value.endpoint === "string" &&
+		("apiKey" in value ? typeof value.apiKey === "string" : true);
+}
+
 function validateModelSettingsUpdate(input: {
 	readonly modelId: string;
 	readonly endpoint: string;
@@ -686,6 +717,21 @@ function validateModelSettingsUpdate(input: {
 			return "Service address must use HTTP or HTTPS without embedded credentials or a fragment.";
 	} catch {
 		return "Enter a valid HTTP(S) service address.";
+	}
+	if (input.apiKey !== undefined && (input.apiKey.length > 4_096 || /[\r\n\0]/u.test(input.apiKey)))
+		return "API key must be no longer than 4096 characters and cannot contain line breaks.";
+	return undefined;
+}
+
+function validateSearchSettingsUpdate(input: { readonly endpoint: string; readonly apiKey?: string }): string | undefined {
+	if (input.endpoint.trim().length === 0 || input.endpoint.length > 2_048 || /[\r\n\0]/u.test(input.endpoint))
+		return "MCP service address must contain 1 to 2048 characters on one line.";
+	try {
+		const endpoint = new URL(input.endpoint.trim());
+		if ((endpoint.protocol !== "https:" && endpoint.protocol !== "http:") || endpoint.username || endpoint.password || endpoint.hash)
+			return "MCP service address must use HTTP or HTTPS without embedded credentials or a fragment.";
+	} catch {
+		return "Enter a valid HTTP(S) MCP service address.";
 	}
 	if (input.apiKey !== undefined && (input.apiKey.length > 4_096 || /[\r\n\0]/u.test(input.apiKey)))
 		return "API key must be no longer than 4096 characters and cannot contain line breaks.";

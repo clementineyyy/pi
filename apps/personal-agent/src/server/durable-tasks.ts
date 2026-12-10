@@ -366,7 +366,7 @@ export class DurableTaskService {
 	private readonly storage: Storage;
 	private readonly modelRuntime: ModelRuntime;
 	private readonly registry: ReturnType<typeof createRegistry>;
-	private readonly searchConfiguration: McpSearchConfiguration | undefined;
+	private searchConfiguration: McpSearchConfiguration | undefined;
 	private readonly pcCommandBroker: PcCommandBroker | undefined;
 	private readonly capabilityApprovalBroker: CapabilityApprovalBroker | undefined;
 	private readonly pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined;
@@ -401,6 +401,7 @@ export class DurableTaskService {
 	private readonly activeRequests = new Map<string, { readonly signature: string; readonly task: Promise<ResearchTask> }>();
 	private searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined;
 	private searchExtensionPromise: Promise<void> | undefined;
+	private searchConfigurationGeneration = 0;
 	private searchRetryTimer: NodeJS.Timeout | undefined;
 	private readonly commitObservation: ReturnType<Harness["observeCommits"]>;
 
@@ -2230,6 +2231,41 @@ export class DurableTaskService {
 			: this.capabilityPackages.filter((item) => item.manifest.id !== PUBLIC_SEARCH_PACKAGE_ID);
 	}
 
+	/** Replaces public-search settings and rebuilds the extension used by later requests. */
+	async updateSearchConfiguration(configuration: McpSearchConfiguration): Promise<void> {
+		const generation = ++this.searchConfigurationGeneration;
+		this.searchConfiguration = {
+			...configuration,
+			...(configuration.token ? {} : this.searchConfiguration?.token ? { token: this.searchConfiguration.token } : {}),
+			...(configuration.keyless === undefined && this.searchConfiguration?.keyless ? { keyless: true } : {}),
+			...(configuration.toolName === undefined && this.searchConfiguration?.toolName ? { toolName: this.searchConfiguration.toolName } : {}),
+		};
+		this.searchExtension = undefined;
+		this.searchExtensionPromise = undefined;
+		if (this.searchRetryTimer) clearInterval(this.searchRetryTimer);
+		this.searchRetryTimer = undefined;
+		this.installSearchExtension(undefined);
+		try {
+			const extension = await createDurableMcpPublicSearchExtension(this.searchConfiguration, async () => {});
+			if (generation !== this.searchConfigurationGeneration) return;
+			this.installSearchExtension(extension);
+		} catch {
+			if (generation !== this.searchConfigurationGeneration) return;
+			this.searchRetryTimer = setInterval(() => {
+				void this.ensureSearchExtension().catch(() => {});
+			}, 30_000);
+			this.searchRetryTimer.unref();
+		}
+	}
+
+	private installSearchExtension(extension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined): void {
+		this.searchExtension = extension;
+		const packageIndex = this.capabilityPackages.findIndex((item) => item.manifest.id === PUBLIC_SEARCH_PACKAGE_ID);
+		this.capabilityPackages[packageIndex] = publicSearchCapabilityPackage(extension);
+		this.capabilityExtension = this.createCapabilityExtension();
+		this.refreshCapabilityExtensions();
+	}
+
 	private capabilityExtensionForMode(mode: TaskMode) {
 		return this.createCapabilityExtension(this.capabilityPackagesForMode(mode));
 	}
@@ -2283,24 +2319,29 @@ export class DurableTaskService {
 	}
 
 	private async ensureSearchExtension(): Promise<void> {
-		if (this.searchExtension) return;
-		if (!this.searchConfiguration) throw new Error("Configure AGENT_SEARCH_MCP_URL before enabling public web search.");
-		if (!this.searchExtensionPromise) {
-			this.searchExtensionPromise = createDurableMcpPublicSearchExtension(this.searchConfiguration, async () => {}).then((extension) => {
-				this.searchExtension = extension;
-			const packageIndex = this.capabilityPackages.findIndex((item) => item.manifest.id === PUBLIC_SEARCH_PACKAGE_ID);
-			this.capabilityPackages[packageIndex] = publicSearchCapabilityPackage(extension);
-			this.capabilityExtension = this.createCapabilityExtension();
-			this.refreshCapabilityExtensions();
-				if (this.searchRetryTimer) clearInterval(this.searchRetryTimer);
-				this.searchRetryTimer = undefined;
-			});
-		}
-		try {
-			await this.searchExtensionPromise;
-		} catch {
-			this.searchExtensionPromise = undefined;
-			throw new Error("Public web search is temporarily unavailable. The task was not accepted; retry when the source reconnects.");
+		while (!this.searchExtension) {
+			if (!this.searchConfiguration) throw new Error("Configure AGENT_SEARCH_MCP_URL before enabling public web search.");
+			const generation = this.searchConfigurationGeneration;
+			let promise = this.searchExtensionPromise;
+			if (!promise) {
+				const configuration = this.searchConfiguration;
+				promise = createDurableMcpPublicSearchExtension(configuration, async () => {}).then((extension) => {
+					if (generation !== this.searchConfigurationGeneration) return;
+					this.installSearchExtension(extension);
+					if (this.searchRetryTimer) clearInterval(this.searchRetryTimer);
+					this.searchRetryTimer = undefined;
+				}).finally(() => {
+					if (this.searchExtensionPromise === promise) this.searchExtensionPromise = undefined;
+				});
+				this.searchExtensionPromise = promise;
+			}
+			try {
+				await promise;
+			} catch {
+				if (generation !== this.searchConfigurationGeneration) continue;
+				if (this.searchExtensionPromise === promise) this.searchExtensionPromise = undefined;
+				throw new Error("Public web search is temporarily unavailable. The task was not accepted; retry when the source reconnects.");
+			}
 		}
 	}
 

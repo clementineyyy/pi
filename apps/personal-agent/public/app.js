@@ -65,6 +65,7 @@ const views = {
 let tasks = [];
 let proactiveTasks = [];
 let pendingApprovals = [];
+let editingConnectionKind = "model";
 const initialQuery = new URLSearchParams(location.search);
 const requestedView = initialQuery.get("view");
 let activeView = requestedView === "settings" || requestedView === "plugins" || requestedView === "proactive" ? requestedView : requestedView === "capabilities" ? "plugins" : "chat";
@@ -1605,16 +1606,27 @@ async function loadConfiguration() {
 	}
 }
 
-async function openModelSettingsDialog() {
+async function openConnectionSettingsDialog(kind) {
+	editingConnectionKind = kind;
 	const error = document.querySelector("#model-settings-error");
 	error.textContent = "";
-	document.querySelector("#model-settings-id").value = "";
+	const modelIdField = document.querySelector("#model-settings-id");
+	const modelIdLabel = document.querySelector("#model-settings-id-label");
+	const isModel = kind === "model";
+	document.querySelector("#model-settings-heading").textContent = isModel ? "编辑模型连接" : "编辑公开搜索连接";
+	modelIdField.hidden = !isModel;
+	modelIdLabel.hidden = !isModel;
+	modelIdField.required = isModel;
+	document.querySelector("#model-settings-endpoint-label").textContent = isModel ? "服务地址" : "MCP 服务地址";
+	document.querySelector("#model-settings-api-key-label").textContent = isModel ? "API key" : "API key";
+	document.querySelector(".model-settings-hint").textContent = "留空会保留当前密钥。密钥不会显示在页面上。";
+	modelIdField.value = "";
 	document.querySelector("#model-settings-endpoint").value = "";
 	document.querySelector("#model-settings-api-key").value = "";
 	try {
 		const config = await readJson(await fetch("/api/config", { headers: { Accept: "application/json" } }));
-		document.querySelector("#model-settings-id").value = config.modelId ?? "";
-		document.querySelector("#model-settings-endpoint").value = config.modelEndpoint ?? "";
+		modelIdField.value = isModel ? config.modelId ?? "" : "";
+		document.querySelector("#model-settings-endpoint").value = isModel ? config.modelEndpoint ?? "" : config.searchEndpoint ?? "";
 		document.querySelector("#model-settings-dialog").showModal();
 	} catch (failure) {
 		error.textContent = failure instanceof Error ? failure.message : "无法读取当前模型配置。";
@@ -1622,7 +1634,7 @@ async function openModelSettingsDialog() {
 	}
 }
 
-async function saveModelSettings(event) {
+async function saveConnectionSettings(event) {
 	event.preventDefault();
 	const form = document.querySelector("#model-settings-form");
 	const saveButton = document.querySelector("#save-model-settings");
@@ -1630,19 +1642,28 @@ async function saveModelSettings(event) {
 	const apiKey = document.querySelector("#model-settings-api-key").value;
 	const modelId = document.querySelector("#model-settings-id").value.trim();
 	const endpoint = document.querySelector("#model-settings-endpoint").value.trim();
+	const isModel = editingConnectionKind === "model";
+	const requestBody = isModel ? { modelId, endpoint, apiKey } : { endpoint, apiKey };
 	saveButton.disabled = true;
 	error.textContent = "正在保存…";
 	try {
-		const result = await readJson(await fetch("/api/model-settings", {
+		const result = await readJson(await fetch(isModel ? "/api/model-settings" : "/api/search-settings", {
 			method: "PUT",
 			headers: { "Content-Type": "application/json", Accept: "application/json" },
-			body: JSON.stringify({ modelId, endpoint, apiKey }),
+			body: JSON.stringify(requestBody),
 		}));
-		document.querySelector("#config-model-id").textContent = result.modelId || "未配置";
-		document.querySelector("#config-model-endpoint").textContent = result.modelEndpoint || "未配置";
-		setCredentialStatus("#config-model-credential", result.modelCredentialConfigured);
+		if (isModel) {
+			document.querySelector("#config-model-id").textContent = result.modelId || "未配置";
+			document.querySelector("#config-model-endpoint").textContent = result.modelEndpoint || "未配置";
+			setCredentialStatus("#config-model-credential", result.modelCredentialConfigured);
+		} else {
+			document.querySelector("#config-search-endpoint").textContent = result.searchEndpoint || "未配置";
+			setCredentialStatus("#config-search-credential", result.searchCredentialConfigured);
+			searchServiceReady = Boolean(result.searchEndpoint);
+			updateSearchPackageStatus();
+		}
 		const settingsStatus = document.querySelector("#settings-error");
-		settingsStatus.textContent = "配置已安全写入 env 文件；本地重启后生效，Compose 部署请重建服务。";
+		settingsStatus.textContent = "配置已安全写入 env 文件并立即应用；后续请求会使用新配置。";
 		settingsStatus.classList.add("is-success");
 		error.textContent = "";
 		document.querySelector("#model-settings-dialog").close();
@@ -2126,9 +2147,10 @@ document.querySelector("#proactive-open-settings").addEventListener("click", () 
 	showView("settings");
 	void loadConfiguration();
 });
-document.querySelector("#edit-model-settings").addEventListener("click", () => void openModelSettingsDialog());
+document.querySelector("#edit-model-settings").addEventListener("click", () => void openConnectionSettingsDialog("model"));
+document.querySelector("#edit-search-settings").addEventListener("click", () => void openConnectionSettingsDialog("search"));
 document.querySelector("#cancel-model-settings").addEventListener("click", () => document.querySelector("#model-settings-dialog").close());
-document.querySelector("#model-settings-form").addEventListener("submit", saveModelSettings);
+document.querySelector("#model-settings-form").addEventListener("submit", saveConnectionSettings);
 document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => {
 	if (button.dataset.view === "proactive") navigateProactive("home");
 	else showView(button.dataset.view);

@@ -36,9 +36,10 @@ owner-only permissions. Run one writable service instance. Tasks resume after a 
 submissions and proactive state from JSONL; an interrupted model turn restarts from its accepted request. A public search
 call may repeat if the process stops before recording its result.
 
-The settings page can update `AGENT_MODEL_ID`, `AGENT_MODEL_ENDPOINT`, and `AGENT_MODEL_API_KEY` in the configured env
-file. The API key is write-only in the browser; leaving it blank keeps the current key. The local server writes to `.env`
-in its working directory by default. The Compose service mounts its deployment
+The settings page can update `AGENT_MODEL_ID`, `AGENT_MODEL_ENDPOINT`, `AGENT_MODEL_API_KEY`, `AGENT_SEARCH_MCP_URL`,
+and `AGENT_SEARCH_MCP_TOKEN` in the configured env file. API keys and tokens are write-only in the browser; leaving the
+credential field blank keeps its current value. The local server writes to `.env` in its working directory by default.
+The Compose service mounts its deployment
 `.env` at `/run/personal-agent-config/.env` for this purpose. After saving model settings, recreate the service from the
 deployment directory with `docker compose --env-file .env up -d` so Compose injects the updated values into the process.
 

@@ -4,15 +4,28 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
-export type ModelEnvironmentUpdate = {
-	readonly modelId: string;
-	readonly endpoint: string;
-	readonly apiKey?: string;
+export type RuntimeEnvironmentUpdate = {
+	readonly modelId?: string;
+	readonly modelEndpoint?: string;
+	readonly modelApiKey?: string;
+	readonly searchEndpoint?: string;
+	readonly searchToken?: string;
 };
 
-/** Persists model settings atomically while preserving unrelated environment variables. */
-export async function writeModelEnvironmentSettings(path: string, update: ModelEnvironmentUpdate): Promise<void> {
+const pendingWrites = new Map<string, Promise<void>>();
+
+/** Persists connection settings atomically while preserving unrelated environment variables. */
+export function writeRuntimeEnvironmentSettings(path: string, update: RuntimeEnvironmentUpdate): Promise<void> {
 	const target = resolve(path);
+	const previousWrite = pendingWrites.get(target) ?? Promise.resolve();
+	const write = previousWrite.catch(() => {}).then(() => persistRuntimeEnvironmentSettings(target, update));
+	pendingWrites.set(target, write);
+	return write.finally(() => {
+		if (pendingWrites.get(target) === write) pendingWrites.delete(target);
+	});
+}
+
+async function persistRuntimeEnvironmentSettings(target: string, update: RuntimeEnvironmentUpdate): Promise<void> {
 	const directory = dirname(target);
 	await mkdir(directory, { recursive: true, mode: 0o700 });
 	let contents = "";
@@ -24,9 +37,11 @@ export async function writeModelEnvironmentSettings(path: string, update: ModelE
 	const lineEnding = contents.includes("\r\n") ? "\r\n" : "\n";
 	const lines = contents.length === 0 ? [] : contents.split(/\r?\n/u);
 	if (lines.at(-1) === "") lines.pop();
-	setEnvironmentValue(lines, "AGENT_MODEL_ID", update.modelId);
-	setEnvironmentValue(lines, "AGENT_MODEL_ENDPOINT", update.endpoint);
-	if (update.apiKey !== undefined) setEnvironmentValue(lines, "AGENT_MODEL_API_KEY", update.apiKey);
+	if (update.modelId !== undefined) setEnvironmentValue(lines, "AGENT_MODEL_ID", update.modelId);
+	if (update.modelEndpoint !== undefined) setEnvironmentValue(lines, "AGENT_MODEL_ENDPOINT", update.modelEndpoint);
+	if (update.modelApiKey !== undefined) setEnvironmentValue(lines, "AGENT_MODEL_API_KEY", update.modelApiKey);
+	if (update.searchEndpoint !== undefined) setEnvironmentValue(lines, "AGENT_SEARCH_MCP_URL", update.searchEndpoint);
+	if (update.searchToken !== undefined) setEnvironmentValue(lines, "AGENT_SEARCH_MCP_TOKEN", update.searchToken);
 	const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
 	try {
 		await writeFile(temporary, `${lines.join(lineEnding)}${lineEnding}`, { encoding: "utf8", flag: "wx", mode: 0o600 });
