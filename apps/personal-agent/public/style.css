@@ -54,6 +54,7 @@ a { color: inherit; }
 .icon-button { display: grid; width: 44px; height: 44px; flex: 0 0 auto; place-items: center; border: 0; border-radius: 8px; background: transparent; color: #696b71; cursor: pointer; transition: background-color 150ms ease; }
 .icon-button:hover { background: var(--surface-hover); }
 .icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6; }
+.icon-button img { width: 18px; height: 18px; object-fit: contain; }
 .history-list { display: grid; align-content: start; gap: 2px; overflow: auto; padding: 3px 0; }
 .history-item-row { position: relative; min-width: 0; }
 .history-item { display: block; width: 100%; min-width: 0; min-height: 44px; padding: 10px 46px 10px 11px; overflow: hidden; border: 0; border-radius: 8px; background: transparent; color: #414247; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background-color 140ms ease; }

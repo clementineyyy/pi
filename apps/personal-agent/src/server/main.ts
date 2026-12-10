@@ -13,6 +13,7 @@ const staticAssets = {
 	"style.css": await readFile(new URL("../../public/style.css", import.meta.url), "utf8"),
 	"schedule.svg": await readFile(new URL("../../public/schedule.svg", import.meta.url), "utf8"),
 	"plugins.svg": await readFile(new URL("../../public/plugins.svg", import.meta.url), "utf8"),
+	"settings.svg": await readFile(new URL("../../public/settings.svg", import.meta.url), "utf8"),
 };
 const server = await startPersonalAgentServer({
 	hostname,
