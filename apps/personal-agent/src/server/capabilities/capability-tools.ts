@@ -17,6 +17,7 @@ export type InstalledCapabilityPackage = {
 	readonly packageRoot: string;
 	readonly adapterTools: Readonly<Record<string, string>>;
 	readonly adapterExtensions?: readonly Extension[];
+	readonly source?: { readonly kind: "upload" | "github"; readonly url?: string; readonly commit?: string };
 };
 
 export type CapabilityApprovalRequest = {

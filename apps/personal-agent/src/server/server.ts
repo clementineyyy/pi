@@ -12,8 +12,11 @@ import { normalizeConversationTitle } from "./conversation-title.ts";
 import { isTaskFileReferences } from "./task-file-references.ts";
 import { isStableId } from "./capabilities/manifest.ts";
 import { isCapabilityPackageSettings } from "./capabilities/package-settings.ts";
+import { loadCapabilityMarkets } from "./capabilities/market-catalog.ts";
+import { fetchGitHubCapabilityPackage } from "./capabilities/github-package-source.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
+const MAX_PACKAGE_IMPORT_REQUEST_BYTES = 23 * 1024 * 1024;
 
 export type PersonalAgentServerOptions = {
 	readonly hostname?: string;
@@ -61,7 +64,7 @@ export async function startPersonalAgentServer(
 	);
 	const authorize = options.authorize ?? loopbackOnly;
 	const server = createServer((request, response) => {
-		void handleRequest(request, response, tasks, modelRuntime.configuration, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken).catch(
+		void handleRequest(request, response, tasks, modelRuntime.configuration, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS).catch(
 			(error: unknown) => {
 				if (response.headersSent) {
 					response.destroy(error instanceof Error ? error : undefined);
@@ -100,6 +103,7 @@ async function handleRequest(
 	pcCommandBroker: PcCommandBroker | undefined,
 	approvalBroker: PcCommandBroker,
 	pcCompanionToken: string | undefined,
+	capabilityMarketConfiguration: string | undefined,
 ): Promise<void> {
 	const url = new URL(request.url ?? "/", "http://localhost");
 	if (
@@ -203,6 +207,66 @@ async function handleRequest(
 				: writeJson(response, 404, { error: "Approval request is no longer pending." });
 	}
 	if (request.method === "GET" && url.pathname === "/api/config") return writeJson(response, 200, configuration);
+	if (request.method === "GET" && url.pathname === "/api/capability-markets")
+		return writeJson(response, 200, await loadCapabilityMarkets(capabilityMarketConfiguration));
+	if (request.method === "POST" && url.pathname === "/api/capability-package-imports/local") {
+		let input: unknown;
+		try {
+			input = await readRequest(request, MAX_PACKAGE_IMPORT_REQUEST_BYTES);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (!isLocalCapabilityPackageImport(input)) return writeJson(response, 400, { error: "Provide the local capability package ZIP as base64 data." });
+		if (input.archiveBase64.length > 22 * 1024 * 1024 || !isBase64(input.archiveBase64))
+			return writeJson(response, 413, { error: "Package ZIP must be valid base64 and no larger than 16 MiB." });
+		try {
+			const archive = Buffer.from(input.archiveBase64, "base64");
+			return writeJson(response, 200, await tasks.preflightCapabilityPackageImport(archive, { kind: "upload" }));
+		} catch (error) {
+			return writeJson(response, 422, { error: errorText(error) });
+		}
+	}
+	if (request.method === "POST" && url.pathname === "/api/capability-package-imports/github") {
+		let input: unknown;
+		try {
+			input = await readRequest(request);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (!isGitHubCapabilityPackageImport(input)) return writeJson(response, 400, { error: "Provide a GitHub repository URL." });
+		try {
+			const source = await fetchGitHubCapabilityPackage(input.repositoryUrl);
+			return writeJson(response, 200, await tasks.preflightCapabilityPackageImport(source.archive, {
+				kind: "github",
+				url: source.repositoryUrl,
+				commit: source.commit,
+			}));
+		} catch (error) {
+			return writeJson(response, 422, { error: errorText(error) });
+		}
+	}
+	const packageImportInstall = /^\/api\/capability-package-imports\/([^/]+)\/install$/u.exec(url.pathname);
+	if (request.method === "POST" && packageImportInstall) {
+		let importId: string;
+		try {
+			importId = decodeURIComponent(packageImportInstall[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid package import ID." });
+		}
+		let input: unknown;
+		try {
+			input = await readRequest(request);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (!isCapabilityInstallConfirmation(input)) return writeJson(response, 400, { error: "Confirm the exact package and dependency plan shown before installation." });
+		try {
+			await tasks.installCapabilityPackageImport(importId, input.approvedPlan);
+			return writeJson(response, 202, { installed: true, importId });
+		} catch (error) {
+			return writeJson(response, 409, { error: errorText(error) });
+		}
+	}
 	if (request.method === "GET" && url.pathname === "/api/capability-packages")
 		return writeJson(response, 200, tasks.listCapabilityPackages());
 	const capabilityPlanPath = /^\/api\/capability-packages\/([^/]+)\/plan$/u.exec(url.pathname);
@@ -546,6 +610,20 @@ function isApprovalDecision(value: unknown): value is { readonly command: string
 	);
 }
 
+function isLocalCapabilityPackageImport(value: unknown): value is { readonly archiveBase64: string } {
+	return value !== null && typeof value === "object" && !Array.isArray(value) &&
+		"archiveBase64" in value && typeof value.archiveBase64 === "string";
+}
+
+function isGitHubCapabilityPackageImport(value: unknown): value is { readonly repositoryUrl: string } {
+	return value !== null && typeof value === "object" && !Array.isArray(value) &&
+		"repositoryUrl" in value && typeof value.repositoryUrl === "string";
+}
+
+function isBase64(value: string): boolean {
+	return /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(value);
+}
+
 function isCapabilityInstallConfirmation(value: unknown): value is { readonly approvedPlan: readonly { readonly id: string; readonly version: string }[] } {
 	if (value === null || typeof value !== "object" || Array.isArray(value) || !("approvedPlan" in value) || !Array.isArray(value.approvedPlan)) return false;
 	return value.approvedPlan.every(isCapabilityInstallPlanEntry) &&
@@ -559,13 +637,13 @@ function isCapabilityInstallPlanEntry(value: unknown): value is { readonly id: s
 }
 
 
-async function readRequest(request: IncomingMessage): Promise<unknown> {
+async function readRequest(request: IncomingMessage, maximumBytes = MAX_REQUEST_BYTES): Promise<unknown> {
 	const chunks: Buffer[] = [];
 	let size = 0;
 	for await (const chunk of request) {
 		const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
 		size += buffer.byteLength;
-		if (size > MAX_REQUEST_BYTES) throw new Error("Request body exceeds 64 KB.");
+		if (size > maximumBytes) throw new Error(`Request body exceeds ${Math.floor(maximumBytes / 1024)} KB.`);
 		chunks.push(buffer);
 	}
 	if (chunks.length === 0) return undefined;

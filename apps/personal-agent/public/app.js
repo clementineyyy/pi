@@ -34,6 +34,12 @@ const proactiveFormMessage = document.querySelector("#proactive-form-message");
 const proactiveSubmitButton = document.querySelector("#proactive-submit");
 const capabilityPackageList = document.querySelector("#capability-package-list");
 const capabilityLoadMessage = document.querySelector("#capability-load-message");
+const capabilityImportDialog = document.querySelector("#capability-import-dialog");
+const capabilityImportMessage = document.querySelector("#capability-import-message");
+const capabilityMarketSelect = document.querySelector("#capability-market-select");
+const capabilityMarketPackages = document.querySelector("#capability-market-packages");
+const capabilityPackageZip = document.querySelector("#capability-package-zip");
+const preflightCapabilityUploadButton = document.querySelector("#preflight-capability-upload");
 const capabilityInstallDialog = document.querySelector("#capability-install-dialog");
 const capabilityInstallForm = document.querySelector("#capability-install-form");
 const capabilityInstallPlan = document.querySelector("#capability-install-plan");
@@ -92,6 +98,7 @@ let pendingProactiveRetryDelay = 1000;
 let searchEnabled = localStorage.getItem("pi.public-search-enabled") === "true";
 let searchServiceReady = false;
 let pendingCapabilityInstallation;
+let capabilityMarkets = [];
 
 if (pendingSubmission) requestInput.value = pendingSubmission.request;
 if (pendingProactiveSubmission) {
@@ -1603,6 +1610,121 @@ function updateSearchPackageStatus(message) {
 	status.classList.toggle("is-ready", searchServiceReady && message === undefined);
 }
 
+function showCapabilityImportMode(mode) {
+	const localMode = mode === "local";
+	for (const [tabId, panelId, isSelected] of [
+		["#capability-import-local-tab", "#capability-import-local", localMode],
+		["#capability-import-market-tab", "#capability-import-market", !localMode],
+	]) {
+		const tab = document.querySelector(tabId);
+		tab.classList.toggle("is-active", isSelected);
+		tab.setAttribute("aria-selected", String(isSelected));
+		document.querySelector(panelId).hidden = !isSelected;
+	}
+}
+
+async function openCapabilityImportDialog() {
+	capabilityImportMessage.textContent = "";
+	capabilityPackageZip.value = "";
+	preflightCapabilityUploadButton.disabled = true;
+	showCapabilityImportMode("local");
+	capabilityImportDialog.showModal();
+	await loadCapabilityMarkets();
+}
+
+async function loadCapabilityMarkets() {
+	capabilityImportMessage.textContent = "正在读取能力包市场…";
+	capabilityMarketPackages.replaceChildren();
+	capabilityMarketSelect.replaceChildren(new Option("选择市场", ""));
+	try {
+		const result = await readJson(await fetch("/api/capability-markets", { headers: { Accept: "application/json" } }));
+		capabilityMarkets = result.markets;
+		for (const market of capabilityMarkets) capabilityMarketSelect.add(new Option(market.name, market.id));
+		capabilityImportMessage.textContent = capabilityMarkets.length > 0
+			? "请选择市场查看可导入的能力包。"
+			: "当前没有配置能力包市场。你仍可粘贴 GitHub 仓库地址导入。";
+	} catch (error) {
+		capabilityMarkets = [];
+		capabilityImportMessage.textContent = error instanceof Error ? error.message : "无法读取能力包市场。你仍可粘贴 GitHub 仓库地址导入。";
+	}
+}
+
+function renderCapabilityMarketPackages(marketId) {
+	capabilityMarketPackages.replaceChildren();
+	const market = capabilityMarkets.find((item) => item.id === marketId);
+	if (!market) return;
+	if (market.packages.length === 0) {
+		capabilityMarketPackages.append(createCapabilityText("p", "这个市场暂时没有可导入的能力包。"));
+		return;
+	}
+	for (const packageInfo of market.packages) {
+		const item = document.createElement("article");
+		item.className = "capability-market-item";
+		item.append(createCapabilityText("strong", packageInfo.name), createCapabilityText("p", packageInfo.description));
+		const button = createCapabilityButton("检查并查看计划", () => void preflightGitHubPackage(packageInfo.repositoryUrl));
+		item.append(button);
+		capabilityMarketPackages.append(item);
+	}
+}
+
+async function preflightGitHubPackage(repositoryUrl) {
+	capabilityImportMessage.textContent = "正在检查 GitHub 仓库…";
+	try {
+		const preflight = await readJson(await fetch("/api/capability-package-imports/github", {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify({ repositoryUrl }),
+		}));
+		showImportedCapabilityPlan(preflight);
+	} catch (error) {
+		capabilityImportMessage.textContent = error instanceof Error ? error.message : "无法检查 GitHub 仓库。";
+	}
+}
+
+async function preflightLocalCapabilityPackage() {
+	const file = capabilityPackageZip.files[0];
+	if (!file) return;
+	if (file.size > 10 * 1024 * 1024) {
+		capabilityImportMessage.textContent = "ZIP 文件不能超过 10 MB。";
+		return;
+	}
+	preflightCapabilityUploadButton.disabled = true;
+	capabilityImportMessage.textContent = "正在检查本地能力包…";
+	try {
+		const archiveBase64 = await fileToBase64(file);
+		const preflight = await readJson(await fetch("/api/capability-package-imports/local", {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify({ archiveBase64 }),
+		}));
+		showImportedCapabilityPlan(preflight);
+	} catch (error) {
+		capabilityImportMessage.textContent = error instanceof Error ? error.message : "无法检查本地能力包。";
+	} finally {
+		preflightCapabilityUploadButton.disabled = capabilityPackageZip.files.length === 0;
+	}
+}
+
+async function fileToBase64(file) {
+	const bytes = new Uint8Array(await file.arrayBuffer());
+	let binary = "";
+	const chunkSize = 0x8000;
+	for (let offset = 0; offset < bytes.length; offset += chunkSize)
+		binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+	return btoa(binary);
+}
+
+function showImportedCapabilityPlan(preflight) {
+	if (preflight.plan?.ok === false) throw new Error(preflight.plan.error);
+	if (preflight.plan.packages.length === 0) throw new Error("能力包计划为空，请检查来源内容。");
+	pendingCapabilityInstallation = { kind: "import", importId: preflight.importId, plan: preflight.plan };
+	displayCapabilityInstallPlan(preflight.plan, preflight.package);
+	capabilityImportMessage.textContent = "";
+	capabilityImportDialog.close();
+	capabilityInstallError.textContent = "";
+	capabilityInstallDialog.showModal();
+}
+
 async function loadCapabilityPackages() {
 	capabilityLoadMessage.textContent = "";
 	try {
@@ -1770,40 +1892,59 @@ async function reviewCapabilityPackage(packageId) {
 		const plan = await readJson(await fetch(`/api/capability-packages/${encodeURIComponent(packageId)}/plan`, { headers: { Accept: "application/json" } }));
 		if (!plan.ok) throw new Error(plan.error);
 		if (plan.packages.length === 0) throw new Error("该能力包已安装。");
-		pendingCapabilityInstallation = { packageId, plan };
-		capabilityInstallPlan.replaceChildren();
-		for (const item of plan.packages) {
-			const section = document.createElement("section");
-			section.className = "capability-plan-package";
-			section.append(createCapabilityText("h3", `${item.name} · ${item.version}`), createCapabilityText("p", `ID：${item.id} · 发布者：${item.publisher}`));
-			if (item.dependencies.length > 0) section.append(createCapabilityText("p", `依赖：${item.dependencies.map((dependency) => `${dependency.id}@${dependency.version}`).join("、")}`));
-			if (item.operations.length > 0) {
-				const list = document.createElement("ul");
-				for (const operation of item.operations) {
-					const label = operation.permission === "allow" ? "允许" : operation.permission === "ask" ? "需确认" : "禁止";
-					list.append(createCapabilityText("li", `${operation.capabilityId}/${operation.name}：${operation.description}（${label}）`));
-				}
-				section.append(list);
-			}
-			capabilityInstallPlan.append(section);
-		}
+		pendingCapabilityInstallation = { kind: "catalog", packageId, plan };
+		displayCapabilityInstallPlan(plan);
 		capabilityInstallDialog.showModal();
 	} catch (error) {
 		capabilityLoadMessage.textContent = error instanceof Error ? error.message : "无法生成安装计划。";
 	}
 }
 
+function displayCapabilityInstallPlan(plan, packageInfo) {
+	capabilityInstallPlan.replaceChildren();
+	if (packageInfo) {
+		const source = packageInfo.source?.url ?? packageInfo.source?.repositoryUrl ??
+			(packageInfo.source?.kind === "upload" ? "本地 ZIP 上传" : packageInfo.source?.kind);
+		if (source) capabilityInstallPlan.append(createCapabilityText("p", `来源：${source}`));
+		if (packageInfo.publisher) capabilityInstallPlan.append(createCapabilityText("p", `发布者：${packageInfo.publisher}`));
+		for (const step of packageInfo.installSteps ?? []) capabilityInstallPlan.append(createCapabilityText("p", `安装步骤：${step}`));
+		for (const step of packageInfo.verificationSteps ?? []) capabilityInstallPlan.append(createCapabilityText("p", `验证步骤：${step}`));
+		for (const permission of packageInfo.requiredPermissions ?? []) capabilityInstallPlan.append(createCapabilityText("p", `所需权限：${permission}`));
+	}
+	for (const item of plan.packages) {
+		const section = document.createElement("section");
+		section.className = "capability-plan-package";
+		section.append(createCapabilityText("h3", `${item.name} · ${item.version}`), createCapabilityText("p", `ID：${item.id} · 发布者：${item.publisher}`));
+		if (item.dependencies.length > 0) section.append(createCapabilityText("p", `依赖：${item.dependencies.map((dependency) => `${dependency.id}@${dependency.version}`).join("、")}`));
+		if (item.operations.length > 0) {
+			const list = document.createElement("ul");
+			for (const operation of item.operations) {
+				const label = operation.permission === "allow" ? "允许" : operation.permission === "ask" ? "需确认" : "禁止";
+				list.append(createCapabilityText("li", `${operation.capabilityId}/${operation.name}：${operation.description}（${label}）`));
+			}
+			section.append(list);
+		}
+		for (const step of item.installSteps ?? []) section.append(createCapabilityText("p", `安装步骤：${step}`));
+		for (const step of item.verificationSteps ?? []) section.append(createCapabilityText("p", `验证步骤：${step}`));
+		for (const permission of item.requiredPermissions ?? []) section.append(createCapabilityText("p", `所需权限：${permission}`));
+		capabilityInstallPlan.append(section);
+	}
+}
+
 async function installCapabilityPackage() {
 	if (!pendingCapabilityInstallation) return;
-	const { packageId, plan } = pendingCapabilityInstallation;
+	const pending = pendingCapabilityInstallation;
 	const button = document.querySelector("#confirm-capability-install");
 	button.disabled = true;
 	capabilityInstallError.textContent = "";
 	try {
-		await readJson(await fetch(`/api/capability-packages/${encodeURIComponent(packageId)}`, {
+		const endpoint = pending.kind === "import"
+			? `/api/capability-package-imports/${encodeURIComponent(pending.importId)}/install`
+			: `/api/capability-packages/${encodeURIComponent(pending.packageId)}`;
+		await readJson(await fetch(endpoint, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ approvedPlan: plan.packages.map(({ id, version }) => ({ id, version })) }),
+			body: JSON.stringify({ approvedPlan: pending.plan.packages.map(({ id, version }) => ({ id, version })) }),
 		}));
 		capabilityInstallDialog.close();
 		pendingCapabilityInstallation = undefined;
@@ -1811,9 +1952,13 @@ async function installCapabilityPackage() {
 	} catch (error) {
 		capabilityInstallError.textContent = error instanceof Error ? error.message : "安装失败。";
 		if (capabilityInstallError.textContent.includes("plan changed")) {
-			capabilityInstallDialog.close();
-			pendingCapabilityInstallation = undefined;
-			await reviewCapabilityPackage(packageId);
+			if (pending.kind === "catalog") {
+				capabilityInstallDialog.close();
+				pendingCapabilityInstallation = undefined;
+				await reviewCapabilityPackage(pending.packageId);
+			} else {
+				capabilityInstallError.textContent = "安装计划已变化。请取消后重新检查来源，再确认新计划。";
+			}
 		}
 	} finally {
 		button.disabled = false;
@@ -1936,6 +2081,21 @@ document.querySelectorAll("[data-view]").forEach((button) => button.addEventList
 	if (button.dataset.view === "settings" || button.dataset.view === "plugins") void loadConfiguration();
 	if (button.dataset.view === "plugins") void loadCapabilityPackages();
 }));
+document.querySelector("#add-capability-package").addEventListener("click", () => void openCapabilityImportDialog());
+document.querySelector("#close-capability-import").addEventListener("click", () => capabilityImportDialog.close());
+document.querySelector("#capability-import-local-tab").addEventListener("click", () => showCapabilityImportMode("local"));
+document.querySelector("#capability-import-market-tab").addEventListener("click", () => showCapabilityImportMode("market"));
+capabilityPackageZip.addEventListener("change", () => {
+	preflightCapabilityUploadButton.disabled = capabilityPackageZip.files.length === 0;
+	capabilityImportMessage.textContent = "";
+});
+preflightCapabilityUploadButton.addEventListener("click", () => void preflightLocalCapabilityPackage());
+capabilityMarketSelect.addEventListener("change", () => renderCapabilityMarketPackages(capabilityMarketSelect.value));
+document.querySelector("#capability-github-import-form").addEventListener("submit", (event) => {
+	event.preventDefault();
+	const repositoryUrl = document.querySelector("#capability-github-url").value.trim();
+	if (repositoryUrl) void preflightGitHubPackage(repositoryUrl);
+});
 capabilityInstallForm.addEventListener("submit", (event) => {
 	event.preventDefault();
 	void installCapabilityPackage();

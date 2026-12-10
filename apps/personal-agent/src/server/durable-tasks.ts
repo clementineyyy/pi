@@ -17,7 +17,7 @@ import {
 	type SubmissionRecord,
 } from "@earendil-works/pi-durable";
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
 import type {
@@ -55,11 +55,26 @@ import type { CapabilityCatalogTruncationRecord } from "./capabilities/prompt-ca
 import { installedCapabilityReferenceCounts, resolveInstallationPlan } from "./capabilities/installation-plan.ts";
 import { readInstalledPackageIds, writeInstalledPackageIds } from "./capabilities/package-store.ts";
 import { validateCapabilityPackageManifest } from "./capabilities/manifest.ts";
+import { discoverMcpPackageToolSchemas } from "./capabilities/mcp-package-adapter.ts";
+import { loadImportedCapabilityPackage, parseCapabilityPackageArchive, writeImportedPackageDirectory } from "./capabilities/package-import.ts";
+import { createMcpPackageAdapter } from "./capabilities/mcp-package-adapter.ts";
+
+type PendingCapabilityPackageImport = {
+	readonly package: InstalledCapabilityPackage;
+	readonly files: ReturnType<typeof parseCapabilityPackageArchive>["files"];
+	readonly toolSchemas: Awaited<ReturnType<typeof discoverMcpPackageToolSchemas>>;
+	readonly source: NonNullable<InstalledCapabilityPackage["source"]>;
+	readonly expiresAt: number;
+};
 
 const USER_ENTRY_KIND = "personal-agent.user";
 const PAGE_SIZE = 256;
 const PUBLIC_SEARCH_PACKAGE_ID = "personal-agent/public-web-search";
 const PUBLIC_SEARCH_CAPABILITY_ID = "personal-agent/public-web-search";
+
+function importedPackageRoot(sessionArchiveDir: string, packageId: string): string {
+	return resolve(sessionArchiveDir, "capability-packages", createHash("sha256").update(packageId).digest("hex"));
+}
 
 type PersonalAgentTaskMetadata = {
 	request: string;
@@ -274,8 +289,7 @@ export async function openDurableTaskService(
 	}
 	const installedPackages = [...configuredPackages];
 	for (const packageId of persistedCapabilityPackageIds) {
-		const installed = packageById.get(packageId);
-		if (!installed) throw new Error(`Installed capability package ${packageId} is no longer available to this server.`);
+		const installed = packageById.get(packageId) ?? await loadImportedCapabilityPackage(importedPackageRoot(sessionArchiveDir, packageId), packageId);
 		if (!installedPackages.some((item) => item.manifest.id === packageId)) installedPackages.push(installed);
 	}
 	const serviceOptions: DurableTaskServiceOptions = {
@@ -366,6 +380,7 @@ export class DurableTaskService {
 	private readonly capabilityPackageStorePath: string;
 	private readonly persistedCapabilityPackageIds: Set<string>;
 	private readonly configuredCapabilityPackageIds: ReadonlySet<string>;
+	private readonly pendingCapabilityPackageImports = new Map<string, PendingCapabilityPackageImport>();
 	private readonly now: () => number;
 	private readonly schedulerIntervalMs: number;
 	private readonly proactiveTimeoutMs: Record<TaskMode, number>;
@@ -1264,6 +1279,90 @@ export class DurableTaskService {
 	}
 
 	/** Resolves the exact package and dependency plan shown before the user confirms installation. */
+	async preflightCapabilityPackageImport(archive: Uint8Array, source: NonNullable<InstalledCapabilityPackage["source"]>) {
+		this.expirePendingCapabilityPackageImports();
+		const { manifest, files } = parseCapabilityPackageArchive(archive);
+		if (this.capabilityPackages.some((item) => item.manifest.id === manifest.id)) throw new Error(`Capability package ${manifest.id} is already installed.`);
+		const toolSchemas = await discoverMcpPackageToolSchemas(manifest);
+		const adapter = createMcpPackageAdapter(manifest, toolSchemas);
+		const packageItem: InstalledCapabilityPackage = { manifest, builtIn: false, packageRoot: "", ...adapter, source };
+		const plan = resolveInstallationPlan(
+			manifest,
+			[manifest, ...this.availableCapabilityPackages.map((item) => item.manifest)],
+			this.capabilityPackages.map((item) => item.manifest),
+		);
+		const importId = randomUUID();
+		this.pendingCapabilityPackageImports.set(importId, { package: packageItem, files, toolSchemas, source, expiresAt: this.now() + 10 * 60_000 });
+		return {
+			importId,
+			package: { id: manifest.id, name: manifest.name, version: manifest.version, source },
+			plan: plan.ok ? { ok: true as const, packages: plan.packages.map((item) => ({
+				id: item.id, name: item.name, publisher: item.id.split("/")[0]!, version: item.version, dependencies: item.dependencies,
+				operations: item.capabilities.flatMap((capability) => capability.operations.map((operation) => ({ capabilityId: capability.id, name: operation.name, description: operation.description, permission: operation.permission }))),
+			})) } : plan,
+		};
+	}
+
+	/** Installs an imported package only after the displayed dependency plan is confirmed unchanged. */
+	async installCapabilityPackageImport(importId: string, approvedPlan: readonly { readonly id: string; readonly version: string }[]): Promise<void> {
+		this.expirePendingCapabilityPackageImports();
+		const pending = this.pendingCapabilityPackageImports.get(importId);
+		if (!pending) throw new Error("Package import expired or was already installed. Run the preflight again.");
+		const plan = resolveInstallationPlan(
+			pending.package.manifest,
+			[pending.package.manifest, ...this.availableCapabilityPackages.map((item) => item.manifest)],
+			this.capabilityPackages.map((item) => item.manifest),
+		);
+		if (!plan.ok) throw new Error(plan.error);
+		const currentPlan = plan.packages.map(({ id, version }) => ({ id, version }));
+		if (JSON.stringify(currentPlan) !== JSON.stringify(approvedPlan)) throw new Error("The package installation plan changed. Review and confirm the updated plan.");
+		const nextPackages = [...this.capabilityPackages];
+		const directories: string[] = [];
+		const temporaryDirectories: string[] = [];
+		try {
+			for (const planned of plan.packages) {
+				const item = planned.id === pending.package.manifest.id
+					? pending.package
+					: this.availableCapabilityPackages.find((candidate) => candidate.manifest.id === planned.id);
+				if (!item) throw new Error(`Dependency package ${planned.id} is not available for installation.`);
+				if (nextPackages.some((installed) => installed.manifest.capabilities.some((capability) => item.manifest.capabilities.some((candidate) => candidate.id === capability.id))))
+					throw new Error(`Installing ${item.manifest.id} would duplicate an installed capability ID.`);
+				if (item === pending.package) {
+					const target = importedPackageRoot(this.sessionArchiveDir, item.manifest.id);
+					const temporary = `${target}.${randomUUID()}.tmp`;
+					temporaryDirectories.push(temporary);
+					await mkdir(temporary, { recursive: true });
+					await writeImportedPackageDirectory(temporary, item.manifest, pending.files, pending.toolSchemas, pending.source);
+					await mkdir(resolve(this.sessionArchiveDir, "capability-packages"), { recursive: true });
+					await rename(temporary, target);
+					temporaryDirectories.splice(temporaryDirectories.indexOf(temporary), 1);
+					directories.push(target);
+					nextPackages.push(await loadImportedCapabilityPackage(target, item.manifest.id));
+				} else nextPackages.push(item);
+			}
+			const nextExtension = this.createCapabilityExtension(nextPackages);
+			const nextPersistedIds = new Set([...this.persistedCapabilityPackageIds, ...currentPlan.filter((item) => !this.configuredCapabilityPackageIds.has(item.id)).map((item) => item.id)]);
+			await writeInstalledPackageIds(this.capabilityPackageStorePath, [...nextPersistedIds]);
+			this.capabilityPackages = nextPackages;
+			this.capabilityExtension = nextExtension;
+			this.persistedCapabilityPackageIds.clear();
+			for (const id of nextPersistedIds) this.persistedCapabilityPackageIds.add(id);
+			this.refreshCapabilityExtensions();
+			this.pendingCapabilityPackageImports.delete(importId);
+		} catch (error) {
+			for (const directory of temporaryDirectories) await rm(directory, { recursive: true, force: true });
+			for (const directory of directories) await rm(directory, { recursive: true, force: true });
+			throw error;
+		}
+	}
+
+	private expirePendingCapabilityPackageImports(): void {
+		for (const [id, pending] of this.pendingCapabilityPackageImports) {
+			if (pending.expiresAt <= this.now()) this.pendingCapabilityPackageImports.delete(id);
+		}
+	}
+
+	/** Resolves the exact package and dependency plan shown before the user confirms installation. */
 	planCapabilityPackageInstallation(packageId: string) {
 		const target = this.availableCapabilityPackages.find((item) => item.manifest.id === packageId);
 		if (!target) return { ok: false as const, error: `Capability package ${packageId} is not available.` };
@@ -1337,6 +1436,7 @@ export class DurableTaskService {
 		const nextExtension = this.createCapabilityExtension(nextPackages);
 		const nextPersistedIds = new Set([...this.persistedCapabilityPackageIds].filter((id) => id !== packageId));
 		await writeInstalledPackageIds(this.capabilityPackageStorePath, [...nextPersistedIds]);
+		await rm(importedPackageRoot(this.sessionArchiveDir, packageId), { recursive: true, force: true });
 		await deleteCapabilityPackageSettings(resolve(this.sessionArchiveDir, "capability-package-settings"), packageId);
 		this.capabilityPackages = nextPackages;
 		this.capabilityExtension = nextExtension;
@@ -1580,6 +1680,7 @@ export class DurableTaskService {
 		if (this.schedulerTimer) clearInterval(this.schedulerTimer);
 		if (this.searchRetryTimer) clearInterval(this.searchRetryTimer);
 		await this.schedulerWork;
+		this.pendingCapabilityPackageImports.clear();
 		this.commitObservation.detach();
 		await this.harness.close(BACKGROUND_CONTEXT);
 		this.sessionIndex.close();
