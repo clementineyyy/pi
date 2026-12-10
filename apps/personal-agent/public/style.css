@@ -42,6 +42,7 @@ a { color: inherit; }
 .new-chat-button { display: flex; min-height: 44px; align-items: center; gap: 10px; padding: 0 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); text-align: left; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; }
 .new-chat-button:hover { border-color: #d4d4d8; background: #fff; }
 .new-chat-button svg, .sidebar-nav svg { width: 19px; height: 19px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6; }
+.sidebar-nav .schedule-nav-icon { width: 19px; height: 19px; flex: 0 0 auto; object-fit: contain; }
 .new-chat-button kbd { margin-left: auto; padding: 2px 5px; border: 1px solid var(--border); border-radius: 4px; color: var(--foreground-subtle); font: inherit; font-size: 10px; }
 .sidebar-nav { display: grid; gap: 3px; }
 .nav-item { display: flex; min-height: 44px; align-items: center; gap: 11px; padding: 0 11px; border: 0; border-radius: 8px; background: transparent; color: #4f5055; text-align: left; cursor: pointer; transition: background-color 150ms ease; }

@@ -28,7 +28,7 @@ export type PersonalAgentServerOptions = {
 	readonly authorize?: (request: IncomingMessage) => boolean | Promise<boolean>;
 	readonly pcCommandBroker?: PcCommandBroker;
 	readonly pcCompanionToken?: string;
-	readonly staticAssets?: Readonly<Partial<Record<"index.html" | "app.js" | "style.css", string | Uint8Array>>>;
+	readonly staticAssets?: Readonly<Partial<Record<"index.html" | "app.js" | "style.css" | "schedule.svg", string | Uint8Array>>>;
 	readonly onBackgroundError?: (error: unknown) => void;
 };
 
@@ -865,13 +865,16 @@ function serveStatic(
 	assets: NonNullable<PersonalAgentServerOptions["staticAssets"]>,
 ): boolean {
 	const file = pathname === "/" || pathname === "/index.html" ? "index.html" : pathname.slice(1);
-	if (file !== "index.html" && file !== "app.js" && file !== "style.css") return false;
+	if (file !== "index.html" && file !== "app.js" && file !== "style.css" && file !== "schedule.svg") return false;
 	const body = assets[file];
 	if (body === undefined) {
 		writeJson(response, 404, { error: "The browser UI assets have not been loaded by this host." });
 		return true;
 	}
-	const contentType = file === "index.html" ? "text/html; charset=utf-8" : file === "app.js" ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8";
+	const contentType = file === "index.html" ? "text/html; charset=utf-8"
+		: file === "app.js" ? "text/javascript; charset=utf-8"
+			: file === "style.css" ? "text/css; charset=utf-8"
+				: "image/svg+xml";
 	response.writeHead(200, {
 		"Content-Type": contentType,
 		"Cache-Control": "no-store",
