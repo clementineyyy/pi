@@ -30,7 +30,7 @@ export type PersonalAgentServerOptions = {
 	readonly authorize?: (request: IncomingMessage) => boolean | Promise<boolean>;
 	readonly pcCommandBroker?: PcCommandBroker;
 	readonly pcCompanionToken?: string;
-	readonly staticAssets?: Readonly<Partial<Record<"index.html" | "app.js" | "style.css" | "schedule.svg" | "plugins.svg" | "settings.svg", string | Uint8Array>>>;
+	readonly staticAssets?: Readonly<Partial<Record<"index.html" | "app.js" | "style.css" | "schedule.svg" | "plugins.svg" | "settings.svg" | "pi-logo.jpg", string | Uint8Array>>>;
 	readonly onBackgroundError?: (error: unknown) => void;
 };
 
@@ -988,7 +988,7 @@ function serveStatic(
 	assets: NonNullable<PersonalAgentServerOptions["staticAssets"]>,
 ): boolean {
 	const file = pathname === "/" || pathname === "/index.html" ? "index.html" : pathname.slice(1);
-	if (file !== "index.html" && file !== "app.js" && file !== "style.css" && file !== "schedule.svg" && file !== "plugins.svg" && file !== "settings.svg") return false;
+	if (file !== "index.html" && file !== "app.js" && file !== "style.css" && file !== "schedule.svg" && file !== "plugins.svg" && file !== "settings.svg" && file !== "pi-logo.jpg") return false;
 	const body = assets[file];
 	if (body === undefined) {
 		writeJson(response, 404, { error: "The browser UI assets have not been loaded by this host." });
@@ -997,6 +997,7 @@ function serveStatic(
 	const contentType = file === "index.html" ? "text/html; charset=utf-8"
 		: file === "app.js" ? "text/javascript; charset=utf-8"
 			: file === "style.css" ? "text/css; charset=utf-8"
+			: file === "pi-logo.jpg" ? "image/jpeg"
 				: "image/svg+xml";
 	response.writeHead(200, {
 		"Content-Type": contentType,

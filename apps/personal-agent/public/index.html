@@ -5,6 +5,7 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="theme-color" content="#ffffff" />
 		<meta name="description" content="pi 个人智能助理：在对话中按需调用工具完成任务。" />
+		<link rel="icon" type="image/jpeg" href="/pi-logo.jpg" />
 		<title>pi · Personal Agent</title>
 		<link rel="preconnect" href="https://fonts.googleapis.com" />
 		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -18,7 +19,7 @@
 			<aside class="sidebar" aria-label="个人助理导航">
 				<div class="sidebar-top">
 					<a class="brand" href="/" aria-label="pi 首页">
-						<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M7 23.5 13.5 7l4.1 10.2L25 9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="25" cy="23" r="3.5" fill="currentColor"/></svg></span>
+						<img class="brand-mark" src="/pi-logo.jpg" alt="" />
 						<span class="brand-copy"><strong>pi</strong><span>PERSONAL AGENT</span></span>
 					</a>
 					<button class="new-chat-button" id="new-chat" type="button">
@@ -51,7 +52,7 @@
 					<div id="conversation-scroll" class="conversation-scroll">
 						<div id="conversation-content" class="conversation-content" aria-live="polite">
 							<div class="welcome-state" id="welcome-state">
-								<div class="welcome-symbol" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none"><path d="M8 28 16 8l5 12 10-10" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="31" cy="28" r="4" fill="currentColor"/></svg></div>
+								<div class="welcome-symbol" aria-hidden="true"><img src="/pi-logo.jpg" alt="" /></div>
 								<h1>今天有什么想做的？</h1><p>和 pi 对话，必要时再调用插件完成任务。</p>
 								<div class="suggestion-grid">
 									<button type="button" class="suggestion-card" data-prompt="帮我梳理一下这周最重要的三件事，并给出一个安排建议。"><span class="suggestion-icon icon-plan" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5 3h10v14H5zM8 7h4M8 10h4M8 13h2"/></svg></span><span><strong>安排计划</strong><small>梳理优先级，明确下一步</small></span></button>
@@ -89,7 +90,7 @@
 					<div class="proactive-page-scroll">
 						<div class="proactive-page-content">
 							<div id="proactive-home-screen" class="proactive-home-screen">
-								<div class="welcome-symbol" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none"><path d="M8 28 16 8l5 12 10-10" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="31" cy="28" r="4" fill="currentColor"/></svg></div>
+								<div class="welcome-symbol" aria-hidden="true"><img src="/pi-logo.jpg" alt="" /></div>
 								<h1 id="proactive-title">定时任务</h1>
 								<p class="proactive-page-subtitle">安排一次提醒、重复计划或持续监控。</p>
 								<div id="proactive-task-list" class="suggestion-grid proactive-task-list" aria-label="定时任务操作" aria-live="polite"><p class="proactive-empty">正在加载…</p></div>
