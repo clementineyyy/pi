@@ -31,6 +31,11 @@ export async function readInstalledPackageIds(path: string): Promise<ReadonlySet
 	return new Set(value.packageIds);
 }
 
+/** Loads package IDs explicitly disabled by the user. */
+export async function readDisabledCapabilityPackageIds(path: string): Promise<ReadonlySet<PackageId>> {
+	return readInstalledPackageIds(path);
+}
+
 /** Atomically replaces the installed package ID set after an approved package change. */
 export async function writeInstalledPackageIds(path: string, packageIds: readonly PackageId[]): Promise<void> {
 	const target = resolve(path);
@@ -45,6 +50,11 @@ export async function writeInstalledPackageIds(path: string, packageIds: readonl
 		await rm(temporary, { force: true });
 		throw error;
 	}
+}
+
+/** Atomically persists the user's disabled built-in capability packages. */
+export async function writeDisabledCapabilityPackageIds(path: string, packageIds: readonly PackageId[]): Promise<void> {
+	return writeInstalledPackageIds(path, packageIds);
 }
 
 function isInstalledPackageStore(value: unknown): value is InstalledPackageStore {

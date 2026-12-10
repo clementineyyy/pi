@@ -53,7 +53,7 @@ import { loadPackageSettingsPage } from "./capabilities/skill-resources.ts";
 import { deleteCapabilityPackageSettings, readCapabilityPackageSettings, writeCapabilityPackageSettings } from "./capabilities/package-settings.ts";
 import type { CapabilityCatalogTruncationRecord } from "./capabilities/prompt-catalog.ts";
 import { installedCapabilityReferenceCounts, resolveInstallationPlan } from "./capabilities/installation-plan.ts";
-import { readInstalledPackageIds, writeInstalledPackageIds } from "./capabilities/package-store.ts";
+import { readDisabledCapabilityPackageIds, readInstalledPackageIds, writeDisabledCapabilityPackageIds, writeInstalledPackageIds } from "./capabilities/package-store.ts";
 import { validateCapabilityPackageManifest } from "./capabilities/manifest.ts";
 import { discoverMcpPackageToolSchemas } from "./capabilities/mcp-package-adapter.ts";
 import { loadImportedCapabilityPackage, parseCapabilityPackageArchive, writeImportedPackageDirectory } from "./capabilities/package-import.ts";
@@ -263,6 +263,8 @@ export type DurableTaskServiceOptions = {
 	readonly capabilityPermissionSettings?: Readonly<Record<string, CapabilityPermission>>;
 	readonly capabilityPackageStorePath?: string;
 	readonly persistedCapabilityPackageIds?: ReadonlySet<string>;
+	readonly disabledCapabilityPackageIds?: ReadonlySet<string>;
+	readonly disabledCapabilityPackageStorePath?: string;
 	readonly configuredCapabilityPackageIds?: ReadonlySet<string>;
 	readonly now?: () => number;
 	readonly schedulerIntervalMs?: number;
@@ -282,6 +284,8 @@ export async function openDurableTaskService(
 	const availablePackages = options.availableCapabilityPackages ?? [];
 	const packageStorePath = resolve(sessionArchiveDir, "installed-capability-packages.json");
 	const persistedCapabilityPackageIds = await readInstalledPackageIds(packageStorePath);
+	const disabledCapabilityPackageStorePath = resolve(sessionArchiveDir, "disabled-capability-packages.json");
+	const disabledCapabilityPackageIds = await readDisabledCapabilityPackageIds(disabledCapabilityPackageStorePath);
 	const packageById = new Map([...configuredPackages, ...availablePackages].map((item) => [item.manifest.id, item]));
 	for (const item of packageById.values()) {
 		const validation = validateCapabilityPackageManifest(item.manifest);
@@ -298,12 +302,14 @@ export async function openDurableTaskService(
 		availableCapabilityPackages: availablePackages,
 		capabilityPackageStorePath: packageStorePath,
 		persistedCapabilityPackageIds,
+		disabledCapabilityPackageIds,
+		disabledCapabilityPackageStorePath,
 		configuredCapabilityPackageIds: new Set(configuredPackages.map((item) => item.manifest.id)),
 	};
 	const sessionIndex = await openPersonalAgentSessionIndex(sessionArchiveDir, process.cwd(), deletedProactiveTaskIds);
 	const registry = createRegistry();
 	let searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined;
-	if (searchConfiguration) {
+	if (searchConfiguration && !disabledCapabilityPackageIds.has(PUBLIC_SEARCH_PACKAGE_ID)) {
 		try {
 			searchExtension = await createDurableMcpPublicSearchExtension(searchConfiguration, async () => {});
 		} catch {
@@ -374,11 +380,13 @@ export class DurableTaskService {
 	private readonly generatedCloudFileExtension: ReturnType<typeof createGeneratedCloudFileExtension> | undefined;
 	private capabilityExtension: ReturnType<typeof createCapabilityExtension>;
 	private capabilityPackages: InstalledCapabilityPackage[];
-	private readonly availableCapabilityPackages: readonly InstalledCapabilityPackage[];
+	private availableCapabilityPackages: readonly InstalledCapabilityPackage[];
 	private readonly capabilityPermissionRules: DurableTaskServiceOptions["capabilityPermissionRules"];
 	private readonly capabilityPermissionSettings: DurableTaskServiceOptions["capabilityPermissionSettings"];
 	private readonly capabilityPackageStorePath: string;
 	private readonly persistedCapabilityPackageIds: Set<string>;
+	private readonly disabledCapabilityPackageIds: Set<string>;
+	private readonly disabledCapabilityPackageStorePath: string;
 	private readonly configuredCapabilityPackageIds: ReadonlySet<string>;
 	private readonly pendingCapabilityPackageImports = new Map<string, PendingCapabilityPackageImport>();
 	private readonly now: () => number;
@@ -439,11 +447,16 @@ export class DurableTaskService {
 			: undefined;
 		if (this.generatedCloudFileExtension) this.registry.install(this.generatedCloudFileExtension);
 		this.searchExtension = searchExtension;
+		this.disabledCapabilityPackageIds = new Set(options.disabledCapabilityPackageIds ?? []);
+		this.disabledCapabilityPackageStorePath = options.disabledCapabilityPackageStorePath ?? resolve(this.sessionArchiveDir, "disabled-capability-packages.json");
 		this.capabilityPackages = [
 			...(options.capabilityPackages ?? []),
-			publicSearchCapabilityPackage(searchExtension),
+			...(this.disabledCapabilityPackageIds.has(PUBLIC_SEARCH_PACKAGE_ID) ? [] : [publicSearchCapabilityPackage(searchExtension)]),
 		];
-		this.availableCapabilityPackages = options.availableCapabilityPackages ?? [];
+		this.availableCapabilityPackages = [
+			...(options.availableCapabilityPackages ?? []),
+			...(this.disabledCapabilityPackageIds.has(PUBLIC_SEARCH_PACKAGE_ID) ? [publicSearchCapabilityPackage(undefined)] : []),
+		];
 		this.capabilityPermissionRules = options.capabilityPermissionRules;
 		this.capabilityPermissionSettings = options.capabilityPermissionSettings;
 		this.capabilityPackageStorePath = options.capabilityPackageStorePath ?? resolve(this.sessionArchiveDir, "installed-capability-packages.json");
@@ -454,7 +467,7 @@ export class DurableTaskService {
 		this.sessionIndex = sessionIndex;
 		this.deletedProactiveTaskIds = deletedProactiveTaskIds;
 		this.deletedProactiveTasks = deletedProactiveTasks;
-		if (searchConfiguration && !searchExtension) {
+		if (searchConfiguration && !searchExtension && !this.disabledCapabilityPackageIds.has(PUBLIC_SEARCH_PACKAGE_ID)) {
 			this.searchRetryTimer = setInterval(() => {
 				void this.ensureSearchExtension().catch(() => {});
 			}, 30_000);
@@ -1405,6 +1418,18 @@ export class DurableTaskService {
 		const confirmedPlan = approvedPlan.map(({ id, version }) => ({ id, version }));
 		if (JSON.stringify(currentPlan) !== JSON.stringify(confirmedPlan)) throw new Error("The package installation plan changed. Review and confirm the updated plan.");
 		if (currentPlan.length === 0) throw new Error(`Capability package ${packageId} is already installed.`);
+		if (packageId === PUBLIC_SEARCH_PACKAGE_ID) {
+			const nextPackages = [...this.capabilityPackages, publicSearchCapabilityPackage(this.searchExtension)];
+			const nextDisabledIds = new Set([...this.disabledCapabilityPackageIds].filter((id) => id !== packageId));
+			await writeDisabledCapabilityPackageIds(this.disabledCapabilityPackageStorePath, [...nextDisabledIds]);
+			this.disabledCapabilityPackageIds.clear();
+			for (const id of nextDisabledIds) this.disabledCapabilityPackageIds.add(id);
+			this.availableCapabilityPackages = this.availableCapabilityPackages.filter((item) => item.manifest.id !== packageId);
+			this.capabilityPackages = nextPackages;
+			this.capabilityExtension = this.createCapabilityExtension(nextPackages);
+			this.refreshCapabilityExtensions();
+			return;
+		}
 		const nextPackages = [...this.capabilityPackages];
 		for (const packageIdToInstall of currentPlan.map((item) => item.id)) {
 			const item = this.availableCapabilityPackages.find((candidate) => candidate.manifest.id === packageIdToInstall);
@@ -1425,7 +1450,7 @@ export class DurableTaskService {
 
 	/** Removes an explicitly selected package unless another installed package still needs its capabilities. */
 	async uninstallCapabilityPackage(packageId: string): Promise<{ readonly removed: boolean; readonly retainedCapabilityIds: readonly string[] }> {
-		if (packageId === PUBLIC_SEARCH_PACKAGE_ID || this.configuredCapabilityPackageIds.has(packageId)) throw new Error("This package is part of the server's built-in configuration and cannot be removed here.");
+		if (this.configuredCapabilityPackageIds.has(packageId)) throw new Error("This package is part of the server's built-in configuration and cannot be removed here.");
 		const target = this.capabilityPackages.find((item) => item.manifest.id === packageId);
 		if (!target) throw new Error(`Installed capability package ${packageId} was not found.`);
 		const referenceCounts = installedCapabilityReferenceCounts(this.capabilityPackages.map((item) => item.manifest));
@@ -1435,6 +1460,22 @@ export class DurableTaskService {
 		if (retainedCapabilityIds.length > 0) return { removed: false, retainedCapabilityIds };
 		const nextPackages = this.capabilityPackages.filter((item) => item.manifest.id !== packageId);
 		const nextExtension = this.createCapabilityExtension(nextPackages);
+		if (packageId === PUBLIC_SEARCH_PACKAGE_ID) {
+			const nextDisabledIds = new Set([...this.disabledCapabilityPackageIds, packageId]);
+			await writeDisabledCapabilityPackageIds(this.disabledCapabilityPackageStorePath, [...nextDisabledIds]);
+			this.disabledCapabilityPackageIds.clear();
+			for (const id of nextDisabledIds) this.disabledCapabilityPackageIds.add(id);
+			this.searchConfigurationGeneration++;
+			this.searchExtension = undefined;
+			this.searchExtensionPromise = undefined;
+			if (this.searchRetryTimer) clearInterval(this.searchRetryTimer);
+			this.searchRetryTimer = undefined;
+			this.availableCapabilityPackages = [...this.availableCapabilityPackages, publicSearchCapabilityPackage(undefined)];
+			this.capabilityPackages = nextPackages;
+			this.capabilityExtension = nextExtension;
+			this.refreshCapabilityExtensions();
+			return { removed: true, retainedCapabilityIds: [] };
+		}
 		const nextPersistedIds = new Set([...this.persistedCapabilityPackageIds].filter((id) => id !== packageId));
 		await writeInstalledPackageIds(this.capabilityPackageStorePath, [...nextPersistedIds]);
 		await rm(importedPackageRoot(this.sessionArchiveDir, packageId), { recursive: true, force: true });
@@ -2245,6 +2286,7 @@ export class DurableTaskService {
 		if (this.searchRetryTimer) clearInterval(this.searchRetryTimer);
 		this.searchRetryTimer = undefined;
 		this.installSearchExtension(undefined);
+		if (this.disabledCapabilityPackageIds.has(PUBLIC_SEARCH_PACKAGE_ID)) return;
 		try {
 			const extension = await createDurableMcpPublicSearchExtension(this.searchConfiguration, async () => {});
 			if (generation !== this.searchConfigurationGeneration) return;
@@ -2261,6 +2303,7 @@ export class DurableTaskService {
 	private installSearchExtension(extension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined): void {
 		this.searchExtension = extension;
 		const packageIndex = this.capabilityPackages.findIndex((item) => item.manifest.id === PUBLIC_SEARCH_PACKAGE_ID);
+		if (packageIndex < 0) return;
 		this.capabilityPackages[packageIndex] = publicSearchCapabilityPackage(extension);
 		this.capabilityExtension = this.createCapabilityExtension();
 		this.refreshCapabilityExtensions();
@@ -2320,6 +2363,8 @@ export class DurableTaskService {
 
 	private async ensureSearchExtension(): Promise<void> {
 		while (!this.searchExtension) {
+			if (this.disabledCapabilityPackageIds.has(PUBLIC_SEARCH_PACKAGE_ID))
+				throw new Error("Install the public web search capability package before enabling public web search.");
 			if (!this.searchConfiguration) throw new Error("Configure AGENT_SEARCH_MCP_URL before enabling public web search.");
 			const generation = this.searchConfigurationGeneration;
 			let promise = this.searchExtensionPromise;

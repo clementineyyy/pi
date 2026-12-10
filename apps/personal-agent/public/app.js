@@ -1826,9 +1826,14 @@ async function loadCapabilityPackages() {
 				: packageInfo.installed ? "plugin-ready is-ready" : "plugin-ready";
 			if (isPublicSearch) state.id = "plugin-ready";
 			state.textContent = isPublicSearch
-				? searchServiceReady ? "服务已配置" : "等待服务配置"
+				? (packageInfo.installed ? (searchServiceReady ? "服务已配置" : "等待服务配置") : "已卸载")
 				: packageInfo.installed ? "已安装" : `版本 ${packageInfo.version}`;
-			top.append(icon, state);
+			const canUninstall = packageInfo.installed && packageInfo.id !== "pi/core" && (!packageInfo.builtIn || isPublicSearch);
+			if (canUninstall) {
+				const remove = createCapabilityButton("删除", () => void removeCapabilityPackage(packageInfo.id));
+				remove.classList.add("capability-delete-button");
+				top.append(icon, remove);
+			} else top.append(icon, state);
 			card.append(top, createCapabilityText("h2", packageInfo.name), createCapabilityText("p", packageInfo.purpose), createCapabilityText("p", `ID：${packageInfo.id}`));
 			const capabilities = packageInfo.capabilities.map((item) => item.name).join("、") || "无独立操作";
 			card.append(createCapabilityText("p", `包含能力：${capabilities}`));
@@ -1845,10 +1850,6 @@ async function loadCapabilityPackages() {
 				}
 				if (packageInfo.settingsPageAvailable) {
 					footer.append(createCapabilityButton("设置", () => void openCapabilitySettings(packageInfo.id, packageInfo.name)));
-				}
-				if (packageInfo.id !== "pi/core" && !packageInfo.builtIn) {
-					const remove = createCapabilityButton("移除", () => void removeCapabilityPackage(packageInfo.id));
-					footer.append(remove);
 				}
 			} else {
 				footer.append(createCapabilityButton("查看并安装", () => void reviewCapabilityPackage(packageInfo.id)));
@@ -2042,6 +2043,7 @@ async function removeCapabilityPackage(packageId) {
 	try {
 		const result = await readJson(await fetch(`/api/capability-packages/${encodeURIComponent(packageId)}`, { method: "DELETE" }));
 		if (!result.removed) capabilityLoadMessage.textContent = `仍有已安装 package 使用这些共享能力：${result.retainedCapabilityIds.join(", ")}`;
+		if (result.removed && packageId === "personal-agent/public-web-search") setSearchEnabled(false);
 		await loadCapabilityPackages();
 	} catch (error) {
 		capabilityLoadMessage.textContent = error instanceof Error ? error.message : "无法移除该能力包。";
