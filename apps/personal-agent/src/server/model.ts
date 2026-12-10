@@ -85,7 +85,8 @@ export function createModelRuntime(
 	};
 }
 
-function publicEndpoint(endpoint: string): string {
+/** Removes credential material from a model endpoint before exposing it to the browser. */
+export function publicEndpoint(endpoint: string): string {
 	try {
 		const url = new URL(endpoint);
 		url.username = "";

@@ -2,9 +2,10 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { resolve } from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import type { CreateProactiveTaskRequest, CreateTaskRequest, ProactiveTask, ProactiveSourceEventRequest, ResearchTask, RuntimeConfiguration } from "../shared/contracts.ts";
-import { createModelRuntime, type ModelRuntime } from "./model.ts";
+import { createModelRuntime, publicEndpoint, type ModelRuntime } from "./model.ts";
 import { readMcpSearchConfiguration } from "./search.ts";
 import { DurableTaskService, openDurableTaskService, type DurableTaskServiceOptions } from "./durable-tasks.ts";
 import { PcCommandBroker, type PcCommandResult } from "./pc-companion.ts";
@@ -14,6 +15,7 @@ import { isStableId } from "./capabilities/manifest.ts";
 import { isCapabilityPackageSettings } from "./capabilities/package-settings.ts";
 import { loadCapabilityMarkets } from "./capabilities/market-catalog.ts";
 import { fetchGitHubCapabilityPackage } from "./capabilities/github-package-source.ts";
+import { writeModelEnvironmentSettings } from "./model-settings-store.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_PACKAGE_IMPORT_REQUEST_BYTES = 23 * 1024 * 1024;
@@ -46,10 +48,14 @@ export async function startPersonalAgentServer(
 	const env = options.env ?? process.env;
 	const hostname = options.hostname ?? "127.0.0.1";
 	const modelRuntime = options.modelRuntime ?? createModelRuntime(env);
+	const modelEnvironmentFile = env.AGENT_ENV_FILE_PATH?.trim()
+		? resolve(env.AGENT_ENV_FILE_PATH)
+		: resolve(process.cwd(), ".env");
 	const pcCompanionToken = options.pcCompanionToken ?? env.AGENT_PC_COMPANION_TOKEN?.trim();
 	const pcCommandBroker = options.pcCommandBroker ?? (pcCompanionToken ? new PcCommandBroker() : undefined);
 	const approvalBroker = pcCommandBroker ?? new PcCommandBroker();
 	const ownsTaskService = options.taskService === undefined;
+	let runtimeConfiguration = modelRuntime.configuration;
 	const tasks = options.taskService ?? await openDurableTaskService(
 		modelRuntime,
 		readMcpSearchConfiguration(env),
@@ -64,7 +70,9 @@ export async function startPersonalAgentServer(
 	);
 	const authorize = options.authorize ?? loopbackOnly;
 	const server = createServer((request, response) => {
-		void handleRequest(request, response, tasks, modelRuntime.configuration, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS).catch(
+		void handleRequest(request, response, tasks, runtimeConfiguration, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile, (nextConfiguration) => {
+			runtimeConfiguration = nextConfiguration;
+		}).catch(
 			(error: unknown) => {
 				if (response.headersSent) {
 					response.destroy(error instanceof Error ? error : undefined);
@@ -85,7 +93,7 @@ export async function startPersonalAgentServer(
 	return {
 		host: hostname,
 		port: address.port,
-		configuration: modelRuntime.configuration,
+		get configuration() { return runtimeConfiguration; },
 		close: async () => {
 			await closeServer(server);
 			if (ownsTaskService) await tasks.close();
@@ -104,6 +112,8 @@ async function handleRequest(
 	approvalBroker: PcCommandBroker,
 	pcCompanionToken: string | undefined,
 	capabilityMarketConfiguration: string | undefined,
+	modelEnvironmentFile: string,
+	onModelSettingsSaved: (configuration: RuntimeConfiguration) => void,
 ): Promise<void> {
 	const url = new URL(request.url ?? "/", "http://localhost");
 	if (
@@ -207,6 +217,40 @@ async function handleRequest(
 				: writeJson(response, 404, { error: "Approval request is no longer pending." });
 	}
 	if (request.method === "GET" && url.pathname === "/api/config") return writeJson(response, 200, configuration);
+	if (request.method === "PUT" && url.pathname === "/api/model-settings") {
+		let input: unknown;
+		try {
+			input = await readRequest(request);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (!isModelSettingsUpdate(input)) return writeJson(response, 400, { error: "Provide a model ID, HTTP(S) service address, and a valid API key update." });
+		const problem = validateModelSettingsUpdate(input);
+		if (problem) return writeJson(response, 400, { error: problem });
+		try {
+			await writeModelEnvironmentSettings(modelEnvironmentFile, {
+				modelId: input.modelId.trim(),
+				endpoint: input.endpoint.trim(),
+				...(input.apiKey?.trim() ? { apiKey: input.apiKey.trim() } : {}),
+			});
+			const nextConfiguration: RuntimeConfiguration = {
+				...configuration,
+				modelId: input.modelId.trim(),
+				modelEndpoint: publicEndpoint(input.endpoint.trim()),
+				modelCredentialConfigured: Boolean(input.apiKey?.trim()) || configuration.modelCredentialConfigured,
+			};
+			onModelSettingsSaved(nextConfiguration);
+			return writeJson(response, 200, {
+				saved: true,
+				restartRequired: true,
+				modelId: nextConfiguration.modelId,
+				modelEndpoint: nextConfiguration.modelEndpoint,
+				modelCredentialConfigured: nextConfiguration.modelCredentialConfigured,
+			});
+		} catch {
+			return writeJson(response, 500, { error: "Could not save the model environment file." });
+		}
+	}
 	if (request.method === "GET" && url.pathname === "/api/capability-markets")
 		return writeJson(response, 200, await loadCapabilityMarkets(capabilityMarketConfiguration));
 	if (request.method === "POST" && url.pathname === "/api/capability-package-imports/local") {
@@ -613,6 +657,39 @@ function isApprovalDecision(value: unknown): value is { readonly command: string
 function isLocalCapabilityPackageImport(value: unknown): value is { readonly archiveBase64: string } {
 	return value !== null && typeof value === "object" && !Array.isArray(value) &&
 		"archiveBase64" in value && typeof value.archiveBase64 === "string";
+}
+
+function isModelSettingsUpdate(value: unknown): value is {
+	readonly modelId: string;
+	readonly endpoint: string;
+	readonly apiKey?: string;
+} {
+	return value !== null && typeof value === "object" && !Array.isArray(value) &&
+		"modelId" in value && typeof value.modelId === "string" &&
+		"endpoint" in value && typeof value.endpoint === "string" &&
+		("apiKey" in value ? typeof value.apiKey === "string" : true);
+}
+
+function validateModelSettingsUpdate(input: {
+	readonly modelId: string;
+	readonly endpoint: string;
+	readonly apiKey?: string;
+}): string | undefined {
+	const modelId = input.modelId.trim();
+	if (modelId.length === 0 || modelId.length > 200 || /[\u0000-\u001f\u007f]/u.test(modelId))
+		return "Model ID must contain 1 to 200 printable characters.";
+	if (input.endpoint.trim().length === 0 || input.endpoint.length > 2_048 || /[\r\n\0]/u.test(input.endpoint))
+		return "Service address must contain 1 to 2048 characters on one line.";
+	try {
+		const endpoint = new URL(input.endpoint.trim());
+		if ((endpoint.protocol !== "https:" && endpoint.protocol !== "http:") || endpoint.username || endpoint.password || endpoint.hash)
+			return "Service address must use HTTP or HTTPS without embedded credentials or a fragment.";
+	} catch {
+		return "Enter a valid HTTP(S) service address.";
+	}
+	if (input.apiKey !== undefined && (input.apiKey.length > 4_096 || /[\r\n\0]/u.test(input.apiKey)))
+		return "API key must be no longer than 4096 characters and cannot contain line breaks.";
+	return undefined;
 }
 
 function isGitHubCapabilityPackageImport(value: unknown): value is { readonly repositoryUrl: string } {

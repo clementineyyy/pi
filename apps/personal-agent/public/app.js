@@ -1053,7 +1053,7 @@ function renderConversation() {
 		if (task.mode === "research") {
 			const toolUse = document.createElement("div");
 			toolUse.className = "tool-use";
-			toolUse.innerHTML = '<span class="tool-use-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4 4"/></svg></span><span><strong>公开网页搜索</strong><small>已作为插件调用</small></span>';
+			toolUse.innerHTML = '<span class="tool-use-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4 4"/></svg></span><span><strong>公开网页搜索</strong><small>已作为能力包调用</small></span>';
 			assistantMessage.body.append(toolUse);
 		}
 		if (task.state === "queued" || task.state === "running") {
@@ -1229,7 +1229,7 @@ function createWelcome() {
 	const welcome = document.createElement("div");
 	welcome.className = "welcome-state";
 	welcome.id = "welcome-state";
-	welcome.innerHTML = '<div class="welcome-symbol" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none"><path d="M8 28 16 8l5 12 10-10" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="31" cy="28" r="4" fill="currentColor"/></svg></div><h1>今天有什么想做的？</h1><p>和 pi 对话，必要时再调用插件完成任务。</p><div class="suggestion-grid"><button type="button" class="suggestion-card" data-prompt="帮我梳理一下这周最重要的三件事，并给出一个安排建议。"><span class="suggestion-icon icon-plan" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 15h12M5 12l3-3 2 2 5-6M12 5h3v3"/></svg></span><span><strong>安排计划</strong><small>梳理优先级，明确下一步</small></span></button><button type="button" class="suggestion-card" data-prompt="解释一下 agent loop 是什么，并用一个简短例子说明。"><span class="suggestion-icon icon-think" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3a6 6 0 0 0-3.7 10.7V17h7.4v-3.3A6 6 0 0 0 10 3Zm-2 16h4M8 8a2 2 0 1 1 3.7 1c-.8.6-1.7 1-1.7 2"/></svg></span><span><strong>解释概念</strong><small>把复杂问题讲清楚</small></span></button><button type="button" class="suggestion-card" data-prompt="搜索近期关于个人 AI agent 的重要进展，并列出来源。" data-plugin="research"><span class="suggestion-icon icon-search" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4 4"/></svg></span><span><strong>搜索最新信息</strong><small>按需启用公开网页搜索插件</small></span></button><button type="button" class="suggestion-card" data-prompt="帮我把下面这段话改写得更清晰、简洁一些："><span class="suggestion-icon icon-write" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m4 14.5 9.7-9.7 2.5 2.5L6.5 17H4v-2.5ZM12.5 6l2.5 2.5M4 4h5"/></svg></span><span><strong>整理文字</strong><small>起草、改写或提炼重点</small></span></button></div>';
+	welcome.innerHTML = '<div class="welcome-symbol" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none"><path d="M8 28 16 8l5 12 10-10" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="31" cy="28" r="4" fill="currentColor"/></svg></div><h1>今天有什么想做的？</h1><p>和 pi 对话，必要时再调用能力包完成任务。</p><div class="suggestion-grid"><button type="button" class="suggestion-card" data-prompt="帮我梳理一下这周最重要的三件事，并给出一个安排建议。"><span class="suggestion-icon icon-plan" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 15h12M5 12l3-3 2 2 5-6M12 5h3v3"/></svg></span><span><strong>安排计划</strong><small>梳理优先级，明确下一步</small></span></button><button type="button" class="suggestion-card" data-prompt="解释一下 agent loop 是什么，并用一个简短例子说明。"><span class="suggestion-icon icon-think" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 3a6 6 0 0 0-3.7 10.7V17h7.4v-3.3A6 6 0 0 0 10 3Zm-2 16h4M8 8a2 2 0 1 1 3.7 1c-.8.6-1.7 1-1.7 2"/></svg></span><span><strong>解释概念</strong><small>把复杂问题讲清楚</small></span></button><button type="button" class="suggestion-card" data-prompt="搜索近期关于个人 AI agent 的重要进展，并列出来源。" data-plugin="research"><span class="suggestion-icon icon-search" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4 4"/></svg></span><span><strong>搜索最新信息</strong><small>按需启用公开网页搜索能力包</small></span></button><button type="button" class="suggestion-card" data-prompt="帮我把下面这段话改写得更清晰、简洁一些："><span class="suggestion-icon icon-write" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="m4 14.5 9.7-9.7 2.5 2.5L6.5 17H4v-2.5ZM12.5 6l2.5 2.5M4 4h5"/></svg></span><span><strong>整理文字</strong><small>起草、改写或提炼重点</small></span></button></div>';
 	return welcome;
 }
 
@@ -1311,7 +1311,7 @@ function setSearchEnabled(enabled) {
 		pluginEnable.setAttribute("aria-pressed", String(enabled));
 		pluginEnable.textContent = enabled ? "已在对话中启用" : "在对话中启用";
 	}
-	document.querySelector("#composer-hint").textContent = enabled ? "将使用公开网页搜索插件" : "普通对话 · 不调用搜索插件";
+	document.querySelector("#composer-hint").textContent = enabled ? "将使用公开网页搜索能力包" : "普通对话 · 不调用搜索能力包";
 }
 
 function updateCharacterCount() {
@@ -1587,6 +1587,8 @@ async function sendPendingSubmission() {
 
 async function loadConfiguration() {
 	const fields = { modelId: "#config-model-id", modelEndpoint: "#config-model-endpoint", searchEndpoint: "#config-search-endpoint" };
+	document.querySelector("#settings-error").textContent = "";
+	document.querySelector("#settings-error").classList.remove("is-success");
 	try {
 		const config = await readJson(await fetch("/api/config", { headers: { Accept: "application/json" } }));
 		for (const [key, selector] of Object.entries(fields)) document.querySelector(selector).textContent = config[key] || "未配置";
@@ -1600,6 +1602,55 @@ async function loadConfiguration() {
 		document.querySelector("#settings-error").textContent = error instanceof Error ? error.message : "无法读取运行配置。";
 		searchServiceReady = false;
 		updateSearchPackageStatus("无法检查配置");
+	}
+}
+
+async function openModelSettingsDialog() {
+	const error = document.querySelector("#model-settings-error");
+	error.textContent = "";
+	document.querySelector("#model-settings-id").value = "";
+	document.querySelector("#model-settings-endpoint").value = "";
+	document.querySelector("#model-settings-api-key").value = "";
+	try {
+		const config = await readJson(await fetch("/api/config", { headers: { Accept: "application/json" } }));
+		document.querySelector("#model-settings-id").value = config.modelId ?? "";
+		document.querySelector("#model-settings-endpoint").value = config.modelEndpoint ?? "";
+		document.querySelector("#model-settings-dialog").showModal();
+	} catch (failure) {
+		error.textContent = failure instanceof Error ? failure.message : "无法读取当前模型配置。";
+		document.querySelector("#model-settings-dialog").showModal();
+	}
+}
+
+async function saveModelSettings(event) {
+	event.preventDefault();
+	const form = document.querySelector("#model-settings-form");
+	const saveButton = document.querySelector("#save-model-settings");
+	const error = document.querySelector("#model-settings-error");
+	const apiKey = document.querySelector("#model-settings-api-key").value;
+	const modelId = document.querySelector("#model-settings-id").value.trim();
+	const endpoint = document.querySelector("#model-settings-endpoint").value.trim();
+	saveButton.disabled = true;
+	error.textContent = "正在保存…";
+	try {
+		const result = await readJson(await fetch("/api/model-settings", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify({ modelId, endpoint, apiKey }),
+		}));
+		document.querySelector("#config-model-id").textContent = result.modelId || "未配置";
+		document.querySelector("#config-model-endpoint").textContent = result.modelEndpoint || "未配置";
+		setCredentialStatus("#config-model-credential", result.modelCredentialConfigured);
+		const settingsStatus = document.querySelector("#settings-error");
+		settingsStatus.textContent = "配置已安全写入 env 文件；本地重启后生效，Compose 部署请重建服务。";
+		settingsStatus.classList.add("is-success");
+		error.textContent = "";
+		document.querySelector("#model-settings-dialog").close();
+		form.reset();
+	} catch (failure) {
+		error.textContent = failure instanceof Error ? failure.message : "无法保存模型配置。";
+	} finally {
+		saveButton.disabled = false;
 	}
 }
 
@@ -1762,7 +1813,7 @@ async function loadCapabilityPackages() {
 			card.append(createCapabilityText("p", `包含能力：${capabilities}`));
 			const footer = document.createElement("div");
 			footer.className = "plugin-card-footer";
-			footer.append(createCapabilityText("span", isPublicSearch ? "内置插件 · MCP" : `${packageInfo.publisher ?? packageInfo.id.split("/")[0]} · ${packageInfo.version}`));
+			footer.append(createCapabilityText("span", isPublicSearch ? "内置能力包 · MCP" : `${packageInfo.publisher ?? packageInfo.id.split("/")[0]} · ${packageInfo.version}`));
 			if (packageInfo.installed) {
 				if (isPublicSearch) {
 					const toggle = createCapabilityButton(searchEnabled ? "已在对话中启用" : "在对话中启用", () => setSearchEnabled(!searchEnabled));
@@ -2075,6 +2126,9 @@ document.querySelector("#proactive-open-settings").addEventListener("click", () 
 	showView("settings");
 	void loadConfiguration();
 });
+document.querySelector("#edit-model-settings").addEventListener("click", () => void openModelSettingsDialog());
+document.querySelector("#cancel-model-settings").addEventListener("click", () => document.querySelector("#model-settings-dialog").close());
+document.querySelector("#model-settings-form").addEventListener("submit", saveModelSettings);
 document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => {
 	if (button.dataset.view === "proactive") navigateProactive("home");
 	else showView(button.dataset.view);

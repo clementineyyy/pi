@@ -140,10 +140,10 @@
 				<section id="settings-view" class="view secondary-view" aria-labelledby="settings-title" hidden>
 					<header class="secondary-header"><button class="back-to-chat" type="button" data-view="chat">返回对话</button><p class="eyebrow">WORKSPACE</p><h1 id="settings-title">账号与设置</h1><p>管理个人工作区和服务连接状态。</p></header>
 					<div class="settings-grid">
-						<article class="settings-card"><div class="settings-card-heading"><span class="settings-card-icon model-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="m4.5 7.8 7.5 4.3 7.5-4.3M12 12.1V21"/></svg></span><div><h2>模型连接</h2><p>当前服务所用模型的运行状态。</p></div></div><dl class="config-list"><div><dt>模型</dt><dd id="config-model-id">读取中…</dd></div><div><dt>服务地址</dt><dd id="config-model-endpoint">读取中…</dd></div><div><dt>API 凭据</dt><dd id="config-model-credential" class="config-state">读取中…</dd></div></dl></article>
-						<article class="settings-card"><div class="settings-card-heading"><span class="settings-card-icon search-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5M8 10.5h5M10.5 8v5"/></svg></span><div><h2>公开搜索插件</h2><p>仅在对话中启用插件时连接搜索服务。</p></div></div><dl class="config-list"><div><dt>服务地址</dt><dd id="config-search-endpoint">读取中…</dd></div><div><dt>API 凭据</dt><dd id="config-search-credential" class="config-state">读取中…</dd></div></dl></article>
+						<article class="settings-card"><div class="settings-card-heading"><span class="settings-card-icon model-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="m4.5 7.8 7.5 4.3 7.5-4.3M12 12.1V21"/></svg></span><div><h2>模型连接</h2><p>编辑后会写入 env 文件，重启服务后生效。</p></div><button id="edit-model-settings" class="settings-edit-button" type="button">编辑</button></div><dl class="config-list"><div><dt>模型</dt><dd id="config-model-id">读取中…</dd></div><div><dt>服务地址</dt><dd id="config-model-endpoint">读取中…</dd></div><div><dt>API 凭据</dt><dd id="config-model-credential" class="config-state">读取中…</dd></div></dl></article>
+						<article class="settings-card"><div class="settings-card-heading"><span class="settings-card-icon search-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5M8 10.5h5M10.5 8v5"/></svg></span><div><h2>公开搜索能力包</h2><p>仅在对话中启用能力包时连接搜索服务。</p></div></div><dl class="config-list"><div><dt>服务地址</dt><dd id="config-search-endpoint">读取中…</dd></div><div><dt>API 凭据</dt><dd id="config-search-credential" class="config-state">读取中…</dd></div></dl></article>
 					</div>
-					<div class="settings-footnote"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5 3.5 5v4.2c0 4 2.7 6.8 6.5 8.3 3.8-1.5 6.5-4.3 6.5-8.3V5L10 2.5Z"/><path d="m7.2 9.8 1.8 1.8 3.8-4"/></svg><p><strong>凭据保护</strong><span>密钥只在服务端运行配置中读取，不会显示在对话或浏览器设置中。</span></p></div><p id="settings-error" class="settings-error" role="status" aria-live="polite"></p>
+					<div class="settings-footnote"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5 3.5 5v4.2c0 4 2.7 6.8 6.5 8.3 3.8-1.5 6.5-4.3 6.5-8.3V5L10 2.5Z"/><path d="m7.2 9.8 1.8 1.8 3.8-4"/></svg><p><strong>凭据保护</strong><span>已保存的密钥不会回显到浏览器；网页通过服务端写入 env 文件。</span></p></div><p id="settings-error" class="settings-error" role="status" aria-live="polite"></p>
 				</section>
 			</main>
 		</div>
@@ -157,6 +157,20 @@
 					<button type="button" class="back-to-chat" id="cancel-conversation-title">取消</button>
 					<button type="submit" class="proactive-submit" id="save-conversation-title">保存</button>
 				</div>
+			</form>
+		</dialog>
+		<dialog id="model-settings-dialog" class="conversation-rename-dialog" aria-labelledby="model-settings-heading">
+			<form id="model-settings-form" class="conversation-rename-form">
+				<h2 id="model-settings-heading">编辑模型连接</h2>
+				<label for="model-settings-id">模型 ID</label>
+				<input id="model-settings-id" name="modelId" type="text" maxlength="200" required autocomplete="off" />
+				<label for="model-settings-endpoint">服务地址</label>
+				<input id="model-settings-endpoint" name="endpoint" type="url" maxlength="2048" required autocomplete="url" />
+				<label for="model-settings-api-key">API key</label>
+				<input id="model-settings-api-key" name="apiKey" type="password" maxlength="4096" autocomplete="new-password" />
+				<p class="model-settings-hint">留空会保留当前 API key。密钥不会显示在页面上。</p>
+				<p id="model-settings-error" role="alert" aria-live="polite"></p>
+				<div class="conversation-rename-actions"><button type="button" class="back-to-chat" id="cancel-model-settings">取消</button><button type="submit" class="proactive-submit" id="save-model-settings">保存</button></div>
 			</form>
 		</dialog>
 		<dialog id="capability-import-dialog" class="capability-import-dialog" aria-labelledby="capability-import-heading">
