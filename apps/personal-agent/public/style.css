@@ -333,7 +333,8 @@ a { color: inherit; }
 .back-to-chat { min-height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: #55565c; font-size: 12px; cursor: pointer; }
 .back-to-chat:hover { background: #f7f7f8; }
 .plugin-library { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 15px; }
-.capability-catalog-actions { display: flex; justify-content: flex-end; margin: -7px 0 14px; }
+.capability-catalog-title-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.capability-catalog-title-row .proactive-submit { flex: 0 0 auto; }
 .capability-import-dialog { width: min(620px, calc(100vw - 32px)); max-height: min(82vh, 720px); overflow: auto; padding: 20px; border: 1px solid var(--border); border-radius: 14px; background: #fff; color: #303136; box-shadow: 0 20px 70px rgb(20 20 30 / 22%); }
 .capability-import-dialog::backdrop { background: rgb(25 25 35 / 35%); }
 .capability-import-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -404,6 +405,7 @@ a { color: inherit; }
 @media (max-width: 700px) {
 	.capability-import-dialog { padding: 16px; }
 	.capability-github-import > div { align-items: stretch; flex-direction: column; }
+	.capability-catalog-title-row { align-items: flex-start; }
 	.app-shell { display: block; }
 	.sidebar { position: fixed; z-index: 21; top: 0; bottom: 0; left: 0; width: min(86vw, 300px); height: 100dvh; min-height: 0; transform: translateX(-102%); transition: transform 180ms ease; box-shadow: 8px 0 28px rgb(0 0 0 / 9%); }
 	.sidebar.is-open { transform: translateX(0); }
