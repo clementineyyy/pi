@@ -7,6 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { LATEST_PROTOCOL_VERSION } from "@earendil-works/pi-mcp";
 import { startPersonalAgentServer } from "../src/server/server.ts";
 
 test("sends runtime date and time in chat system instructions", { timeout: 20_000 }, async (t) => {
@@ -75,6 +76,90 @@ test("sends runtime date and time in chat system instructions", { timeout: 20_00
 	assert.ok(dateTimeContext?.[1]);
 	assert.equal(dateTimeContext[2], timeZone);
 	assert.ok(systemContent.includes("This runtime-provided date and time is authoritative."));
+});
+
+test("research instructions require a separate final section listing every searched source", { timeout: 20_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-search-source-prompt-"));
+	const searchEndpoint = createServer((request, response) => {
+		void (async () => {
+			if (request.method === "DELETE") {
+				response.writeHead(200).end();
+				return;
+			}
+			if (request.method !== "POST") {
+				response.writeHead(405).end();
+				return;
+			}
+			let rawBody = "";
+			for await (const chunk of request) rawBody += chunk.toString();
+			const message = JSON.parse(rawBody) as { readonly id?: number; readonly method?: string };
+			if (message.id === undefined) {
+				response.writeHead(202).end();
+				return;
+			}
+			const result = message.method === "initialize"
+				? { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: "search-prompt-fixture", version: "1.0.0" } }
+			: message.method === "tools/list"
+				? { tools: [{ name: "search", inputSchema: { type: "object", properties: { query: { type: "string" } } } }] }
+				: undefined;
+			response.writeHead(200, {
+				"Content-Type": "application/json",
+				...(message.method === "initialize" ? { "mcp-session-id": "search-prompt-test" } : {}),
+			});
+			response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+		})();
+	});
+	await listen(searchEndpoint);
+	let resolveModelRequest: (body: string) => void = () => {};
+	const modelRequest = new Promise<string>((resolve) => {
+		resolveModelRequest = resolve;
+	});
+	const endpoint = createServer((request, response) => {
+		void (async () => {
+			if (request.method !== "POST" || request.url !== "/chat/completions") {
+				response.writeHead(404).end();
+				return;
+			}
+			let body = "";
+			for await (const chunk of request) body += chunk.toString();
+			resolveModelRequest(body);
+			writeCompletion(response);
+		})();
+	});
+	await listen(endpoint);
+	const address = endpoint.address() as AddressInfo;
+	const searchAddress = searchEndpoint.address() as AddressInfo;
+	const server = await startPersonalAgentServer({
+		port: 0,
+		env: {
+			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
+			AGENT_MODEL_ID: "search-source-prompt-test-model",
+			AGENT_MODEL_API_KEY: "search-source-prompt-test-key",
+			AGENT_SEARCH_MCP_URL: `http://127.0.0.1:${searchAddress.port}/mcp`,
+			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
+		},
+	});
+	t.after(async () => {
+		await server.close();
+		await close(endpoint);
+		await close(searchEndpoint);
+		await rm(directory, { recursive: true, force: true });
+	});
+
+	const submission = await fetch(`http://${server.host}:${server.port}/api/tasks`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ requestId: "search-source-prompt-test", request: "Search the web and summarize the results.", mode: "research" }),
+	});
+	assert.equal(submission.status, 202);
+	const body = await modelRequest;
+	const payload = JSON.parse(body) as {
+		readonly messages: readonly { readonly role: string; readonly content: string | null }[];
+	};
+	const systemContent = payload.messages.find((message) => message.role === "system")?.content;
+	assert.ok(systemContent);
+	assert.ok(systemContent.includes("At the end of every response, include a separate Sources section listing all sources returned by every web search query."));
 });
 
 function writeCompletion(response: ServerResponse): void {

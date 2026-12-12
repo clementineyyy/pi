@@ -229,7 +229,10 @@ export function createCapabilityExtension(options: CapabilityToolOptions) {
 					const invocationKey = createHash("sha256").update(JSON.stringify([capabilityId, operation])).digest("hex");
 					const result = await api.executeTool(toolName, jsonObject(adapterParameters), context, { key: `capability-${invocationKey}` });
 					if (result.isError) throw new Error(result.diagnostics?.map((item) => item.message).join("\n") || `Capability ${capabilityId}/${operation} failed.`);
-					return { output: [{ type: "text", text: JSON.stringify(result.structuredOutput ?? "") }] };
+					return {
+						output: [{ type: "text", text: JSON.stringify(result.structuredOutput ?? "") }],
+						...(result.details === undefined ? {} : { details: result.details }),
+					};
 				},
 			}),
 		],

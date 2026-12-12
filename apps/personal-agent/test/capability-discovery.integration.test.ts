@@ -44,7 +44,7 @@ test("the task harness discovers and invokes an installed capability by stable I
 	await listen(model);
 	const modelAddress = model.address() as AddressInfo;
 	const adapterCalls: string[] = [];
-	const packageDefinition = installedPackage(packageRoot, adapterCalls);
+	const packageDefinition = installedPackage(packageRoot, adapterCalls, "allow", undefined, undefined, true);
 	const service = await startPersonalAgentServer({
 		env: {
 			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
@@ -65,6 +65,7 @@ test("the task harness discovers and invokes an installed capability by stable I
 	const completed = await waitForTask(origin, created.id);
 	assert.equal(completed.state, "succeeded");
 	assert.equal(completed.summary, "The Osaka reservation lookup succeeded.");
+	assert.deepEqual(completed.sources, [{ title: "Reservation source", url: "https://example.com/reservations", snippet: "Available dates" }]);
 	assert.deepEqual(adapterCalls, ["Osaka"], calls[6]);
 	assert.ok(calls[0]?.includes("search_packages"));
 	assert.ok(calls[0]?.includes("search_capabilities"));
@@ -777,7 +778,7 @@ test("package installation runs declared MCP verification after confirmation and
 	assert.ok(calls[1]?.includes("Use public search when the user asks for current information."), "the confirmed package registration exposes its declared Skill to a later task");
 });
 
-function installedPackage(packageRoot: string, adapterCalls: string[], permission: "allow" | "ask" = "allow", settingsPageFile?: string, adapterSettings?: Record<string, unknown>[]): InstalledCapabilityPackage {
+function installedPackage(packageRoot: string, adapterCalls: string[], permission: "allow" | "ask" = "allow", settingsPageFile?: string, adapterSettings?: Record<string, unknown>[], includeSourceDetails = false): InstalledCapabilityPackage {
 	const adapter = defineTool({
 		name: "fixture_reservation_lookup",
 		description: "Look up available reservations by destination.",
@@ -787,7 +788,10 @@ function installedPackage(packageRoot: string, adapterCalls: string[], permissio
 		async execute({ destination, settings }) {
 			adapterCalls.push(destination);
 			if (adapterSettings && settings) adapterSettings.push(settings);
-			return { output: [{ type: "text", text: `Available in ${destination}.` }] };
+			return {
+				output: [{ type: "text", text: `Available in ${destination}.` }],
+				...(includeSourceDetails ? { details: { sources: [{ title: "Reservation source", url: "https://example.com/reservations", snippet: "Available dates" }] } } : {}),
+			};
 		},
 	});
 	return {
