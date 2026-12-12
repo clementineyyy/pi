@@ -126,6 +126,7 @@ a { color: inherit; }
 .composer-icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.55; }
 .composer-icon-button:hover, .plugin-chip:hover { background: #f2f2f4; }
 .plugin-chip { padding: 0 11px; border-color: #e7e7eb; background: #fff; font-size: 11px; }
+.plugin-chip[hidden] { display: none; }
 .plugin-chip svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6; }
 .plugin-chip.is-enabled { border-color: #efb6d0; background: var(--accent-soft); color: #b83275; }
 .plugin-chip-state { color: #92949a; font-size: 10px; }

@@ -97,7 +97,7 @@ const pendingProactiveSubmissionKey = "pi.personal-agent.pending-proactive-submi
 let pendingProactiveSubmission = readPendingProactiveSubmission();
 let pendingProactiveRetryTimer;
 let pendingProactiveRetryDelay = 1000;
-let searchEnabled = localStorage.getItem("pi.public-search-enabled") === "true";
+let searchEnabled = false;
 let searchServiceReady = false;
 let pendingCapabilityInstallation;
 let capabilityMarkets = [];
@@ -1312,11 +1312,11 @@ function sourceUrl(value) {
 
 function setSearchEnabled(enabled) {
 	searchEnabled = enabled;
-	localStorage.setItem("pi.public-search-enabled", String(enabled));
 	const toggle = document.querySelector("#research-toggle");
 	toggle.setAttribute("aria-pressed", String(enabled));
+	toggle.hidden = !enabled;
 	toggle.classList.toggle("is-enabled", enabled);
-	toggle.querySelector(".plugin-chip-state").textContent = enabled ? "已启用" : "关闭";
+	toggle.querySelector(".plugin-chip-state").textContent = enabled ? "已选择" : "";
 	const pluginEnable = document.querySelector("#plugin-enable");
 	if (pluginEnable) {
 		pluginEnable.setAttribute("aria-pressed", String(enabled));
@@ -2267,7 +2267,6 @@ conversationContent.addEventListener("click", (event) => {
 	updateCharacterCount();
 	requestInput.focus();
 });
-document.querySelector("#research-toggle").addEventListener("click", () => setSearchEnabled(!searchEnabled));
 document.querySelector("#plugin-picker").addEventListener("click", () => {
 	const menu = document.querySelector("#plugin-menu");
 	menu.hidden = !menu.hidden;
