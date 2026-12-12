@@ -267,7 +267,7 @@ const markdown = window.markdownit({
 
 function renderMarkdown(content) {
 	const template = document.createElement("template");
-	template.content.append(document.createRange().createContextualFragment(markdown.render(content)));
+	template.content.append(document.createRange().createContextualFragment(markdown.render(content).trimEnd()));
 	for (const link of template.content.querySelectorAll("a")) {
 		link.target = "_blank";
 		link.rel = "noopener noreferrer";
@@ -319,9 +319,9 @@ function renderProactiveTasks() {
 	historyScreen.hidden = proactiveScreen !== "history";
 	detailScreen.hidden = proactiveScreen !== "detail";
 	if (proactiveScreen !== "detail") return;
-	proactiveTaskDetail.replaceChildren();
 	const task = allTasks.find((item) => item.id === selectedProactiveTaskId);
 	if (!task) {
+		proactiveTaskDetail.replaceChildren();
 		const loading = document.createElement("p");
 		loading.className = "proactive-history-message";
 		loading.textContent = "正在加载任务…";
@@ -531,12 +531,15 @@ async function performProactiveLifecycleAction(task, action, resumeAt, occurrenc
 async function loadProactiveHistory(task, content) {
 	const taskId = task.id;
 	const loadSequence = ++proactiveHistoryLoadSequence;
-	content.replaceChildren();
-	const loading = document.createElement("p");
-	loading.className = "proactive-history-message";
-	loading.setAttribute("role", "status");
-	loading.textContent = "正在加载运行记录…";
-	content.append(loading);
+	const renderedHistory = content.querySelector(".proactive-history-messages");
+	if (!renderedHistory || renderedHistory.dataset.taskId !== taskId) {
+		content.replaceChildren();
+		const loading = document.createElement("p");
+		loading.className = "proactive-history-message";
+		loading.setAttribute("role", "status");
+		loading.textContent = "正在加载运行记录…";
+		content.append(loading);
+	}
 	try {
 		const history = await readJson(await fetch(`/api/proactive-tasks/${encodeURIComponent(taskId)}/history`, {
 			headers: { Accept: "application/json" },
@@ -583,7 +586,9 @@ function renderProactiveHistory(content, history, task) {
 	content.replaceChildren();
 	const messages = document.createElement("div");
 	messages.className = "proactive-history-messages";
+	messages.dataset.taskId = task.id;
 	const occurrenceSummaries = new Set(history.map((occurrence) => occurrence.summary).filter((summary) => summary !== undefined));
+	const historyOccurrenceIds = new Set(history.map((occurrence) => occurrence.id));
 	content.append(messages);
 	if (history.length === 0) {
 		const userMessage = createMessage("user", task.request, "", task.createdAt);
@@ -628,7 +633,8 @@ function renderProactiveHistory(content, history, task) {
 		}
 	}
 	for (const notification of task.notifications ?? []) {
-		if (!occurrenceSummaries.has(notification.summary))
+		const notificationIsInHistory = notification.occurrenceIds.length > 0 && notification.occurrenceIds.every((id) => historyOccurrenceIds.has(id));
+		if (!notificationIsInHistory && !occurrenceSummaries.has(notification.summary))
 			messages.append(createMessage("assistant", notification.summary, "", notification.createdAt).row);
 	}
 	if ((task.pendingNotificationCount ?? 0) > 0)
