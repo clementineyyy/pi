@@ -78,7 +78,7 @@ test("sends runtime date and time in chat system instructions", { timeout: 20_00
 	assert.ok(systemContent.includes("This runtime-provided date and time is authoritative."));
 });
 
-test("research instructions require a separate final section listing every searched source", { timeout: 20_000 }, async (t) => {
+test("research instructions leave the source section to the runtime", { timeout: 20_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-search-source-prompt-"));
 	const searchEndpoint = createServer((request, response) => {
 		void (async () => {
@@ -159,7 +159,7 @@ test("research instructions require a separate final section listing every searc
 	};
 	const systemContent = payload.messages.find((message) => message.role === "system")?.content;
 	assert.ok(systemContent);
-	assert.ok(systemContent.includes("At the end of every response, include a separate Sources section listing all sources returned by every web search query."));
+	assert.ok(systemContent.includes("Do not add a separate Sources section; the interface lists returned sources separately."));
 });
 
 function writeCompletion(response: ServerResponse): void {

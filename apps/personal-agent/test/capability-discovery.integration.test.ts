@@ -40,7 +40,7 @@ test("the task harness discovers and invokes an installed capability by stable I
 			case 5: return { name: "invoke_capability", arguments: { capabilityId: CAPABILITY_ID, operation: "lookup", parameters: { destination: "Osaka" } } };
 			default: return undefined;
 		}
-	}, calls);
+	}, calls, "The Osaka reservation lookup succeeded.\n\n## Sources\n\n- [Model source](https://model.example/source)");
 	await listen(model);
 	const modelAddress = model.address() as AddressInfo;
 	const adapterCalls: string[] = [];
@@ -65,7 +65,10 @@ test("the task harness discovers and invokes an installed capability by stable I
 	const completed = await waitForTask(origin, created.id);
 	assert.equal(completed.state, "succeeded");
 	assert.equal(completed.summary, "The Osaka reservation lookup succeeded.");
-	assert.deepEqual(completed.sources, [{ title: "Reservation source", url: "https://example.com/reservations", snippet: "Available dates" }]);
+	assert.deepEqual(completed.sources, [
+		{ title: "Reservation source", url: "https://example.com/reservations", snippet: "Available dates" },
+		{ title: "Policy source", url: "https://example.com/policy", snippet: "Reservation policy" },
+	]);
 	assert.deepEqual(adapterCalls, ["Osaka"], calls[6]);
 	assert.ok(calls[0]?.includes("search_packages"));
 	assert.ok(calls[0]?.includes("search_capabilities"));
@@ -790,7 +793,10 @@ function installedPackage(packageRoot: string, adapterCalls: string[], permissio
 			if (adapterSettings && settings) adapterSettings.push(settings);
 			return {
 				output: [{ type: "text", text: `Available in ${destination}.` }],
-				...(includeSourceDetails ? { details: { sources: [{ title: "Reservation source", url: "https://example.com/reservations", snippet: "Available dates" }] } } : {}),
+				...(includeSourceDetails ? { details: { sources: [
+					{ title: "Reservation source", url: "https://example.com/reservations", snippet: "Available dates" },
+					{ title: "Policy source", url: "https://example.com/policy", snippet: "Reservation policy" },
+				] } } : {}),
 			};
 		},
 	});
@@ -825,6 +831,7 @@ function installedPackage(packageRoot: string, adapterCalls: string[], permissio
 function createModelEndpoint(
 	selectCall: (callIndex: number) => { readonly name: string; readonly arguments: object } | undefined,
 	requests: string[],
+	answer = "The Osaka reservation lookup succeeded.",
 ): Server {
 	const model = createServer(async (request, response) => {
 		if (request.method !== "POST" || request.url !== "/chat/completions") return response.writeHead(404).end();
@@ -833,7 +840,7 @@ function createModelEndpoint(
 		requests.push(body);
 		const call = selectCall(requests.length - 1);
 		if (call) writeToolCall(response, call.name, call.arguments, requests.length);
-		else writeAnswer(response);
+		else writeAnswer(response, answer);
 	});
 	return model;
 }
@@ -849,9 +856,9 @@ function writeToolCall(response: ServerResponse, name: string, argumentsValue: o
 	response.end("data: [DONE]\n\n");
 }
 
-function writeAnswer(response: ServerResponse): void {
+function writeAnswer(response: ServerResponse, answer: string): void {
 	response.writeHead(200, { "Content-Type": "text/event-stream" });
-	writeChunk(response, { delta: { role: "assistant", content: "The Osaka reservation lookup succeeded." }, finish_reason: null }, 99);
+	writeChunk(response, { delta: { role: "assistant", content: answer }, finish_reason: null }, 99);
 	writeChunk(response, { delta: {}, finish_reason: "stop" }, 99);
 	response.end("data: [DONE]\n\n");
 }
