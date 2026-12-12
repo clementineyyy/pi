@@ -131,7 +131,6 @@ a { color: inherit; }
 .plugin-chip.is-enabled { border-color: #efb6d0; background: var(--accent-soft); color: #b83275; }
 .plugin-chip-state { color: #92949a; font-size: 10px; }
 .plugin-chip.is-enabled .plugin-chip-state { color: #c23f83; }
-.composer-hint { color: #96989e; font-size: 10px; }
 .composer-actions { gap: 9px; }
 .char-count { color: #999ba0; font-size: 10px; font-variant-numeric: tabular-nums; }
 .send-button { display: grid; width: 44px; height: 44px; place-items: center; border: 0; border-radius: 50%; background: #24252a; color: #fff; cursor: pointer; transition: background-color 150ms ease, opacity 150ms ease; }
@@ -453,7 +452,6 @@ a { color: inherit; }
 	.proactive-create-actions { position: sticky; bottom: 0; padding: 8px 0 max(4px, env(safe-area-inset-bottom)); background: rgb(255 255 255 / 96%); }
 	.message-text { font-size: 16px; }
 	.composer-toolbar { min-height: 42px; }
-	.composer-hint { display: none; }
 	.plugin-chip, .composer-icon-button { min-height: 44px; }
 	.composer-icon-button { width: 44px; }
 	.send-button { width: 44px; height: 44px; }

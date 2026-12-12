@@ -1322,7 +1322,6 @@ function setSearchEnabled(enabled) {
 		pluginEnable.setAttribute("aria-pressed", String(enabled));
 		pluginEnable.textContent = enabled ? "已在对话中启用" : "在对话中启用";
 	}
-	document.querySelector("#composer-hint").textContent = enabled ? "将使用公开网页搜索能力包" : "普通对话 · 不调用搜索能力包";
 }
 
 function updateCharacterCount() {
