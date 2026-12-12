@@ -32,6 +32,8 @@ a { color: inherit; }
 
 .app-shell { display: grid; min-height: 100dvh; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); }
 .sidebar { position: sticky; top: 0; display: flex; height: 100dvh; min-height: 560px; flex-direction: column; padding: 17px 12px 12px; border-right: 1px solid var(--border); background: #f9f9fa; }
+.sidebar-resizer { position: fixed; z-index: 5; top: 0; bottom: 0; left: calc(var(--sidebar-width) - 5px); width: 10px; cursor: col-resize; touch-action: none; }
+.sidebar-resizer:focus-visible { outline: 2px solid #d94f9a; outline-offset: -2px; }
 .sidebar-top { display: grid; gap: 15px; }
 .brand { display: inline-flex; min-height: 40px; align-items: center; gap: 9px; width: fit-content; padding: 0 8px; text-decoration: none; }
 .brand-mark { display: block; width: 30px; height: 30px; flex: 0 0 auto; border-radius: 9px; object-fit: cover; }
@@ -414,6 +416,7 @@ a { color: inherit; }
 	.capability-github-import > div { align-items: stretch; flex-direction: column; }
 	.capability-catalog-title-row { align-items: flex-start; }
 	.app-shell { display: block; }
+	.sidebar-resizer { display: none; }
 	.sidebar { position: fixed; z-index: 21; top: 0; bottom: 0; left: 0; width: min(86vw, 300px); height: 100dvh; min-height: 0; transform: translateX(-102%); transition: transform 180ms ease; box-shadow: 8px 0 28px rgb(0 0 0 / 9%); }
 	.sidebar.is-open { transform: translateX(0); }
 	.sidebar-scrim:not([hidden]) { position: fixed; z-index: 20; inset: 0; display: block; background: rgb(20 20 24 / 30%); }

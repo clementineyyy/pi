@@ -1,4 +1,5 @@
 const taskList = document.querySelector("#task-list");
+const sidebarResizer = document.querySelector("#sidebar-resizer");
 const conversationContent = document.querySelector("#conversation-content");
 const conversationScroll = document.querySelector("#conversation-scroll");
 const currentConversationTitle = document.querySelector("#current-conversation-title");
@@ -100,6 +101,49 @@ let searchEnabled = localStorage.getItem("pi.public-search-enabled") === "true";
 let searchServiceReady = false;
 let pendingCapabilityInstallation;
 let capabilityMarkets = [];
+
+const sidebarWidthStorageKey = "pi.personal-agent.sidebar-width";
+const sidebarWidthMinimum = 210;
+const sidebarWidthMaximum = 480;
+const savedSidebarWidth = Number(localStorage.getItem(sidebarWidthStorageKey));
+
+function setSidebarWidth(width) {
+	const maximum = Math.min(sidebarWidthMaximum, Math.floor(window.innerWidth * 0.45));
+	const clampedWidth = Math.round(Math.max(sidebarWidthMinimum, Math.min(maximum, width)));
+	document.documentElement.style.setProperty("--sidebar-width", `${clampedWidth}px`);
+	sidebarResizer.setAttribute("aria-valuemax", String(maximum));
+	sidebarResizer.setAttribute("aria-valuenow", String(clampedWidth));
+	localStorage.setItem(sidebarWidthStorageKey, String(clampedWidth));
+}
+
+if (Number.isFinite(savedSidebarWidth) && savedSidebarWidth > 0) setSidebarWidth(savedSidebarWidth);
+
+sidebarResizer.addEventListener("pointerdown", (event) => {
+	if (event.button !== 0) return;
+	sidebarResizer.setPointerCapture(event.pointerId);
+	sidebarResizer.classList.add("is-dragging");
+	setSidebarWidth(event.clientX);
+});
+sidebarResizer.addEventListener("pointermove", (event) => {
+	if (sidebarResizer.hasPointerCapture(event.pointerId)) setSidebarWidth(event.clientX);
+});
+sidebarResizer.addEventListener("pointerup", (event) => {
+	if (!sidebarResizer.hasPointerCapture(event.pointerId)) return;
+	sidebarResizer.releasePointerCapture(event.pointerId);
+	sidebarResizer.classList.remove("is-dragging");
+});
+sidebarResizer.addEventListener("pointercancel", () => sidebarResizer.classList.remove("is-dragging"));
+sidebarResizer.addEventListener("keydown", (event) => {
+	const currentWidth = Number(sidebarResizer.getAttribute("aria-valuenow"));
+	if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+		event.preventDefault();
+		setSidebarWidth(currentWidth + (event.key === "ArrowRight" ? 12 : -12));
+	} else if (event.key === "Home" || event.key === "End") {
+		event.preventDefault();
+		setSidebarWidth(event.key === "Home" ? sidebarWidthMinimum : sidebarWidthMaximum);
+	}
+});
+window.addEventListener("resize", () => setSidebarWidth(Number(sidebarResizer.getAttribute("aria-valuenow"))));
 
 if (pendingSubmission) requestInput.value = pendingSubmission.request;
 if (pendingProactiveSubmission) {
