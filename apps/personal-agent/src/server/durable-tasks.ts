@@ -55,9 +55,8 @@ import type { CapabilityCatalogTruncationRecord } from "./capabilities/prompt-ca
 import { installedCapabilityReferenceCounts, resolveInstallationPlan } from "./capabilities/installation-plan.ts";
 import { readDisabledCapabilityPackageIds, readInstalledPackageIds, writeDisabledCapabilityPackageIds, writeInstalledPackageIds } from "./capabilities/package-store.ts";
 import { validateCapabilityPackageManifest, type CapabilityPackageManifest } from "./capabilities/manifest.ts";
-import { discoverMcpPackageToolSchemas, verifyMcpPackageSteps } from "./capabilities/mcp-package-adapter.ts";
+import { createMcpPackageAdapter, discoverMcpPackageToolSchemas, verifyMcpPackageSteps } from "./capabilities/mcp-package-adapter.ts";
 import { loadImportedCapabilityPackage, parseCapabilityPackageArchive, writeImportedPackageDirectory } from "./capabilities/package-import.ts";
-import { createMcpPackageAdapter } from "./capabilities/mcp-package-adapter.ts";
 import { fetchGitHubCapabilityPackageArchive, resolveGitHubCapabilityPackageRevision } from "./capabilities/github-package-source.ts";
 
 type PendingCapabilityPackageImport = {
