@@ -220,8 +220,9 @@ a { color: inherit; }
 .proactive-history-source { margin: 5px 0 0; }
 .proactive-history-source a { color: #bd397b; font-size: 12px; overflow-wrap: anywhere; text-decoration: none; }
 .proactive-history-source a:hover { text-decoration: underline; }
-.message-time { display: block; margin-top: 6px; color: #777980; font-size: 10px; line-height: 1.5; }
-.message-user .message-time { text-align: right; }
+.message-time { display: block; margin: 0; color: #777980; font-size: 10px; line-height: 1.5; }
+.message-footer { display: flex; min-height: 15px; align-items: center; gap: 7px; margin-top: 6px; }
+.message-user .message-footer { justify-content: flex-end; }
 .proactive-home-screen[hidden], .proactive-subview[hidden] { display: none !important; }
 .proactive-history-message { margin: 0; color: #85878d; font-size: 9px; line-height: 1.5; }
 .proactive-history-error { color: #a73d3d; }
@@ -256,6 +257,9 @@ a { color: inherit; }
 .message-user { grid-template-columns: minmax(0, 1fr); justify-items: end; margin-top: 14px; }
 .message-user .message-body { max-width: min(83%, 620px); padding: 11px 16px; border-radius: 18px; background: #f3f3f5; }
 .message-body { min-width: 0; }
+.message-copy-button { display: grid; width: 16px; height: 16px; flex: 0 0 16px; place-items: center; padding: 0; border: 0; background: transparent; color: #777980; cursor: pointer; }
+.message-copy-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.4; }
+.message-copy-button:hover, .message-copy-button:focus-visible { color: var(--accent); }
 .message-text { color: #303136; font-size: 14px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 .assistant-answer { white-space: normal; }
 .assistant-answer { color: #28292d; }

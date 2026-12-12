@@ -32,6 +32,18 @@ test(
 			return [String(html.includes("<table>")), String(html.includes("<ol>")), String(html.includes("<ul>")), String(html.includes("&lt;script&gt;"))];
 		})()`), ["true", "true", "true", "true"]);
 		await browser.waitFor("document.querySelector('.cancel-task-button') !== null");
+		assert.equal(await browser.evaluate<number>(`document.querySelectorAll('.message-copy-button').length`), 2);
+		assert.equal(await browser.evaluate<boolean>(`(() => {
+			const body = document.querySelector('.message-assistant .message-body');
+			return body.lastElementChild?.classList.contains('message-footer') === true
+				&& body.lastElementChild.querySelector('.message-time')?.nextElementSibling?.classList.contains('message-copy-button') === true;
+		})()`), true);
+		await browser.evaluate(`
+			window.__copiedMessage = "";
+			Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value) => { window.__copiedMessage = value; } } });
+		`);
+		await browser.click(".message-user .message-copy-button");
+		await browser.waitFor("window.__copiedMessage === 'A request that is still running.'");
 		await browser.waitFor("document.querySelector('.history-item-menu .proactive-task-menu-trigger') !== null");
 		await browser.evaluate(`
 			window.__cancelUiErrors = [];

@@ -628,7 +628,8 @@ function renderProactiveHistory(content, history, task) {
 				sourceLine.append(link);
 				assistantMessage.body.append(sourceLine);
 			}
-			assistantMessage.body.append(messageTimestamp(occurrence.completedAt || occurrence.startedAt || occurrence.scheduledAt));
+			assistantMessage.footer.prepend(messageTimestamp(occurrence.completedAt || occurrence.startedAt || occurrence.scheduledAt));
+			assistantMessage.body.append(assistantMessage.footer);
 			messages.append(userMessage.row, assistantMessage.row);
 		}
 	}
@@ -1016,9 +1017,35 @@ function createMessage(role, content, className = "", timestamp) {
 		text.append(renderMarkdown(content));
 	} else text.textContent = content;
 	body.append(text);
-	if (timestamp) body.append(messageTimestamp(timestamp));
+	const footer = document.createElement("div");
+	footer.className = "message-footer";
+	if (timestamp) footer.append(messageTimestamp(timestamp));
+	const copy = document.createElement("button");
+	copy.type = "button";
+	copy.className = "message-copy-button";
+	copy.setAttribute("aria-label", "复制消息");
+	copy.title = "复制消息";
+	copy.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="6" width="9" height="11" rx="1.5"/><path d="M13 6V4.5A1.5 1.5 0 0 0 11.5 3h-7A1.5 1.5 0 0 0 3 4.5v9A1.5 1.5 0 0 0 4.5 15H7"/></svg>';
+	copy.addEventListener("click", async () => {
+		const copied = body.cloneNode(true);
+		copied.querySelectorAll(".message-footer, .message-copy-button").forEach((element) => element.remove());
+		try {
+			await navigator.clipboard.writeText(copied.innerText.trim());
+			copy.setAttribute("aria-label", "已复制");
+			copy.title = "已复制";
+			window.setTimeout(() => {
+				copy.setAttribute("aria-label", "复制消息");
+				copy.title = "复制消息";
+			}, 1500);
+		} catch {
+			copy.setAttribute("aria-label", "复制失败");
+			copy.title = "复制失败";
+		}
+	});
+	footer.append(copy);
+	body.append(footer);
 	row.append(body);
-	return { row, body };
+	return { row, body, footer };
 }
 
 function renderConversation() {
@@ -1065,7 +1092,8 @@ function renderConversation() {
 			assistantMessage.body.append(answer);
 			if (task.mode === "research") renderSources(assistantMessage.body, task.sources, task.id);
 		}
-		assistantMessage.body.append(messageTimestamp(task.updatedAt));
+		assistantMessage.footer.prepend(messageTimestamp(task.updatedAt));
+		assistantMessage.body.append(assistantMessage.footer);
 		conversationContent.append(assistantMessage.row);
 	}
 	for (const approval of pendingApprovals.filter((item) => item.conversationId === selectedConversationId))
@@ -1188,7 +1216,8 @@ function renderApproval(approval) {
 	actions.append(reject, approve);
 	card.append(title, explanation, command, id, actions);
 	message.body.append(card);
-	message.body.append(messageTimestamp(approval.createdAt));
+	message.footer.prepend(messageTimestamp(approval.createdAt));
+	message.body.append(message.footer);
 	conversationContent.append(message.row);
 }
 
