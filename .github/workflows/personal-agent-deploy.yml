@@ -48,7 +48,36 @@ jobs:
         run: |
           set -Eeuo pipefail
           cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
-          docker compose --env-file .env exec -T personal-agent node --input-type=module -e '
+          if [[ ! -f .env || -L .env ]]; then
+            echo "The deployment .env must be a regular file before deploying" >&2
+            exit 1
+          fi
+          personal_agent_container="$(docker ps -q \
+            --filter "label=com.docker.compose.project.working_dir=$PWD" \
+            --filter "label=com.docker.compose.service=personal-agent")"
+          if [[ -z "$personal_agent_container" || "$personal_agent_container" == *$'\n'* ]]; then
+            echo "Expected one running Personal Agent container for this deployment directory" >&2
+            exit 1
+          fi
+          docker exec --user 0 \
+            --env DEPLOY_UID="$(id -u)" \
+            --env DEPLOY_GID="$(id -g)" \
+            "$personal_agent_container" node --input-type=module -e '
+            import { chmodSync, chownSync, lstatSync } from "node:fs";
+            const configPath = "/run/personal-agent-config/.env";
+            const uid = Number(process.env.DEPLOY_UID);
+            const gid = Number(process.env.DEPLOY_GID);
+            if (!Number.isInteger(uid) || !Number.isInteger(gid)) throw new Error("Invalid deployment runner identity");
+            if (!lstatSync(configPath).isFile()) throw new Error("The mounted deployment .env is not a regular file");
+            chownSync(configPath, uid, gid);
+            chmodSync(configPath, 0o600);
+            const { uid: actualUid, gid: actualGid, mode } = lstatSync(configPath);
+            if (actualUid !== uid || actualGid !== gid || (mode & 0o777) !== 0o600) {
+              throw new Error("Could not set private deployment .env permissions for the runner");
+            }
+            console.log("Deployment .env is owned by the runner and remains mode 0600");
+          '
+          docker exec "$personal_agent_container" node --input-type=module -e '
             import { readFile } from "node:fs/promises";
             const markerPath = `${process.env.AGENT_SESSION_ARCHIVE_DIR}/legacy-mysql-migration.jsonl.complete`;
             const marker = JSON.parse(await readFile(markerPath, "utf8"));

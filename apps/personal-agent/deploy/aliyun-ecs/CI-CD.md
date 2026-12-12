@@ -31,7 +31,8 @@ The workflow will remain queued until a runner with the `personal-agent-deploy` 
 1. In this repository, open **Settings → Actions → Runners → New self-hosted runner**. Choose **Linux** and **x64**.
    Use a repository-level runner, not an organization-wide runner.
 2. On the ECS, install `rsync` if needed, create a dedicated runner account, and grant it access to Docker and the
-   deployed source directory:
+   deployed source directory. The deployment workflow also makes the server-only `.env` file owned by this account
+   with mode `0600` before Compose reads it; the file contents remain on the server and are never printed in Actions:
 
    ```sh
    sudo apt-get update
