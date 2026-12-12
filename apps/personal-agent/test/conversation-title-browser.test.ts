@@ -41,6 +41,7 @@ test("the sidebar replaces its request fallback with the streamed title and supp
 		if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html"))
 			return sendAsset(response, "index.html", "text/html; charset=utf-8");
 		if (request.method === "GET" && url.pathname === "/app.js") return sendAsset(response, "app.js", "text/javascript; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/markdown-it.min.js") return sendAsset(response, "markdown-it.min.js", "text/javascript; charset=utf-8");
 		if (request.method === "GET" && url.pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
 		if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, [task]);
 		if (request.method === "GET" && url.pathname === "/api/proactive-tasks") return writeJson(response, []);
@@ -125,8 +126,8 @@ test("the sidebar replaces its request fallback with the streamed title and supp
 	assert.equal(await browser.evaluate<string>("document.querySelector('.history-item').title"), "登录接口鉴权排查");
 });
 
-async function sendAsset(response: ServerResponse, fileName: "index.html" | "app.js" | "style.css", contentType: string): Promise<void> {
-	const source = await readFile(new URL(`../public/${fileName}`, import.meta.url), "utf8");
+async function sendAsset(response: ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css", contentType: string): Promise<void> {
+	const source = await readFile(fileName === "markdown-it.min.js" ? new URL("../../../node_modules/markdown-it/dist/markdown-it.min.js", import.meta.url) : new URL(`../public/${fileName}`, import.meta.url), "utf8");
 	response.writeHead(200, { "Content-Type": contentType });
 	response.end(fileName === "index.html" ? source.replace(/<link[^>]+fonts\.googleapis\.com[^>]*>/gu, "") : source);
 }

@@ -82,6 +82,7 @@ async function createBrowserFixture(): Promise<BrowserFixture> {
 		if (request.method === "GET" && (pathname === "/" || pathname === "/index.html"))
 			return sendAsset(response, "index.html", "text/html; charset=utf-8");
 		if (request.method === "GET" && pathname === "/app.js") return sendAsset(response, "app.js", "text/javascript; charset=utf-8");
+		if (request.method === "GET" && pathname === "/markdown-it.min.js") return sendAsset(response, "markdown-it.min.js", "text/javascript; charset=utf-8");
 		if (request.method === "GET" && pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
 		if (request.method === "GET" && pathname === "/api/tasks") return writeJson(response, [task]);
 		if (request.method === "GET" && pathname === "/api/proactive-tasks") return writeJson(response, []);
@@ -105,8 +106,8 @@ async function createBrowserFixture(): Promise<BrowserFixture> {
 	};
 }
 
-async function sendAsset(response: ServerResponse, fileName: "index.html" | "app.js" | "style.css", contentType: string): Promise<void> {
-	const source = await readFile(new URL(`../public/${fileName}`, import.meta.url), "utf8");
+async function sendAsset(response: ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css", contentType: string): Promise<void> {
+	const source = await readFile(fileName === "markdown-it.min.js" ? new URL("../../../node_modules/markdown-it/dist/markdown-it.min.js", import.meta.url) : new URL(`../public/${fileName}`, import.meta.url), "utf8");
 	response.writeHead(200, { "Content-Type": contentType });
 	response.end(fileName === "index.html" ? source.replace(/<link[^>]+fonts\.googleapis\.com[^>]*>/gu, "") : source);
 }

@@ -2,14 +2,19 @@
 
 import { timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
 import type { IncomingMessage } from "node:http";
 import { startPersonalAgentServer } from "./server.ts";
 
 const port = readPort(process.env.PORT);
 const hostname = process.env.AGENT_HOST?.trim() || "127.0.0.1";
+const require = createRequire(import.meta.url);
+const markdownItEntry = require.resolve("markdown-it");
 const staticAssets = {
 	"index.html": await readFile(new URL("../../public/index.html", import.meta.url), "utf8"),
 	"app.js": await readFile(new URL("../../public/app.js", import.meta.url), "utf8"),
+	"markdown-it.min.js": await readFile(resolve(markdownItEntry, "../markdown-it.min.js"), "utf8"),
 	"style.css": await readFile(new URL("../../public/style.css", import.meta.url), "utf8"),
 	"schedule.svg": await readFile(new URL("../../public/schedule.svg", import.meta.url), "utf8"),
 	"plugins.svg": await readFile(new URL("../../public/plugins.svg", import.meta.url), "utf8"),

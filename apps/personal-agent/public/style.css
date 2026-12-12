@@ -257,6 +257,7 @@ a { color: inherit; }
 .message-user .message-body { max-width: min(83%, 620px); padding: 11px 16px; border-radius: 18px; background: #f3f3f5; }
 .message-body { min-width: 0; }
 .message-text { color: #303136; font-size: 14px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.assistant-answer { white-space: normal; }
 .assistant-answer { color: #28292d; }
 .assistant-answer > :first-child { margin-top: 0; }
 .assistant-answer > :last-child { margin-bottom: 0; }
@@ -268,6 +269,9 @@ a { color: inherit; }
 .assistant-answer ul, .assistant-answer ol { padding-left: 1.6em; }
 .assistant-answer blockquote { padding-left: 1em; border-left: 3px solid #f2c6dc; color: #65666d; }
 .assistant-answer pre { overflow-x: auto; padding: 12px 14px; border: 1px solid #e9e8ed; border-radius: 9px; background: #f7f7f9; white-space: pre; }
+.assistant-answer table { width: 100%; margin: .8em 0; border-collapse: collapse; font-size: .92em; }
+.assistant-answer th, .assistant-answer td { padding: 7px 9px; border: 1px solid #e2e1e6; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.assistant-answer th { background: #f7f7f9; font-weight: 600; }
 .assistant-answer pre code, .assistant-answer :not(pre) > code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .assistant-answer :not(pre) > code { padding: .12em .35em; border-radius: 4px; background: #fbf1f6; }
 .assistant-answer a { color: #c13c82; text-decoration: underline; text-underline-offset: 2px; }

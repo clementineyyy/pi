@@ -52,6 +52,7 @@ test(
 			"index.html": (await readFile(new URL("../public/index.html", import.meta.url), "utf8"))
 				.replace(/<link[^>]+fonts\.googleapis\.com[^>]*>/gu, ""),
 			"app.js": await readFile(new URL("../public/app.js", import.meta.url), "utf8"),
+			"markdown-it.min.js": await readFile(new URL("../../../node_modules/markdown-it/dist/markdown-it.min.js", import.meta.url), "utf8"),
 			"style.css": await readFile(new URL("../public/style.css", import.meta.url), "utf8"),
 		};
 		service = await startPersonalAgentServer({

@@ -24,7 +24,8 @@
 		"@earendil-works/pi-coding-agent": "1.5.2",
 		"@earendil-works/pi-durable": "1.5.2",
 		"@earendil-works/pi-mcp": "1.5.2",
-		"@earendil-works/pi-schema": "1.5.2"
+		"@earendil-works/pi-schema": "1.5.2",
+		"markdown-it": "14.1.0"
 	},
 	"devDependencies": {
 		"@types/node": "22.19.19",

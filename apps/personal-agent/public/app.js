@@ -252,96 +252,27 @@ function localTimeZone() {
 	return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
-function renderMarkdown(content) {
-	const fragment = document.createDocumentFragment();
-	const lines = content.replaceAll("\r\n", "\n").split("\n");
-	let index = 0;
-	while (index < lines.length) {
-		const line = lines[index];
-		if (!line.trim()) {
-			index += 1;
-			continue;
+const markdown = window.markdownit({
+	html: false,
+	linkify: true,
+	validateLink: (url) => {
+		try {
+			const parsed = new URL(url);
+			return parsed.protocol === "https:" || parsed.protocol === "http:";
+		} catch {
+			return false;
 		}
-		if (/^\s*```/.test(line)) {
-			const code = [];
-			index += 1;
-			while (index < lines.length && !/^\s*```/.test(lines[index])) code.push(lines[index++]);
-			if (index < lines.length) index += 1;
-			const pre = document.createElement("pre");
-			const codeElement = document.createElement("code");
-			codeElement.textContent = code.join("\n");
-			pre.append(codeElement);
-			fragment.append(pre);
-			continue;
-		}
-		const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
-		if (heading) {
-			const element = document.createElement(`h${heading[1].length}`);
-			appendMarkdownInline(element, heading[2]);
-			fragment.append(element);
-			index += 1;
-			continue;
-		}
-		if (/^\s*[-*+]\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)) {
-			const ordered = /^\s*\d+[.)]\s+/.test(line);
-			const list = document.createElement(ordered ? "ol" : "ul");
-			const pattern = ordered ? /^\s*\d+[.)]\s+(.+)$/ : /^\s*[-*+]\s+(.+)$/;
-			while (index < lines.length) {
-				const item = lines[index].match(pattern);
-				if (!item) break;
-				const listItem = document.createElement("li");
-				appendMarkdownInline(listItem, item[1]);
-				list.append(listItem);
-				index += 1;
-			}
-			fragment.append(list);
-			continue;
-		}
-		if (/^\s*>\s?/.test(line)) {
-			const quote = document.createElement("blockquote");
-			while (index < lines.length && /^\s*>\s?/.test(lines[index])) {
-				const paragraph = document.createElement("p");
-				appendMarkdownInline(paragraph, lines[index++].replace(/^\s*>\s?/, ""));
-				quote.append(paragraph);
-			}
-			fragment.append(quote);
-			continue;
-		}
-		const paragraphLines = [line];
-		index += 1;
-		while (index < lines.length && lines[index].trim() &&
-			!/^\s*```/.test(lines[index]) &&
-			!/^\s{0,3}#{1,6}\s+/.test(lines[index]) &&
-			!/^\s*[-*+]\s+/.test(lines[index]) &&
-			!/^\s*\d+[.)]\s+/.test(lines[index]) &&
-			!/^\s*>\s?/.test(lines[index])) paragraphLines.push(lines[index++]);
-		const paragraph = document.createElement("p");
-		appendMarkdownInline(paragraph, paragraphLines.join("\n"));
-		fragment.append(paragraph);
-	}
-	return fragment;
-}
+	},
+});
 
-function appendMarkdownInline(parent, content) {
-	const pattern = /(\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|`([^`]+)`|\*([^*]+)\*|_([^_]+)_|\[([^\]]+)\]\(([^)\s]+)\))/g;
-	let start = 0;
-	for (const match of content.matchAll(pattern)) {
-		const offset = match.index;
-		parent.append(document.createTextNode(content.slice(start, offset)));
-		const element = document.createElement(match[2] || match[3] ? "strong" : match[4] ? "del" : match[5] ? "code" : match[6] || match[7] ? "em" : "a");
-		if (match[8] !== undefined) {
-			element.textContent = match[8];
-			const safeUrl = sourceUrl(match[9]);
-			if (safeUrl) {
-				element.href = safeUrl;
-				element.target = "_blank";
-				element.rel = "noopener noreferrer";
-			} else element.removeAttribute("href");
-		} else element.textContent = match[2] ?? match[3] ?? match[4] ?? match[5] ?? match[6] ?? match[7];
-		parent.append(element);
-		start = offset + match[0].length;
+function renderMarkdown(content) {
+	const template = document.createElement("template");
+	template.content.append(document.createRange().createContextualFragment(markdown.render(content)));
+	for (const link of template.content.querySelectorAll("a")) {
+		link.target = "_blank";
+		link.rel = "noopener noreferrer";
 	}
-	parent.append(document.createTextNode(content.slice(start)));
+	return template.content;
 }
 
 function renderProactiveTasks() {
