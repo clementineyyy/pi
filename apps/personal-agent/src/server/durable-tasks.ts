@@ -54,17 +54,24 @@ import { deleteCapabilityPackageSettings, readCapabilityPackageSettings, writeCa
 import type { CapabilityCatalogTruncationRecord } from "./capabilities/prompt-catalog.ts";
 import { installedCapabilityReferenceCounts, resolveInstallationPlan } from "./capabilities/installation-plan.ts";
 import { readDisabledCapabilityPackageIds, readInstalledPackageIds, writeDisabledCapabilityPackageIds, writeInstalledPackageIds } from "./capabilities/package-store.ts";
-import { validateCapabilityPackageManifest } from "./capabilities/manifest.ts";
-import { discoverMcpPackageToolSchemas } from "./capabilities/mcp-package-adapter.ts";
+import { validateCapabilityPackageManifest, type CapabilityPackageManifest } from "./capabilities/manifest.ts";
+import { discoverMcpPackageToolSchemas, verifyMcpPackageSteps } from "./capabilities/mcp-package-adapter.ts";
 import { loadImportedCapabilityPackage, parseCapabilityPackageArchive, writeImportedPackageDirectory } from "./capabilities/package-import.ts";
 import { createMcpPackageAdapter } from "./capabilities/mcp-package-adapter.ts";
+import { fetchGitHubCapabilityPackageArchive, resolveGitHubCapabilityPackageRevision } from "./capabilities/github-package-source.ts";
 
 type PendingCapabilityPackageImport = {
 	readonly package: InstalledCapabilityPackage;
 	readonly files: ReturnType<typeof parseCapabilityPackageArchive>["files"];
 	readonly toolSchemas: Awaited<ReturnType<typeof discoverMcpPackageToolSchemas>>;
 	readonly source: NonNullable<InstalledCapabilityPackage["source"]>;
+	readonly planFingerprint: string;
 	readonly expiresAt: number;
+};
+
+type PendingCapabilityPackageUpdate = PendingCapabilityPackageImport & {
+	readonly currentCommit: string;
+	readonly approvedPlan: readonly { readonly id: string; readonly version: string }[];
 };
 
 const USER_ENTRY_KIND = "personal-agent.user";
@@ -267,6 +274,7 @@ export type DurableTaskServiceOptions = {
 	readonly disabledCapabilityPackageStorePath?: string;
 	readonly configuredCapabilityPackageIds?: ReadonlySet<string>;
 	readonly now?: () => number;
+	readonly capabilityPackageFetcher?: typeof fetch;
 	readonly schedulerIntervalMs?: number;
 	readonly proactiveTimeoutMs?: Partial<Record<TaskMode, number>>;
 };
@@ -388,7 +396,9 @@ export class DurableTaskService {
 	private readonly disabledCapabilityPackageIds: Set<string>;
 	private readonly disabledCapabilityPackageStorePath: string;
 	private readonly configuredCapabilityPackageIds: ReadonlySet<string>;
+	private readonly capabilityPackageFetcher: typeof fetch;
 	private readonly pendingCapabilityPackageImports = new Map<string, PendingCapabilityPackageImport>();
+	private readonly pendingCapabilityPackageUpdates = new Map<string, PendingCapabilityPackageUpdate>();
 	private readonly now: () => number;
 	private readonly schedulerIntervalMs: number;
 	private readonly proactiveTimeoutMs: Record<TaskMode, number>;
@@ -462,6 +472,7 @@ export class DurableTaskService {
 		this.capabilityPackageStorePath = options.capabilityPackageStorePath ?? resolve(this.sessionArchiveDir, "installed-capability-packages.json");
 		this.persistedCapabilityPackageIds = new Set(options.persistedCapabilityPackageIds ?? []);
 		this.configuredCapabilityPackageIds = options.configuredCapabilityPackageIds ?? new Set();
+		this.capabilityPackageFetcher = options.capabilityPackageFetcher ?? fetch;
 		this.capabilityExtension = this.createCapabilityExtension();
 		this.refreshCapabilityExtensions();
 		this.sessionIndex = sessionIndex;
@@ -1270,6 +1281,218 @@ export class DurableTaskService {
 		});
 	}
 
+	private capabilityPlanProjection(
+		manifests: readonly CapabilityPackageManifest[],
+		packageItems: readonly InstalledCapabilityPackage[],
+	) {
+		const packagesById = new Map(packageItems.map((item) => [item.manifest.id, item]));
+		const packages = manifests.map((manifest) => ({
+			id: manifest.id,
+			name: manifest.name,
+			publisher: manifest.id.split("/")[0]!,
+			version: manifest.version,
+			source: packagesById.get(manifest.id)?.source ?? null,
+			dependencies: manifest.dependencies,
+			installSteps: manifest.installSteps ?? [],
+			verificationSteps: manifest.verificationSteps ?? [],
+			operations: manifest.capabilities.flatMap((capability) => capability.operations.map((operation) => ({
+				capabilityId: capability.id,
+				name: operation.name,
+				description: operation.description,
+				permission: operation.permission,
+			}))),
+		}));
+		return {
+			packages,
+			fingerprint: createHash("sha256").update(JSON.stringify({ packages })).digest("hex"),
+		};
+	}
+
+	/** Checks installed GitHub packages for newer immutable commits without changing installed state. */
+	async listCapabilityPackageUpdates() {
+		const packages = this.capabilityPackages.filter((item) => !item.builtIn && !this.configuredCapabilityPackageIds.has(item.manifest.id) &&
+			item.packageRoot === importedPackageRoot(this.sessionArchiveDir, item.manifest.id) &&
+			item.source?.kind === "github" && item.source.url && item.source.commit);
+		return Promise.all(packages.map(async (item) => {
+			try {
+				const revision = await resolveGitHubCapabilityPackageRevision(item.source!.url!, this.capabilityPackageFetcher);
+				return {
+					packageId: item.manifest.id,
+					currentVersion: item.manifest.version,
+					currentCommit: item.source!.commit!,
+					latestCommit: revision.commit,
+					updateAvailable: revision.commit !== item.source!.commit,
+				};
+			} catch (error) {
+				return {
+					packageId: item.manifest.id,
+					currentVersion: item.manifest.version,
+					currentCommit: item.source!.commit!,
+					updateAvailable: false,
+					error: error instanceof Error ? error.message : "Could not check this package for updates.",
+				};
+			}
+		}));
+	}
+
+	/** Preflights an immutable GitHub package update without changing installed state. */
+	async preflightCapabilityPackageUpdate(packageId: string, expectedCommit: string) {
+		this.expirePendingCapabilityPackageUpdates();
+		const current = this.installedGitHubPackageForUpdate(packageId);
+		const revision = await resolveGitHubCapabilityPackageRevision(current.source!.url!, this.capabilityPackageFetcher);
+		if (revision.commit !== expectedCommit) throw new Error("The package update changed before review. Check the update again.");
+		if (revision.commit === current.source!.commit) throw new Error("This package is already up to date.");
+		const archive = await fetchGitHubCapabilityPackageArchive(revision, this.capabilityPackageFetcher);
+		const { manifest, files } = parseCapabilityPackageArchive(archive);
+		if (manifest.id !== packageId) throw new Error(`The update source returned package ${manifest.id} instead of ${packageId}.`);
+		const installedWithoutCurrent = this.capabilityPackages.filter((item) => item.manifest.id !== packageId);
+		const plan = resolveInstallationPlan(manifest, [manifest, ...this.availableCapabilityPackages.map((item) => item.manifest)], installedWithoutCurrent.map((item) => item.manifest));
+		if (!plan.ok) throw new Error(`Package update dependency conflict: ${plan.error}`);
+		this.validateCapabilityPackageUpdate(current, manifest, installedWithoutCurrent);
+		const toolSchemas = await discoverMcpPackageToolSchemas(manifest, this.capabilityPackageFetcher);
+		const source = { kind: "github" as const, url: revision.repositoryUrl, commit: revision.commit };
+		const adapter = createMcpPackageAdapter(manifest, toolSchemas);
+		const packageItem: InstalledCapabilityPackage = { manifest, builtIn: false, packageRoot: "", ...adapter, source };
+		const importId = randomUUID();
+		const approvedPlan = plan.packages.map(({ id, version }) => ({ id, version }));
+		const preview = this.capabilityPlanProjection(plan.packages, [...this.availableCapabilityPackages, ...installedWithoutCurrent, packageItem]);
+		this.pendingCapabilityPackageUpdates.set(importId, {
+			package: packageItem, files, toolSchemas, source, currentCommit: current.source!.commit!, approvedPlan, planFingerprint: preview.fingerprint,
+			expiresAt: this.now() + 10 * 60_000,
+		});
+		return {
+			importId,
+			package: {
+				id: manifest.id, name: manifest.name, purpose: manifest.purpose, version: manifest.version,
+				publisher: manifest.id.split("/")[0]!, source, installSteps: manifest.installSteps ?? [],
+				verificationSteps: manifest.verificationSteps ?? [],
+			},
+			plan: { ok: true as const, ...preview },
+		};
+	}
+
+	/** Installs a preflighted package update only when its exact immutable source and dependency plan remain current. */
+	async updateCapabilityPackage(packageId: string, importId: string, approvedPlan: readonly { readonly id: string; readonly version: string }[], approvedFingerprint: string): Promise<void> {
+		this.expirePendingCapabilityPackageUpdates();
+		const pending = this.pendingCapabilityPackageUpdates.get(importId);
+		if (!pending) throw new Error("Package update review expired or was already applied. Check the update again.");
+		if (pending.package.manifest.id !== packageId) throw new Error("The reviewed update belongs to a different package.");
+		const current = this.installedGitHubPackageForUpdate(packageId);
+		if (current.source!.commit !== pending.currentCommit) throw new Error("The installed package changed after review. Check the update again.");
+		const revision = await resolveGitHubCapabilityPackageRevision(current.source!.url!, this.capabilityPackageFetcher);
+		if (revision.commit !== pending.source.commit) throw new Error("The package update changed after review. Check the update again.");
+		const installedWithoutCurrent = this.capabilityPackages.filter((item) => item.manifest.id !== packageId);
+		const plan = resolveInstallationPlan(
+			pending.package.manifest,
+			[pending.package.manifest, ...this.availableCapabilityPackages.map((item) => item.manifest)],
+			installedWithoutCurrent.map((item) => item.manifest),
+		);
+		if (!plan.ok) throw new Error(plan.error);
+		const currentPlan = plan.packages.map(({ id, version }) => ({ id, version }));
+		if (JSON.stringify(currentPlan) !== JSON.stringify(pending.approvedPlan) || JSON.stringify(currentPlan) !== JSON.stringify(approvedPlan))
+			throw new Error("The package update plan changed after review. Check the update again.");
+		const currentProjection = this.capabilityPlanProjection(plan.packages, [...this.availableCapabilityPackages, ...installedWithoutCurrent, pending.package]);
+		if (currentProjection.fingerprint !== pending.planFingerprint || currentProjection.fingerprint !== approvedFingerprint)
+			throw new Error("The package update plan changed after review. Check the update again.");
+		this.validateCapabilityPackageUpdate(current, pending.package.manifest, installedWithoutCurrent);
+		const currentToolSchemas = await discoverMcpPackageToolSchemas(pending.package.manifest, this.capabilityPackageFetcher);
+		if (JSON.stringify(currentToolSchemas) !== JSON.stringify(pending.toolSchemas))
+			throw new Error("The package's declared MCP tools changed after review. Check the update again.");
+		for (const planned of plan.packages) {
+			const manifest = planned.id === packageId
+				? pending.package.manifest
+				: this.availableCapabilityPackages.find((item) => item.manifest.id === planned.id)?.manifest;
+			if (!manifest) throw new Error(`Dependency package ${planned.id} is no longer available.`);
+			await verifyMcpPackageSteps(manifest, this.capabilityPackageFetcher);
+		}
+		const nextPackages: InstalledCapabilityPackage[] = [...installedWithoutCurrent];
+		const target = importedPackageRoot(this.sessionArchiveDir, packageId);
+		const temporary = `${target}.${randomUUID()}.tmp`;
+		const backup = `${target}.${randomUUID()}.backup`;
+		const previousPackages = this.capabilityPackages;
+		const previousExtension = this.capabilityExtension;
+		const previousPersistedIds = new Set(this.persistedCapabilityPackageIds);
+		const nextPersistedIds = new Set(this.persistedCapabilityPackageIds);
+		let packageStoreWritten = false;
+		try {
+			for (const item of plan.packages) {
+				if (item.id === packageId) {
+					await mkdir(temporary, { recursive: true });
+					await writeImportedPackageDirectory(temporary, pending.package.manifest, pending.files, pending.toolSchemas, pending.source);
+					continue;
+				}
+				if (installedWithoutCurrent.some((candidate) => candidate.manifest.id === item.id)) continue;
+				const dependency = this.availableCapabilityPackages.find((candidate) => candidate.manifest.id === item.id);
+				if (!dependency) throw new Error(`Dependency package ${item.id} is no longer available.`);
+				if (nextPackages.some((candidate) => candidate.manifest.capabilities.some((capability) => dependency.manifest.capabilities.some((next) => next.id === capability.id))))
+					throw new Error(`Installing ${item.id} would duplicate an installed capability ID.`);
+				nextPackages.push(dependency);
+				if (!this.configuredCapabilityPackageIds.has(item.id)) nextPersistedIds.add(item.id);
+			}
+			const oldIndex = this.capabilityPackages.findIndex((item) => item.manifest.id === packageId);
+			if (oldIndex < 0) throw new Error(`Installed package ${packageId} was removed after review.`);
+			const insertIndex = this.capabilityPackages.slice(0, oldIndex).filter((item) => item.manifest.id !== packageId).length;
+			nextPackages.splice(insertIndex, 0, pending.package);
+			await rename(target, backup);
+			try {
+				await rename(temporary, target);
+				const updated = await loadImportedCapabilityPackage(target, packageId);
+				const installedPackages = nextPackages.map((item) => item.manifest.id === packageId ? updated : item);
+				const installedExtension = this.createCapabilityExtension(installedPackages);
+				await writeInstalledPackageIds(this.capabilityPackageStorePath, [...nextPersistedIds]);
+				packageStoreWritten = true;
+				this.capabilityPackages = installedPackages;
+				this.capabilityExtension = installedExtension;
+				this.persistedCapabilityPackageIds.clear();
+				for (const id of nextPersistedIds) this.persistedCapabilityPackageIds.add(id);
+				this.refreshCapabilityExtensions();
+			} catch (error) {
+				try {
+					if (packageStoreWritten) await writeInstalledPackageIds(this.capabilityPackageStorePath, [...previousPersistedIds]);
+				} finally {
+					this.capabilityPackages = previousPackages;
+					this.capabilityExtension = previousExtension;
+					this.persistedCapabilityPackageIds.clear();
+					for (const id of previousPersistedIds) this.persistedCapabilityPackageIds.add(id);
+					await rm(target, { recursive: true, force: true });
+					await rename(backup, target);
+					this.refreshCapabilityExtensions();
+				}
+				throw error;
+			}
+			await rm(backup, { recursive: true, force: true });
+			this.pendingCapabilityPackageUpdates.delete(importId);
+		} finally {
+			await rm(temporary, { recursive: true, force: true });
+		}
+	}
+
+	private installedGitHubPackageForUpdate(packageId: string): InstalledCapabilityPackage {
+		if (this.configuredCapabilityPackageIds.has(packageId)) throw new Error("Configured packages cannot be updated from this catalog.");
+		const item = this.capabilityPackages.find((candidate) => candidate.manifest.id === packageId);
+		if (!item || item.packageRoot !== importedPackageRoot(this.sessionArchiveDir, packageId) ||
+			item.source?.kind !== "github" || !item.source.url || !item.source.commit)
+			throw new Error("This installed package has no GitHub update source.");
+		return item;
+	}
+
+	private validateCapabilityPackageUpdate(
+		current: InstalledCapabilityPackage,
+		manifest: CapabilityPackageManifest,
+		otherPackages: readonly InstalledCapabilityPackage[],
+	): void {
+		if (manifest.capabilities.some((capability) => otherPackages.some((item) => item.manifest.capabilities.some((candidate) => candidate.id === capability.id))))
+			throw new Error(`Updating ${manifest.id} would duplicate an installed capability ID.`);
+		for (const dependent of otherPackages) {
+			for (const reference of dependent.manifest.dependencies) {
+				const updatedCapability = manifest.capabilities.find((capability) => capability.id === reference.id);
+				const previouslyProvided = current.manifest.capabilities.some((capability) => capability.id === reference.id);
+				if (previouslyProvided && (!updatedCapability || updatedCapability.version !== reference.version))
+					throw new Error(`Updating ${manifest.id} would break dependency ${dependent.manifest.id} -> ${reference.id}@${reference.version}.`);
+			}
+		}
+	}
+
 	/** Loads the settings UI declared by an installed package while keeping package paths private. */
 	async loadCapabilityPackageSettingsPage(packageId: string): Promise<string | undefined> {
 		const installed = this.capabilityPackages.find((item) => item.manifest.id === packageId);
@@ -1297,7 +1520,7 @@ export class DurableTaskService {
 		this.expirePendingCapabilityPackageImports();
 		const { manifest, files } = parseCapabilityPackageArchive(archive);
 		if (this.capabilityPackages.some((item) => item.manifest.id === manifest.id)) throw new Error(`Capability package ${manifest.id} is already installed.`);
-		const toolSchemas = await discoverMcpPackageToolSchemas(manifest);
+		const toolSchemas = await discoverMcpPackageToolSchemas(manifest, this.capabilityPackageFetcher);
 		const adapter = createMcpPackageAdapter(manifest, toolSchemas);
 		const packageItem: InstalledCapabilityPackage = { manifest, builtIn: false, packageRoot: "", ...adapter, source };
 		const plan = resolveInstallationPlan(
@@ -1305,20 +1528,22 @@ export class DurableTaskService {
 			[manifest, ...this.availableCapabilityPackages.map((item) => item.manifest)],
 			this.capabilityPackages.map((item) => item.manifest),
 		);
+		const preview = plan.ok
+			? this.capabilityPlanProjection(plan.packages, [...this.availableCapabilityPackages, ...this.capabilityPackages, packageItem])
+			: undefined;
 		const importId = randomUUID();
-		this.pendingCapabilityPackageImports.set(importId, { package: packageItem, files, toolSchemas, source, expiresAt: this.now() + 10 * 60_000 });
+		if (preview) this.pendingCapabilityPackageImports.set(importId, {
+			package: packageItem, files, toolSchemas, source, planFingerprint: preview.fingerprint, expiresAt: this.now() + 10 * 60_000,
+		});
 		return {
 			importId,
 			package: { id: manifest.id, name: manifest.name, version: manifest.version, source },
-			plan: plan.ok ? { ok: true as const, packages: plan.packages.map((item) => ({
-				id: item.id, name: item.name, publisher: item.id.split("/")[0]!, version: item.version, dependencies: item.dependencies,
-				operations: item.capabilities.flatMap((capability) => capability.operations.map((operation) => ({ capabilityId: capability.id, name: operation.name, description: operation.description, permission: operation.permission }))),
-			})) } : plan,
+			plan: preview ? { ok: true as const, ...preview } : plan,
 		};
 	}
 
 	/** Installs an imported package only after the displayed dependency plan is confirmed unchanged. */
-	async installCapabilityPackageImport(importId: string, approvedPlan: readonly { readonly id: string; readonly version: string }[]): Promise<void> {
+	async installCapabilityPackageImport(importId: string, approvedPlan: readonly { readonly id: string; readonly version: string }[], approvedFingerprint: string): Promise<void> {
 		this.expirePendingCapabilityPackageImports();
 		const pending = this.pendingCapabilityPackageImports.get(importId);
 		if (!pending) throw new Error("Package import expired or was already installed. Run the preflight again.");
@@ -1330,6 +1555,16 @@ export class DurableTaskService {
 		if (!plan.ok) throw new Error(plan.error);
 		const currentPlan = plan.packages.map(({ id, version }) => ({ id, version }));
 		if (JSON.stringify(currentPlan) !== JSON.stringify(approvedPlan)) throw new Error("The package installation plan changed. Review and confirm the updated plan.");
+		const currentProjection = this.capabilityPlanProjection(plan.packages, [...this.availableCapabilityPackages, ...this.capabilityPackages, pending.package]);
+		if (currentProjection.fingerprint !== pending.planFingerprint || currentProjection.fingerprint !== approvedFingerprint)
+			throw new Error("The package installation plan changed. Review and confirm the updated plan.");
+		for (const planned of plan.packages) {
+			const manifest = planned.id === pending.package.manifest.id
+				? pending.package.manifest
+				: this.availableCapabilityPackages.find((item) => item.manifest.id === planned.id)?.manifest;
+			if (!manifest) throw new Error(`Dependency package ${planned.id} is no longer available.`);
+			await verifyMcpPackageSteps(manifest, this.capabilityPackageFetcher);
+		}
 		const nextPackages = [...this.capabilityPackages];
 		const directories: string[] = [];
 		const temporaryDirectories: string[] = [];
@@ -1376,6 +1611,12 @@ export class DurableTaskService {
 		}
 	}
 
+	private expirePendingCapabilityPackageUpdates(): void {
+		for (const [id, pending] of this.pendingCapabilityPackageUpdates) {
+			if (pending.expiresAt <= this.now()) this.pendingCapabilityPackageUpdates.delete(id);
+		}
+	}
+
 	/** Resolves the exact package and dependency plan shown before the user confirms installation. */
 	planCapabilityPackageInstallation(packageId: string) {
 		const target = this.availableCapabilityPackages.find((item) => item.manifest.id === packageId);
@@ -1386,26 +1627,15 @@ export class DurableTaskService {
 			this.capabilityPackages.map((item) => item.manifest),
 		);
 		if (!plan.ok) return plan;
+		const preview = this.capabilityPlanProjection(plan.packages, [...this.availableCapabilityPackages, ...this.capabilityPackages]);
 		return {
 			ok: true as const,
-			packages: plan.packages.map((manifest) => ({
-				id: manifest.id,
-				name: manifest.name,
-				publisher: manifest.id.split("/")[0]!,
-				version: manifest.version,
-				dependencies: manifest.dependencies,
-				operations: manifest.capabilities.flatMap((capability) => capability.operations.map((operation) => ({
-					capabilityId: capability.id,
-					name: operation.name,
-					description: operation.description,
-					permission: operation.permission,
-				}))),
-			})),
+			...preview,
 		};
 	}
 
 	/** Installs the displayed package plan only when the submitted confirmation still matches it exactly. */
-	async installCapabilityPackage(packageId: string, approvedPlan: readonly { readonly id: string; readonly version: string }[]): Promise<void> {
+	async installCapabilityPackage(packageId: string, approvedPlan: readonly { readonly id: string; readonly version: string }[], approvedFingerprint: string): Promise<void> {
 		const target = this.availableCapabilityPackages.find((item) => item.manifest.id === packageId);
 		if (!target) throw new Error(`Capability package ${packageId} is not available.`);
 		const plan = resolveInstallationPlan(
@@ -1417,6 +1647,9 @@ export class DurableTaskService {
 		const currentPlan = plan.packages.map(({ id, version }) => ({ id, version }));
 		const confirmedPlan = approvedPlan.map(({ id, version }) => ({ id, version }));
 		if (JSON.stringify(currentPlan) !== JSON.stringify(confirmedPlan)) throw new Error("The package installation plan changed. Review and confirm the updated plan.");
+		const currentProjection = this.capabilityPlanProjection(plan.packages, [...this.availableCapabilityPackages, ...this.capabilityPackages]);
+		if (currentProjection.fingerprint !== approvedFingerprint)
+			throw new Error("The package installation plan changed. Review and confirm the updated plan.");
 		if (currentPlan.length === 0) throw new Error(`Capability package ${packageId} is already installed.`);
 		if (packageId === PUBLIC_SEARCH_PACKAGE_ID) {
 			const nextPackages = [...this.capabilityPackages, publicSearchCapabilityPackage(this.searchExtension)];
@@ -1723,6 +1956,7 @@ export class DurableTaskService {
 		if (this.searchRetryTimer) clearInterval(this.searchRetryTimer);
 		await this.schedulerWork;
 		this.pendingCapabilityPackageImports.clear();
+		this.pendingCapabilityPackageUpdates.clear();
 		this.commitObservation.detach();
 		await this.harness.close(BACKGROUND_CONTEXT);
 		this.sessionIndex.close();

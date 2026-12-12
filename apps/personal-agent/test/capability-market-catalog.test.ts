@@ -13,7 +13,7 @@ test("loads a GitHub market from its repository default branch and deduplicates 
 			schemaVersion: 1,
 			name: "Acme capabilities",
 			packages: [
-				{ name: "Search", description: "Public search.", repositoryUrl: "https://github.com/acme/search" },
+				{ name: "Search", description: "Public search.", repositoryUrl: "https://github.com/acme/search", signature: "key-id: acme-2026", marketReview: "Reviewed by Acme on 2026-12-01." },
 				{ name: "Search duplicate", description: "Another entry.", repositoryUrl: "https://github.com/ACME/search.git" },
 			],
 		});
@@ -29,6 +29,8 @@ test("loads a GitHub market from its repository default branch and deduplicates 
 		name: "Search",
 		description: "Public search.",
 		repositoryUrl: "https://github.com/acme/search",
+		signature: "key-id: acme-2026",
+		marketReview: "Reviewed by Acme on 2026-12-01.",
 	}]);
 });
 

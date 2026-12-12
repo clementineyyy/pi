@@ -4,6 +4,8 @@ export type CapabilityMarketPackage = {
 	readonly name: string;
 	readonly description: string;
 	readonly repositoryUrl: string;
+	readonly signature?: string;
+	readonly marketReview?: string;
 };
 
 export type CapabilityMarket = {
@@ -97,7 +99,9 @@ async function loadMarket(source: MarketSource, fetcher: typeof fetch): Promise<
 	const packages: CapabilityMarketPackage[] = [];
 	const seenRepositories = new Set<string>();
 	for (const entry of value.packages) {
-		if (!isRecord(entry) || !isNonEmptyString(entry.name) || !isNonEmptyString(entry.description) || typeof entry.repositoryUrl !== "string")
+		if (!isRecord(entry) || !isNonEmptyString(entry.name) || !isNonEmptyString(entry.description) || typeof entry.repositoryUrl !== "string" ||
+			(entry.signature !== undefined && !isMarketMetadata(entry.signature)) ||
+			(entry.marketReview !== undefined && !isMarketMetadata(entry.marketReview)))
 			throw new Error("Every market package must have a name, description, and GitHub repository URL.");
 		const repository = parseRepositoryUrl(entry.repositoryUrl);
 		if (!repository.ok) throw new Error(`Market package ${entry.name.trim()}: ${repository.error}`);
@@ -108,6 +112,8 @@ async function loadMarket(source: MarketSource, fetcher: typeof fetch): Promise<
 			name: entry.name.trim(),
 			description: entry.description.trim(),
 			repositoryUrl: `https://github.com/${repository.repository.owner}/${repository.repository.name}`,
+			...(typeof entry.signature === "string" ? { signature: entry.signature.trim() } : {}),
+			...(typeof entry.marketReview === "string" ? { marketReview: entry.marketReview.trim() } : {}),
 		});
 	}
 	return { id: source.id, name: value.name.trim(), sourceUrl: source.original, packages };
@@ -200,4 +206,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNonEmptyString(value: unknown): value is string {
 	return typeof value === "string" && value.trim().length > 0;
+}
+
+function isMarketMetadata(value: unknown): value is string {
+	return isNonEmptyString(value) && value.length <= 2_048;
 }

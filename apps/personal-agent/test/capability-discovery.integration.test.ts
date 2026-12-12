@@ -1,6 +1,7 @@
 // Exercises package and capability discovery through task submission and conversation SSE.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -8,11 +9,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { LATEST_PROTOCOL_VERSION } from "@earendil-works/pi-mcp";
 import { map, obj, opt, str, unknown } from "@earendil-works/pi-schema";
 import type { InstalledCapabilityPackage } from "../src/server/capabilities/capability-tools.ts";
 import { PcCommandBroker } from "../src/server/pc-companion.ts";
 import { openPersonalAgentSessionArchive } from "../src/server/session-archive.ts";
 import { startPersonalAgentServer } from "../src/server/server.ts";
+import { writeInstalledPackageIds } from "../src/server/capabilities/package-store.ts";
 import type { ResearchTask } from "../src/shared/contracts.ts";
 
 const PACKAGE_ID = "fixture/trip-workflow";
@@ -365,7 +368,34 @@ test("capability package installation requires the displayed plan and persists u
 	const model = createModelEndpoint(() => undefined, calls);
 	await listen(model);
 	const modelAddress = model.address() as AddressInfo;
-	const availablePackage = installedPackage(packageRoot, []);
+	const dependencyCapabilityId = "fixture/shared-search";
+	const dependencyOperation = { name: "lookup", description: "Look up shared search data.", permission: "allow" as "allow" | "ask" };
+	const dependencyPackage: InstalledCapabilityPackage = {
+		manifest: {
+			schemaVersion: 1,
+			id: "fixture/shared-tools",
+			name: "Shared tools",
+			purpose: "Provide reusable search data.",
+			version: "1.0.0",
+			inputFormat: "Natural language request",
+			capabilities: [{
+				id: dependencyCapabilityId, version: "1.0.0", name: "Shared search", purpose: "Look up shared data.",
+				inputFormat: "Natural language request", operations: [dependencyOperation],
+			}],
+			dependencies: [],
+		},
+		builtIn: false,
+		packageRoot: "",
+		adapterTools: {},
+	};
+	const sourcePackage = installedPackage(packageRoot, []);
+	const availablePackage = {
+		...sourcePackage,
+		manifest: {
+			...sourcePackage.manifest,
+			dependencies: [{ id: dependencyCapabilityId, version: "1.0.0" }],
+		},
+	};
 	const serverOptions = {
 		env: {
 			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
@@ -374,7 +404,7 @@ test("capability package installation requires the displayed plan and persists u
 			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
 			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 		},
-		taskServiceOptions: { availableCapabilityPackages: [availablePackage] },
+		taskServiceOptions: { availableCapabilityPackages: [availablePackage, dependencyPackage] },
 	};
 	let service = await startPersonalAgentServer(serverOptions);
 	t.after(async () => {
@@ -396,31 +426,43 @@ test("capability package installation requires the displayed plan and persists u
 	assert.equal(planResponse.status, 200);
 	const plan = await planResponse.json() as {
 		readonly ok: true;
+		readonly fingerprint: string;
 		readonly packages: readonly {
 			readonly id: string;
 			readonly name: string;
 			readonly publisher: string;
 			readonly version: string;
 			readonly dependencies: readonly unknown[];
-			readonly operations: readonly unknown[];
+			readonly operations: readonly { readonly permission: string }[];
 		}[];
 	};
 	assert.equal(plan.ok, true);
-	assert.equal(plan.packages[0]?.id, PACKAGE_ID);
-	assert.equal(plan.packages[0]?.version, "1.0.0");
-	assert.equal(plan.packages[0]?.publisher, "fixture");
+	const targetPlan = plan.packages.find((item) => item.id === PACKAGE_ID);
+	assert.equal(targetPlan?.version, "1.0.0");
+	assert.equal(targetPlan?.publisher, "fixture");
+	assert.equal(plan.packages.find((item) => item.id === "fixture/shared-tools")?.operations[0]?.permission, "allow");
+	const confirmedPlan = plan.packages.map(({ id, version }) => ({ id, version }));
 	const staleConfirmation = await fetch(`${origin}/api/capability-packages/${encodeURIComponent(PACKAGE_ID)}`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ approvedPlan: [] }),
+		body: JSON.stringify({ approvedPlan: [], planFingerprint: plan.fingerprint }),
 	});
 	assert.equal(staleConfirmation.status, 409, "installation must reject a confirmation that differs from the displayed plan");
 	assert.equal((await fetch(`${origin}/api/capability-packages`).then((response) => response.json()) as readonly { readonly id: string; readonly installed: boolean }[]).find((item) => item.id === PACKAGE_ID)?.installed, false);
+	dependencyOperation.permission = "ask";
+	const changedDetails = await fetch(`${origin}/api/capability-packages/${encodeURIComponent(PACKAGE_ID)}`, {
+		method: "POST", headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ approvedPlan: confirmedPlan, planFingerprint: plan.fingerprint }),
+	});
+	assert.equal(changedDetails.status, 409);
+	assert.match((await changedDetails.json() as { readonly error: string }).error, /plan changed/u);
+	assert.equal((await fetch(`${origin}/api/capability-packages`).then((response) => response.json()) as readonly { readonly id: string; readonly installed: boolean }[]).find((item) => item.id === PACKAGE_ID)?.installed, false);
+	dependencyOperation.permission = "allow";
 
 	const install = await fetch(`${origin}/api/capability-packages/${encodeURIComponent(PACKAGE_ID)}`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ approvedPlan: plan.packages }),
+		body: JSON.stringify({ approvedPlan: confirmedPlan, planFingerprint: plan.fingerprint }),
 	});
 	assert.equal(install.status, 202);
 	assert.equal((await install.json() as { readonly installed: boolean }).installed, true);
@@ -433,6 +475,305 @@ test("capability package installation requires the displayed plan and persists u
 	const remove = await fetch(`${origin}/api/capability-packages/${encodeURIComponent(PACKAGE_ID)}`, { method: "DELETE" });
 	assert.equal(remove.status, 200);
 	assert.equal((await fetch(`${origin}/api/capability-packages`).then((response) => response.json()) as readonly { readonly id: string; readonly installed: boolean }[]).find((item) => item.id === PACKAGE_ID)?.installed, false);
+});
+
+test("GitHub package updates preflight an immutable commit and require the reviewed commit and dependency plan", { timeout: 30_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-capability-update-"));
+	const calls: string[] = [];
+	const model = createModelEndpoint(() => undefined, calls);
+	await listen(model);
+	const modelAddress = model.address() as AddressInfo;
+	const sessionArchiveDir = join(directory, "sessions");
+	await writeInstalledPackageIds(join(sessionArchiveDir, "installed-capability-packages.json"), [PACKAGE_ID]);
+	const packageRoot = join(sessionArchiveDir, "capability-packages", createHash("sha256").update(PACKAGE_ID).digest("hex"));
+	await mkdir(packageRoot, { recursive: true });
+	const availablePackage = {
+		...installedPackage(packageRoot, []),
+		source: { kind: "github" as const, url: "https://github.com/acme/trip-workflow", commit: "a".repeat(40) },
+	};
+	const updatedManifest = {
+		schemaVersion: 1,
+		id: PACKAGE_ID,
+		name: "Updated trip workflow",
+		purpose: "Plan a trip and check reservation availability.",
+		version: "1.1.0",
+		inputFormat: "Natural language travel request",
+		mcpServers: [{ id: "fixture/search-server", url: "https://mcp.example/search" }],
+		capabilities: [{
+			id: CAPABILITY_ID,
+			version: "1.0.0",
+			name: "Reservation lookup",
+			purpose: "Check available reservations.",
+			inputFormat: "Natural language request",
+			operations: [{
+				name: "search", description: "Search public pages.", permission: "ask",
+				adapter: { kind: "mcp", serverId: "fixture/search-server", toolName: "search" },
+			}],
+			skillFile: "SKILL.md",
+		}],
+		dependencies: [],
+		installSteps: [{ kind: "register-skill", capabilityId: CAPABILITY_ID, file: "SKILL.md" }],
+		verificationSteps: [{ kind: "mcp-tool", serverId: "fixture/search-server", toolName: "search" }],
+	};
+	const updateArchive = createStoredZip({
+		"manifest.json": Buffer.from(JSON.stringify(updatedManifest)),
+		"SKILL.md": Buffer.from("Updated trip workflow instructions."),
+	});
+	const failedUpdateArchive = createStoredZip({
+		"manifest.json": Buffer.from(JSON.stringify({ ...updatedManifest, version: "1.2.0" })),
+		"SKILL.md": Buffer.from("Later trip workflow instructions."),
+	});
+	let latestCommit = "b".repeat(40);
+	let toolAvailable = true;
+	const service = await startPersonalAgentServer({
+		env: {
+			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+			AGENT_MODEL_ID: "capability-update-test-model",
+			AGENT_MODEL_API_KEY: "capability-update-test-key",
+			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+			AGENT_SESSION_ARCHIVE_DIR: sessionArchiveDir,
+		},
+		taskServiceOptions: {
+			availableCapabilityPackages: [availablePackage],
+			capabilityPackageFetcher: async (input, init) => {
+				const request = new Request(String(input), init);
+				const url = new URL(request.url);
+				if (url.hostname === "api.github.com" && url.pathname === "/repos/acme/trip-workflow") return Response.json({ default_branch: "main" });
+				if (url.hostname === "api.github.com" && url.pathname === "/repos/acme/trip-workflow/commits/main") return Response.json({ sha: latestCommit, commit: { tree: {} } });
+				if (url.hostname === "api.github.com" && url.pathname.startsWith("/repos/acme/trip-workflow/zipball/")) {
+					const commit = url.pathname.slice("/repos/acme/trip-workflow/zipball/".length);
+					const archive = commit === "b".repeat(40) ? updateArchive : commit === "d".repeat(40) ? failedUpdateArchive : undefined;
+					return archive ? new Response(new Uint8Array(archive)) : new Response(null, { status: 404 });
+				}
+				if (url.hostname === "mcp.example") {
+					if (request.method === "DELETE") return new Response(null, { status: 200 });
+					const message = await request.json() as { readonly id?: number; readonly method?: string };
+					if (message.id === undefined) return new Response(null, { status: 202 });
+					if (message.method === "initialize") return Response.json({
+						jsonrpc: "2.0", id: message.id,
+						result: { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: "update fixture", version: "1.0.0" } },
+					}, { headers: { "mcp-session-id": "capability-update" } });
+					if (message.method === "tools/list") return Response.json({
+						jsonrpc: "2.0", id: message.id,
+						result: { tools: toolAvailable ? [{ name: "search", inputSchema: { type: "object", properties: { query: { type: "string" } } } }] : [] },
+					});
+				}
+				throw new Error(`Unexpected package update request: ${request.method} ${request.url}`);
+			},
+		},
+	});
+	t.after(async () => {
+		await service.close();
+		await close(model);
+		await rm(directory, { recursive: true, force: true });
+	});
+	const origin = `http://${service.host}:${service.port}`;
+	const updates = await fetch(`${origin}/api/capability-package-updates`).then((response) => response.json()) as readonly {
+		readonly packageId: string;
+		readonly currentVersion: string;
+		readonly latestCommit: string;
+		readonly updateAvailable: boolean;
+	}[];
+	assert.deepEqual(updates, [{
+		packageId: PACKAGE_ID,
+		currentVersion: "1.0.0",
+		currentCommit: "a".repeat(40),
+		latestCommit: "b".repeat(40),
+		updateAvailable: true,
+	}]);
+	const reviewResponse = await fetch(`${origin}/api/capability-packages/${encodeURIComponent(PACKAGE_ID)}/update/preflight`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ latestCommit: "b".repeat(40) }),
+	});
+	assert.equal(reviewResponse.status, 200);
+	const review = await reviewResponse.json() as {
+		readonly importId: string;
+		readonly package: { readonly id: string; readonly version: string; readonly publisher: string; readonly source: { readonly commit: string } };
+		readonly plan: { readonly ok: boolean; readonly fingerprint: string; readonly packages: readonly { readonly id: string; readonly version: string; readonly dependencies: readonly unknown[]; readonly installSteps: readonly unknown[]; readonly verificationSteps: readonly unknown[]; readonly operations: readonly { readonly permission: string }[] }[] };
+	};
+	assert.equal(review.plan.ok, true);
+	assert.equal(review.package.id, PACKAGE_ID);
+	assert.equal(review.package.version, "1.1.0");
+	assert.equal(review.package.publisher, "fixture");
+	assert.equal(review.package.source.commit, "b".repeat(40));
+	assert.deepEqual(review.plan.packages[0]?.dependencies, []);
+	assert.equal(review.plan.packages[0]?.installSteps.length, 1);
+	assert.equal(review.plan.packages[0]?.verificationSteps.length, 1);
+	assert.equal(review.plan.packages[0]?.operations[0]?.permission, "ask");
+	const approvedPlan = review.plan.packages.map(({ id, version }) => ({ id, version }));
+	latestCommit = "c".repeat(40);
+	const staleConfirmation = await fetch(`${origin}/api/capability-packages/${encodeURIComponent(PACKAGE_ID)}/update`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ importId: review.importId, approvedPlan, planFingerprint: review.plan.fingerprint }),
+	});
+	assert.equal(staleConfirmation.status, 409);
+	assert.match((await staleConfirmation.json() as { readonly error: string }).error, /changed after review/u);
+	latestCommit = "b".repeat(40);
+	const changedPlan = await fetch(`${origin}/api/capability-packages/${encodeURIComponent(PACKAGE_ID)}/update`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ importId: review.importId, approvedPlan: [{ id: PACKAGE_ID, version: "9.9.9" }], planFingerprint: review.plan.fingerprint }),
+	});
+	assert.equal(changedPlan.status, 409);
+	assert.match((await changedPlan.json() as { readonly error: string }).error, /plan changed/u);
+	const confirmedUpdate = await fetch(`${origin}/api/capability-packages/${encodeURIComponent(PACKAGE_ID)}/update`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ importId: review.importId, approvedPlan, planFingerprint: review.plan.fingerprint }),
+	});
+	assert.equal(confirmedUpdate.status, 200);
+	const catalog = await fetch(`${origin}/api/capability-packages`).then((response) => response.json()) as readonly { readonly id: string; readonly version: string }[];
+	assert.equal(catalog.find((item) => item.id === PACKAGE_ID)?.version, "1.1.0");
+	const currentUpdates = await fetch(`${origin}/api/capability-package-updates`).then((response) => response.json()) as readonly { readonly updateAvailable: boolean; readonly currentVersion: string }[];
+	assert.deepEqual(currentUpdates, [{ packageId: PACKAGE_ID, currentVersion: "1.1.0", currentCommit: "b".repeat(40), latestCommit: "b".repeat(40), updateAvailable: false }]);
+	latestCommit = "d".repeat(40);
+	const failedReviewResponse = await fetch(`${origin}/api/capability-packages/${encodeURIComponent(PACKAGE_ID)}/update/preflight`, {
+		method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ latestCommit }),
+	});
+	const failedReview = await failedReviewResponse.json() as {
+		readonly importId: string;
+		readonly plan: { readonly fingerprint: string; readonly packages: readonly { readonly id: string; readonly version: string }[] };
+	};
+	assert.equal(failedReviewResponse.status, 200);
+	toolAvailable = false;
+	const failedVerification = await fetch(`${origin}/api/capability-packages/${encodeURIComponent(PACKAGE_ID)}/update`, {
+		method: "POST", headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ importId: failedReview.importId, approvedPlan: failedReview.plan.packages.map(({ id, version }) => ({ id, version })), planFingerprint: failedReview.plan.fingerprint }),
+	});
+	assert.equal(failedVerification.status, 409);
+	assert.match((await failedVerification.json() as { readonly error: string }).error, /Verification step failed|does not provide declared tool/u);
+	const unchanged = await fetch(`${origin}/api/capability-packages`).then((response) => response.json()) as readonly { readonly id: string; readonly version: string }[];
+	assert.equal(unchanged.find((item) => item.id === PACKAGE_ID)?.version, "1.1.0");
+});
+
+test("package installation runs declared MCP verification after confirmation and leaves no partial install on failure", { timeout: 30_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-package-verification-"));
+	const calls: string[] = [];
+	let loadRegisteredSkill = false;
+	const model = createModelEndpoint((callIndex) => loadRegisteredSkill && callIndex === 0
+		? { name: "load_package_instructions", arguments: { packageId: "fixture/mcp-search" } }
+		: undefined, calls);
+	await listen(model);
+	const modelAddress = model.address() as AddressInfo;
+	let toolAvailable = true;
+	const mcpMethods: string[] = [];
+	let closedMcpSessions = 0;
+	const service = await startPersonalAgentServer({
+		env: {
+			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+			AGENT_MODEL_ID: "capability-install-test-model",
+			AGENT_MODEL_API_KEY: "capability-install-test-key",
+			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
+		},
+		taskServiceOptions: {
+			capabilityPackageFetcher: async (input, init) => {
+				const request = new Request(String(input), init);
+				if (request.method === "GET") return new Response(null, { status: 405 });
+				if (request.method === "DELETE") {
+					closedMcpSessions++;
+					return new Response(null, { status: 200 });
+				}
+				const message = await request.json() as { readonly id?: number; readonly method?: string };
+				if (message.method) mcpMethods.push(message.method);
+				if (message.id === undefined) return new Response(null, { status: 202 });
+				if (message.method === "initialize") return Response.json({
+					jsonrpc: "2.0",
+					id: message.id,
+					result: {
+						protocolVersion: LATEST_PROTOCOL_VERSION,
+						capabilities: { tools: {} },
+						serverInfo: { name: "fixture", version: "1.0.0" },
+					},
+				}, { headers: { "mcp-session-id": "package-verification" } });
+				if (message.method === "tools/list") return Response.json({
+					jsonrpc: "2.0",
+					id: message.id,
+					result: { tools: toolAvailable ? [{ name: "search", inputSchema: { type: "object", properties: { query: { type: "string" } } } }] : [] },
+				});
+				throw new Error(`Unexpected MCP method ${message.method}.`);
+			},
+		},
+	});
+	t.after(async () => {
+		await service.close();
+		await close(model);
+		await rm(directory, { recursive: true, force: true });
+	});
+	const origin = `http://${service.host}:${service.port}`;
+	const manifest = {
+		schemaVersion: 1,
+		id: "fixture/mcp-search",
+		name: "MCP search",
+		purpose: "Search public pages.",
+		version: "1.0.0",
+		inputFormat: "{ query: string }",
+		skillFile: "SKILL.md",
+		mcpServers: [{ id: "fixture/search-server", url: "https://mcp.example/search" }],
+		capabilities: [{
+			id: "fixture/search",
+			version: "1.0.0",
+			name: "Search",
+			purpose: "Search public pages.",
+			inputFormat: "{ query: string }",
+			operations: [{
+				name: "search",
+				description: "Search public pages.",
+				permission: "ask",
+				adapter: { kind: "mcp", serverId: "fixture/search-server", toolName: "search" },
+			}],
+		}],
+		dependencies: [],
+		installSteps: [{ kind: "register-skill", capabilityId: "fixture/search", file: "SKILL.md" }],
+		verificationSteps: [{ kind: "mcp-tool", serverId: "fixture/search-server", toolName: "search" }],
+	};
+	const archive = createStoredZip({
+		"manifest.json": Buffer.from(JSON.stringify(manifest)),
+		"SKILL.md": Buffer.from("Use public search when the user asks for current information."),
+	});
+	const preflight = await fetch(`${origin}/api/capability-package-imports/local`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ archiveBase64: archive.toString("base64") }),
+	}).then((response) => response.json()) as {
+		readonly importId: string;
+		readonly plan: { readonly ok: boolean; readonly fingerprint: string; readonly packages: readonly { readonly id: string; readonly version: string; readonly installSteps: readonly unknown[]; readonly verificationSteps: readonly unknown[] }[] };
+	};
+	assert.equal(preflight.plan.ok, true);
+	assert.equal(preflight.plan.packages[0]?.installSteps.length, 1);
+	assert.equal(preflight.plan.packages[0]?.verificationSteps.length, 1);
+	assert.equal(mcpMethods.filter((method) => method === "tools/list").length, 1, "preflight discovers tool schemas without invoking them");
+
+	const confirmation = { approvedPlan: preflight.plan.packages.map(({ id, version }) => ({ id, version })), planFingerprint: preflight.plan.fingerprint };
+	toolAvailable = false;
+	const failedInstall = await fetch(`${origin}/api/capability-package-imports/${encodeURIComponent(preflight.importId)}/install`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(confirmation),
+	});
+	assert.equal(failedInstall.status, 409);
+	assert.match((await failedInstall.json() as { readonly error: string }).error, /Verification step failed/u);
+	assert.equal((await fetch(`${origin}/api/capability-packages`).then((response) => response.json()) as readonly { readonly id: string; readonly installed: boolean }[])
+		.find((item) => item.id === manifest.id)?.installed ?? false, false, "failed verification must not register an installed package");
+
+	toolAvailable = true;
+	const installed = await fetch(`${origin}/api/capability-package-imports/${encodeURIComponent(preflight.importId)}/install`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(confirmation),
+	});
+	assert.equal(installed.status, 202);
+	assert.equal((await fetch(`${origin}/api/capability-packages`).then((response) => response.json()) as readonly { readonly id: string; readonly installed: boolean }[])
+		.find((item) => item.id === manifest.id)?.installed, true);
+	assert.equal(mcpMethods.includes("tools/call"), false, "registration and verification never invoke task functionality");
+	assert.equal(mcpMethods.filter((method) => method === "tools/list").length, 3, "each confirmed attempt verifies the declared tool after preflight");
+	assert.equal(closedMcpSessions, 3, "preflight and verification close every temporary MCP session");
+	loadRegisteredSkill = true;
+	const task = await postTask(origin, "package-skill-registration");
+	assert.equal((await waitForTask(origin, task.id)).state, "succeeded");
+	assert.ok(calls[1]?.includes("Use public search when the user asks for current information."), "the confirmed package registration exposes its declared Skill to a later task");
 });
 
 function installedPackage(packageRoot: string, adapterCalls: string[], permission: "allow" | "ask" = "allow", settingsPageFile?: string, adapterSettings?: Record<string, unknown>[]): InstalledCapabilityPackage {
@@ -474,6 +815,55 @@ function installedPackage(packageRoot: string, adapterCalls: string[], permissio
 		adapterTools: { [`${CAPABILITY_ID}/lookup`]: "fixture_reservation_lookup" },
 		adapterExtensions: [defineExtension({ name: "fixture-reservation-adapter", tools: [adapter] })],
 	};
+}
+
+function createStoredZip(files: Readonly<Record<string, Buffer>>): Buffer {
+	const localRecords: Buffer[] = [];
+	const centralRecords: Buffer[] = [];
+	let localOffset = 0;
+	for (const [path, contents] of Object.entries(files)) {
+		const name = Buffer.from(path, "utf8");
+		const checksum = zipCrc32(contents);
+		const local = Buffer.alloc(30 + name.byteLength);
+		local.writeUInt32LE(0x04034b50, 0);
+		local.writeUInt16LE(20, 4);
+		local.writeUInt32LE(checksum, 14);
+		local.writeUInt32LE(contents.byteLength, 18);
+		local.writeUInt32LE(contents.byteLength, 22);
+		local.writeUInt16LE(name.byteLength, 26);
+		name.copy(local, 30);
+		localRecords.push(local, contents);
+
+		const central = Buffer.alloc(46 + name.byteLength);
+		central.writeUInt32LE(0x02014b50, 0);
+		central.writeUInt16LE(20, 4);
+		central.writeUInt16LE(20, 6);
+		central.writeUInt32LE(checksum, 16);
+		central.writeUInt32LE(contents.byteLength, 20);
+		central.writeUInt32LE(contents.byteLength, 24);
+		central.writeUInt16LE(name.byteLength, 28);
+		central.writeUInt32LE(localOffset, 42);
+		name.copy(central, 46);
+		centralRecords.push(central);
+		localOffset += local.byteLength + contents.byteLength;
+	}
+	const directory = Buffer.concat(centralRecords);
+	const footer = Buffer.alloc(22);
+	footer.writeUInt32LE(0x06054b50, 0);
+	footer.writeUInt16LE(Object.keys(files).length, 8);
+	footer.writeUInt16LE(Object.keys(files).length, 10);
+	footer.writeUInt32LE(directory.byteLength, 12);
+	footer.writeUInt32LE(localOffset, 16);
+	return Buffer.concat([...localRecords, directory, footer]);
+}
+
+function zipCrc32(bytes: Uint8Array): number {
+	let crc = 0xffffffff;
+	for (const byte of bytes) {
+		crc ^= byte;
+		for (let bit = 0; bit < 8; bit++) crc = (crc & 1) === 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+	}
+	return (crc ^ 0xffffffff) >>> 0;
 }
 
 function createModelEndpoint(

@@ -8,6 +8,11 @@ export type GitHubPackageSource = {
 	readonly archive: Uint8Array;
 };
 
+export type GitHubPackageRevision = {
+	readonly repositoryUrl: string;
+	readonly commit: string;
+};
+
 type GitHubRepository = {
 	readonly owner: string;
 	readonly name: string;
@@ -18,6 +23,16 @@ export async function fetchGitHubCapabilityPackage(
 	input: string,
 	fetcher: typeof fetch = fetch,
 ): Promise<GitHubPackageSource> {
+	const revision = await resolveGitHubCapabilityPackageRevision(input, fetcher);
+	const archive = await fetchGitHubCapabilityPackageArchive(revision, fetcher);
+	return { ...revision, archive };
+}
+
+/** Resolves a GitHub package repository's default branch to an immutable commit SHA. */
+export async function resolveGitHubCapabilityPackageRevision(
+	input: string,
+	fetcher: typeof fetch = fetch,
+): Promise<GitHubPackageRevision> {
 	const repository = parseRepositoryUrl(input);
 	const origin = `https://api.github.com/repos/${repository.owner}/${repository.name}`;
 	const repositoryResponse = await fetcher(`${origin}`, requestOptions());
@@ -32,7 +47,18 @@ export async function fetchGitHubCapabilityPackage(
 	if (!isRecord(commitData) || !isRecord(commitData.commit) || !isRecord(commitData.commit.tree) || typeof commitData.sha !== "string" || !/^[0-9a-f]{40}$/iu.test(commitData.sha))
 		throw new Error("GitHub did not return an immutable commit SHA.");
 	const commit = commitData.sha;
-	const archiveResponse = await fetcher(`${origin}/zipball/${commit}`, { ...requestOptions(), redirect: "follow" });
+	return { repositoryUrl: `https://github.com/${repository.owner}/${repository.name}`, commit };
+}
+
+/** Downloads a previously resolved immutable GitHub package revision. */
+export async function fetchGitHubCapabilityPackageArchive(
+	revision: GitHubPackageRevision,
+	fetcher: typeof fetch = fetch,
+): Promise<Uint8Array> {
+	if (!/^[0-9a-f]{40}$/iu.test(revision.commit)) throw new Error("GitHub package revision must be an immutable commit SHA.");
+	const repository = parseRepositoryUrl(revision.repositoryUrl);
+	const origin = `https://api.github.com/repos/${repository.owner}/${repository.name}`;
+	const archiveResponse = await fetcher(`${origin}/zipball/${revision.commit}`, { ...requestOptions(), redirect: "follow" });
 	if (!archiveResponse.ok) throw new Error(`GitHub package download failed with HTTP ${archiveResponse.status}.`);
 	if (archiveResponse.url) {
 		const finalUrl = new URL(archiveResponse.url);
@@ -40,7 +66,7 @@ export async function fetchGitHubCapabilityPackage(
 			throw new Error("GitHub package download redirected outside GitHub.");
 	}
 	const archive = await readLimitedBytes(archiveResponse);
-	return { repositoryUrl: `https://github.com/${repository.owner}/${repository.name}`, commit, archive };
+	return archive;
 }
 
 function parseRepositoryUrl(value: string): GitHubRepository {

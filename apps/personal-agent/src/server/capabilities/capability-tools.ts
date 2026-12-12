@@ -140,7 +140,7 @@ export function createCapabilityExtension(options: CapabilityToolOptions) {
 					if (!packages.has(packageId)) throw new Error(`Installed package ${packageId} was not found.`);
 					const installed = packages.get(packageId)!;
 					const packageManifest = installed.manifest;
-					const instructions = packageManifest.skillFile
+					const instructions = packageManifest.skillFile && isSkillRegistered(packageManifest, packageManifest.skillFile)
 						? await loadSkillInstructions(installed.packageRoot, packageManifest.skillFile)
 						: undefined;
 					if (instructions) await options.updateActiveContext(String(api.conversationId), { packageId });
@@ -156,7 +156,7 @@ export function createCapabilityExtension(options: CapabilityToolOptions) {
 				async execute({ capabilityId }, api, context) {
 					if (!capabilities.has(capabilityId)) throw new Error(`Installed capability ${capabilityId} was not found.`);
 					const installed = capabilities.get(capabilityId)!;
-					const instructions = installed.definition.skillFile
+					const instructions = installed.definition.skillFile && isSkillRegistered(installed.owner.manifest, installed.definition.skillFile, capabilityId)
 						? await loadSkillInstructions(installed.owner.packageRoot, installed.definition.skillFile)
 						: undefined;
 					if (instructions) await options.updateActiveContext(String(api.conversationId), { capabilityId });
@@ -174,8 +174,9 @@ export function createCapabilityExtension(options: CapabilityToolOptions) {
 					const owner = packageId === undefined ? capabilities.get(capabilityId!)?.owner : packages.get(packageId);
 					const skillPath = packageId === undefined
 						? capabilities.get(capabilityId!)?.definition.skillFile
-						: packages.get(packageId)?.manifest.skillFile;
-					if (!owner || !skillPath) throw new Error("The selected installed item has no SKILL.md entry file.");
+						: owner?.manifest.skillFile;
+					if (!owner || !skillPath || !isSkillRegistered(owner.manifest, skillPath, capabilityId))
+						throw new Error("The selected installed item has no registered SKILL.md entry file.");
 					const instructions = await loadSkillInstructions(owner.packageRoot, skillPath);
 					const resource = await loadReferencedSkillResource(owner.packageRoot, instructions, relativePath);
 					await options.updateActiveContext(String(api.conversationId), {
@@ -255,11 +256,13 @@ export function createCapabilityExtension(options: CapabilityToolOptions) {
 				const activeSkills: SkillResource[] = [];
 				for (const packageId of state.packages) {
 					const installed = packages.get(packageId);
-					if (installed?.manifest.skillFile) activeSkills.push({ name: installed.manifest.name, content: await loadSkillInstructions(installed.packageRoot, installed.manifest.skillFile) });
+					if (installed?.manifest.skillFile && isSkillRegistered(installed.manifest, installed.manifest.skillFile))
+						activeSkills.push({ name: installed.manifest.name, content: await loadSkillInstructions(installed.packageRoot, installed.manifest.skillFile) });
 				}
 				for (const capabilityId of state.capabilities) {
 					const installed = capabilities.get(capabilityId);
-					if (installed?.definition.skillFile) activeSkills.push({ name: installed.definition.name, content: await loadSkillInstructions(installed.owner.packageRoot, installed.definition.skillFile) });
+					if (installed?.definition.skillFile && isSkillRegistered(installed.owner.manifest, installed.definition.skillFile, capabilityId))
+						activeSkills.push({ name: installed.definition.name, content: await loadSkillInstructions(installed.owner.packageRoot, installed.definition.skillFile) });
 				}
 				const recentFiles: SkillResource[] = [];
 				for (const file of state.recentFiles) {
@@ -267,7 +270,7 @@ export function createCapabilityExtension(options: CapabilityToolOptions) {
 					const entryPath = file.capabilityId === undefined
 						? owner?.manifest.skillFile
 						: capabilities.get(file.capabilityId)?.definition.skillFile;
-					if (!owner || !entryPath) continue;
+					if (!owner || !entryPath || !isSkillRegistered(owner.manifest, entryPath, file.capabilityId)) continue;
 					const instructions = await loadSkillInstructions(owner.packageRoot, entryPath);
 					if (referencedSkillResources(instructions).includes(file.path))
 						recentFiles.push(await loadReferencedSkillResource(owner.packageRoot, instructions, file.path));
@@ -282,6 +285,11 @@ export function createCapabilityExtension(options: CapabilityToolOptions) {
 	});
 }
 
+function isSkillRegistered(manifest: CapabilityPackageManifest, file: string, capabilityId?: string): boolean {
+	if (manifest.installSteps === undefined) return true;
+	return manifest.installSteps.some((step) => step.kind === "register-skill" && step.file === file &&
+		(capabilityId === undefined || step.capabilityId === capabilityId));
+}
 
 function rankInstalled<T extends { readonly id: string; readonly name: string; readonly purpose: string; readonly inputFormat: string; readonly builtIn: boolean }>(
 	query: string,

@@ -5,7 +5,7 @@ import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import type { Extension, ToolRegistration } from "@earendil-works/pi-durable";
 import { unsafe } from "@earendil-works/pi-schema";
 import { McpClient, normalizeMcpInputSchema, StreamableHttpTransport, type CallToolResult } from "@earendil-works/pi-mcp";
-import type { CapabilityPackageManifest } from "./manifest.ts";
+import type { CapabilityPackageManifest, CapabilityVerificationStep } from "./manifest.ts";
 
 export type CapabilityMcpToolSchema = {
 	readonly serverId: string;
@@ -102,6 +102,31 @@ export async function discoverMcpPackageToolSchemas(
 		}
 	}
 	return schemas;
+}
+
+/** Verifies declared MCP tools with listTools only and closes every verification connection. */
+export async function verifyMcpPackageSteps(
+	manifest: CapabilityPackageManifest,
+	fetcher: typeof fetch = fetch,
+): Promise<void> {
+	const steps = manifest.verificationSteps ?? [];
+	const servers = new Map((manifest.mcpServers ?? []).map((server) => [server.id, server]));
+	for (const serverId of new Set(steps.map((step) => step.serverId))) {
+		const server = servers.get(serverId);
+		if (!server) throw new Error(`Verification step references undeclared MCP server ${serverId}.`);
+		const client = new McpClient({ name: "pi-personal-agent", version: "0.1.0" });
+		const transport = new StreamableHttpTransport({ url: server.url, fetch: (input, init) => boundedFetch(input, init, fetcher) });
+		try {
+			await client.connect(transport);
+			const tools = await client.listTools({ signal: AbortSignal.timeout(15_000) });
+			for (const step of steps.filter((candidate) => candidate.serverId === serverId)) {
+				if (!tools.some((tool) => tool.name === step.toolName))
+					throw new Error(`Verification step failed: MCP server ${serverId} does not provide tool ${step.toolName}.`);
+			}
+		} finally {
+			await client.close();
+		}
+	}
 }
 
 function adapterName(capabilityId: string, operation: string): string {

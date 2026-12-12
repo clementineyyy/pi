@@ -25,7 +25,7 @@ export type PersonalAgentServerOptions = {
 	readonly port?: number;
 	readonly env?: NodeJS.ProcessEnv;
 	readonly taskService?: DurableTaskService;
-	readonly taskServiceOptions?: Pick<DurableTaskServiceOptions, "now" | "schedulerIntervalMs" | "proactiveTimeoutMs" | "capabilityPackages" | "availableCapabilityPackages" | "capabilityPermissionRules" | "capabilityPermissionSettings">;
+	readonly taskServiceOptions?: Pick<DurableTaskServiceOptions, "now" | "schedulerIntervalMs" | "proactiveTimeoutMs" | "capabilityPackages" | "availableCapabilityPackages" | "capabilityPermissionRules" | "capabilityPermissionSettings" | "capabilityPackageFetcher">;
 	readonly modelRuntime?: ModelRuntime;
 	readonly authorize?: (request: IncomingMessage) => boolean | Promise<boolean>;
 	readonly pcCommandBroker?: PcCommandBroker;
@@ -69,7 +69,7 @@ export async function startPersonalAgentServer(
 	);
 	const authorize = options.authorize ?? loopbackOnly;
 	const server = createServer((request, response) => {
-		void handleRequest(request, response, tasks, modelRuntime, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile).catch(
+		void handleRequest(request, response, tasks, modelRuntime, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile, options.taskServiceOptions?.capabilityPackageFetcher ?? fetch).catch(
 			(error: unknown) => {
 				if (response.headersSent) {
 					response.destroy(error instanceof Error ? error : undefined);
@@ -110,6 +110,7 @@ async function handleRequest(
 	pcCompanionToken: string | undefined,
 	capabilityMarketConfiguration: string | undefined,
 	modelEnvironmentFile: string,
+	capabilityPackageFetcher: typeof fetch,
 ): Promise<void> {
 	const url = new URL(request.url ?? "/", "http://localhost");
 	if (
@@ -304,7 +305,7 @@ async function handleRequest(
 		}
 		if (!isGitHubCapabilityPackageImport(input)) return writeJson(response, 400, { error: "Provide a GitHub repository URL." });
 		try {
-			const source = await fetchGitHubCapabilityPackage(input.repositoryUrl);
+			const source = await fetchGitHubCapabilityPackage(input.repositoryUrl, capabilityPackageFetcher);
 			return writeJson(response, 200, await tasks.preflightCapabilityPackageImport(source.archive, {
 				kind: "github",
 				url: source.repositoryUrl,
@@ -330,7 +331,7 @@ async function handleRequest(
 		}
 		if (!isCapabilityInstallConfirmation(input)) return writeJson(response, 400, { error: "Confirm the exact package and dependency plan shown before installation." });
 		try {
-			await tasks.installCapabilityPackageImport(importId, input.approvedPlan);
+			await tasks.installCapabilityPackageImport(importId, input.approvedPlan, input.planFingerprint);
 			return writeJson(response, 202, { installed: true, importId });
 		} catch (error) {
 			return writeJson(response, 409, { error: errorText(error) });
@@ -338,6 +339,51 @@ async function handleRequest(
 	}
 	if (request.method === "GET" && url.pathname === "/api/capability-packages")
 		return writeJson(response, 200, tasks.listCapabilityPackages());
+	if (request.method === "GET" && url.pathname === "/api/capability-package-updates")
+		return writeJson(response, 200, await tasks.listCapabilityPackageUpdates());
+	const capabilityPackageUpdatePreflightPath = /^\/api\/capability-packages\/([^/]+)\/update\/preflight$/u.exec(url.pathname);
+	if (request.method === "POST" && capabilityPackageUpdatePreflightPath) {
+		let packageId: string;
+		try {
+			packageId = decodeURIComponent(capabilityPackageUpdatePreflightPath[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid package id." });
+		}
+		let input: unknown;
+		try {
+			input = await readRequest(request);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (!isCapabilityPackageUpdatePreflight(input)) return writeJson(response, 400, { error: "Provide the immutable commit shown in the update notice." });
+		try {
+			return writeJson(response, 200, await tasks.preflightCapabilityPackageUpdate(packageId, input.latestCommit));
+		} catch (error) {
+			return writeJson(response, 409, { error: errorText(error) });
+		}
+	}
+	const capabilityPackageUpdatePath = /^\/api\/capability-packages\/([^/]+)\/update$/u.exec(url.pathname);
+	if (request.method === "POST" && capabilityPackageUpdatePath) {
+		let packageId: string;
+		try {
+			packageId = decodeURIComponent(capabilityPackageUpdatePath[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid package id." });
+		}
+		let input: unknown;
+		try {
+			input = await readRequest(request);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (!isCapabilityPackageUpdateConfirmation(input)) return writeJson(response, 400, { error: "Confirm the reviewed package and dependency plan." });
+		try {
+			await tasks.updateCapabilityPackage(packageId, input.importId, input.approvedPlan, input.planFingerprint);
+			return writeJson(response, 200, { updated: true, packageId });
+		} catch (error) {
+			return writeJson(response, 409, { error: errorText(error) });
+		}
+	}
 	const capabilityPlanPath = /^\/api\/capability-packages\/([^/]+)\/plan$/u.exec(url.pathname);
 	if (request.method === "GET" && capabilityPlanPath) {
 		let packageId: string;
@@ -413,7 +459,7 @@ async function handleRequest(
 			if (!isCapabilityInstallConfirmation(input))
 				return writeJson(response, 400, { error: "Confirm the exact package and dependency plan shown before installation." });
 			try {
-				await tasks.installCapabilityPackage(packageId, input.approvedPlan);
+				await tasks.installCapabilityPackage(packageId, input.approvedPlan, input.planFingerprint);
 				return writeJson(response, 202, { installed: true, packageId });
 			} catch (error) {
 				return writeJson(response, 409, { error: errorText(error) });
@@ -747,9 +793,23 @@ function isBase64(value: string): boolean {
 	return /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(value);
 }
 
-function isCapabilityInstallConfirmation(value: unknown): value is { readonly approvedPlan: readonly { readonly id: string; readonly version: string }[] } {
+function isCapabilityInstallConfirmation(value: unknown): value is { readonly approvedPlan: readonly { readonly id: string; readonly version: string }[]; readonly planFingerprint: string } {
 	if (value === null || typeof value !== "object" || Array.isArray(value) || !("approvedPlan" in value) || !Array.isArray(value.approvedPlan)) return false;
-	return value.approvedPlan.every(isCapabilityInstallPlanEntry) &&
+	return "planFingerprint" in value && typeof value.planFingerprint === "string" && /^[0-9a-f]{64}$/iu.test(value.planFingerprint) &&
+		value.approvedPlan.every(isCapabilityInstallPlanEntry) &&
+		new Set(value.approvedPlan.map((item) => item.id)).size === value.approvedPlan.length;
+}
+
+function isCapabilityPackageUpdatePreflight(value: unknown): value is { readonly latestCommit: string } {
+	return value !== null && typeof value === "object" && !Array.isArray(value) &&
+		"latestCommit" in value && typeof value.latestCommit === "string" && /^[0-9a-f]{40}$/iu.test(value.latestCommit);
+}
+
+function isCapabilityPackageUpdateConfirmation(value: unknown): value is { readonly importId: string; readonly approvedPlan: readonly { readonly id: string; readonly version: string }[]; readonly planFingerprint: string } {
+	return value !== null && typeof value === "object" && !Array.isArray(value) &&
+		"importId" in value && typeof value.importId === "string" &&
+		"planFingerprint" in value && typeof value.planFingerprint === "string" && /^[0-9a-f]{64}$/iu.test(value.planFingerprint) &&
+		"approvedPlan" in value && Array.isArray(value.approvedPlan) && value.approvedPlan.every(isCapabilityInstallPlanEntry) &&
 		new Set(value.approvedPlan.map((item) => item.id)).size === value.approvedPlan.length;
 }
 

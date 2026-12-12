@@ -1733,6 +1733,8 @@ function renderCapabilityMarketPackages(marketId) {
 		const item = document.createElement("article");
 		item.className = "capability-market-item";
 		item.append(createCapabilityText("strong", packageInfo.name), createCapabilityText("p", packageInfo.description));
+		if (packageInfo.signature) item.append(createCapabilityText("p", `市场声明的签名信息（未验证）：${packageInfo.signature}`));
+		if (packageInfo.marketReview) item.append(createCapabilityText("p", `市场审核信息：${packageInfo.marketReview}`));
 		const button = createCapabilityButton("检查并查看计划", () => void preflightGitHubPackage(packageInfo.repositoryUrl));
 		item.append(button);
 		capabilityMarketPackages.append(item);
@@ -1790,6 +1792,7 @@ function showImportedCapabilityPlan(preflight) {
 	if (preflight.plan?.ok === false) throw new Error(preflight.plan.error);
 	if (preflight.plan.packages.length === 0) throw new Error("能力包计划为空，请检查来源内容。");
 	pendingCapabilityInstallation = { kind: "import", importId: preflight.importId, plan: preflight.plan };
+	setCapabilityInstallDialogAction("确认安装能力包", "安装");
 	displayCapabilityInstallPlan(preflight.plan, preflight.package);
 	capabilityImportMessage.textContent = "";
 	capabilityImportDialog.close();
@@ -1802,6 +1805,13 @@ async function loadCapabilityPackages() {
 	try {
 		const packages = (await readJson(await fetch("/api/capability-packages", { headers: { Accept: "application/json" } })))
 			.filter((packageInfo) => packageInfo.id !== "pi/core");
+		let packageUpdates = [];
+		try {
+			packageUpdates = await readJson(await fetch("/api/capability-package-updates", { headers: { Accept: "application/json" } }));
+		} catch {
+			// Update checks are passive; an unavailable source must not hide installed packages.
+		}
+		const updatesByPackageId = new Map(packageUpdates.map((item) => [item.packageId, item]));
 		capabilityPackageList.replaceChildren();
 		if (packages.length === 0) {
 			capabilityPackageList.append(createCapabilityText("p", "当前没有可用的能力包。"));
@@ -1841,6 +1851,10 @@ async function loadCapabilityPackages() {
 			footer.className = "plugin-card-footer";
 			footer.append(createCapabilityText("span", isPublicSearch ? "内置能力包 · MCP" : `${packageInfo.publisher ?? packageInfo.id.split("/")[0]} · ${packageInfo.version}`));
 			if (packageInfo.installed) {
+				const update = updatesByPackageId.get(packageInfo.id);
+				if (update?.updateAvailable) {
+					footer.append(createCapabilityButton(`更新到 ${update.latestCommit.slice(0, 7)}`, () => void updateCapabilityPackage(packageInfo, update)));
+				}
 				if (isPublicSearch) {
 					const toggle = createCapabilityButton(searchEnabled ? "已在对话中启用" : "在对话中启用", () => setSearchEnabled(!searchEnabled));
 					toggle.id = "plugin-enable";
@@ -1859,6 +1873,28 @@ async function loadCapabilityPackages() {
 		}
 	} catch (error) {
 		capabilityLoadMessage.textContent = error instanceof Error ? error.message : "无法读取能力包目录。";
+	}
+}
+
+async function updateCapabilityPackage(packageInfo, update) {
+	const commit = update.latestCommit;
+	if (!commit) return;
+	capabilityLoadMessage.textContent = "正在检查更新内容…";
+	try {
+		const review = await readJson(await fetch(`/api/capability-packages/${encodeURIComponent(packageInfo.id)}/update/preflight`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ latestCommit: commit }),
+		}));
+		if (!review.plan.ok) throw new Error(review.plan.error);
+		if (review.plan.packages.length === 0) throw new Error("更新计划为空。");
+		pendingCapabilityInstallation = { kind: "update", packageId: packageInfo.id, importId: review.importId, plan: review.plan };
+		setCapabilityInstallDialogAction("确认更新能力包", "更新");
+		displayCapabilityInstallPlan(review.plan, review.package);
+		capabilityInstallError.textContent = "";
+		capabilityInstallDialog.showModal();
+	} catch (error) {
+		capabilityLoadMessage.textContent = error instanceof Error ? error.message : "能力包更新失败。";
 	}
 }
 
@@ -1966,6 +2002,7 @@ async function reviewCapabilityPackage(packageId) {
 		if (!plan.ok) throw new Error(plan.error);
 		if (plan.packages.length === 0) throw new Error("该能力包已安装。");
 		pendingCapabilityInstallation = { kind: "catalog", packageId, plan };
+		setCapabilityInstallDialogAction("确认安装能力包", "安装");
 		displayCapabilityInstallPlan(plan);
 		capabilityInstallDialog.showModal();
 	} catch (error) {
@@ -1980,14 +2017,18 @@ function displayCapabilityInstallPlan(plan, packageInfo) {
 			(packageInfo.source?.kind === "upload" ? "本地 ZIP 上传" : packageInfo.source?.kind);
 		if (source) capabilityInstallPlan.append(createCapabilityText("p", `来源：${source}`));
 		if (packageInfo.publisher) capabilityInstallPlan.append(createCapabilityText("p", `发布者：${packageInfo.publisher}`));
-		for (const step of packageInfo.installSteps ?? []) capabilityInstallPlan.append(createCapabilityText("p", `安装步骤：${step}`));
-		for (const step of packageInfo.verificationSteps ?? []) capabilityInstallPlan.append(createCapabilityText("p", `验证步骤：${step}`));
+		if (packageInfo.version) capabilityInstallPlan.append(createCapabilityText("p", `目标版本：${packageInfo.version}`));
+		if (packageInfo.source?.commit) capabilityInstallPlan.append(createCapabilityText("p", `GitHub 提交：${packageInfo.source.commit}`));
+		for (const step of packageInfo.installSteps ?? []) capabilityInstallPlan.append(createCapabilityText("p", `安装步骤：${formatCapabilityInstallStep(step)}`));
+		for (const step of packageInfo.verificationSteps ?? []) capabilityInstallPlan.append(createCapabilityText("p", `验证步骤：${formatCapabilityVerificationStep(step)}`));
 		for (const permission of packageInfo.requiredPermissions ?? []) capabilityInstallPlan.append(createCapabilityText("p", `所需权限：${permission}`));
 	}
 	for (const item of plan.packages) {
 		const section = document.createElement("section");
 		section.className = "capability-plan-package";
 		section.append(createCapabilityText("h3", `${item.name} · ${item.version}`), createCapabilityText("p", `ID：${item.id} · 发布者：${item.publisher}`));
+		if (item.source?.url) section.append(createCapabilityText("p", `来源：${item.source.url}`));
+		if (item.source?.commit) section.append(createCapabilityText("p", `GitHub 提交：${item.source.commit}`));
 		if (item.dependencies.length > 0) section.append(createCapabilityText("p", `依赖：${item.dependencies.map((dependency) => `${dependency.id}@${dependency.version}`).join("、")}`));
 		if (item.operations.length > 0) {
 			const list = document.createElement("ul");
@@ -1997,11 +2038,26 @@ function displayCapabilityInstallPlan(plan, packageInfo) {
 			}
 			section.append(list);
 		}
-		for (const step of item.installSteps ?? []) section.append(createCapabilityText("p", `安装步骤：${step}`));
-		for (const step of item.verificationSteps ?? []) section.append(createCapabilityText("p", `验证步骤：${step}`));
+		for (const step of item.installSteps ?? []) section.append(createCapabilityText("p", `安装步骤：${formatCapabilityInstallStep(step)}`));
+		for (const step of item.verificationSteps ?? []) section.append(createCapabilityText("p", `验证步骤：${formatCapabilityVerificationStep(step)}`));
 		for (const permission of item.requiredPermissions ?? []) section.append(createCapabilityText("p", `所需权限：${permission}`));
 		capabilityInstallPlan.append(section);
 	}
+}
+
+function setCapabilityInstallDialogAction(heading, action) {
+	document.querySelector("#capability-install-heading").textContent = heading;
+	document.querySelector("#confirm-capability-install").textContent = action;
+}
+
+function formatCapabilityInstallStep(step) {
+	if (step.kind === "register-skill") return `将 ${step.file} 注册为能力 ${step.capabilityId} 的 Skill`;
+	return "未支持的安装步骤";
+}
+
+function formatCapabilityVerificationStep(step) {
+	if (step.kind === "mcp-tool") return `检查 MCP 服务 ${step.serverId} 是否提供工具 ${step.toolName}`;
+	return "未支持的验证步骤";
 }
 
 async function installCapabilityPackage() {
@@ -2013,11 +2069,17 @@ async function installCapabilityPackage() {
 	try {
 		const endpoint = pending.kind === "import"
 			? `/api/capability-package-imports/${encodeURIComponent(pending.importId)}/install`
-			: `/api/capability-packages/${encodeURIComponent(pending.packageId)}`;
+			: pending.kind === "update"
+				? `/api/capability-packages/${encodeURIComponent(pending.packageId)}/update`
+				: `/api/capability-packages/${encodeURIComponent(pending.packageId)}`;
 		await readJson(await fetch(endpoint, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ approvedPlan: pending.plan.packages.map(({ id, version }) => ({ id, version })) }),
+			body: JSON.stringify({
+				...(pending.kind === "update" ? { importId: pending.importId } : {}),
+				approvedPlan: pending.plan.packages.map(({ id, version }) => ({ id, version })),
+				planFingerprint: pending.plan.fingerprint,
+			}),
 		}));
 		capabilityInstallDialog.close();
 		pendingCapabilityInstallation = undefined;
@@ -2029,6 +2091,8 @@ async function installCapabilityPackage() {
 				capabilityInstallDialog.close();
 				pendingCapabilityInstallation = undefined;
 				await reviewCapabilityPackage(pending.packageId);
+			} else if (pending.kind === "update") {
+				capabilityInstallError.textContent = "更新计划已变化。请取消后重新检查更新，再确认新计划。";
 			} else {
 				capabilityInstallError.textContent = "安装计划已变化。请取消后重新检查来源，再确认新计划。";
 			}

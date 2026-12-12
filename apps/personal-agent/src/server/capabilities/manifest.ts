@@ -20,6 +20,18 @@ export type CapabilityMcpServer = {
 	readonly url: string;
 };
 
+export type CapabilityInstallStep = {
+	readonly kind: "register-skill";
+	readonly capabilityId: CapabilityId;
+	readonly file: string;
+};
+
+export type CapabilityVerificationStep = {
+	readonly kind: "mcp-tool";
+	readonly serverId: string;
+	readonly toolName: string;
+};
+
 export type CapabilityDefinition = CapabilityReference & {
 	readonly name: string;
 	readonly purpose: string;
@@ -40,6 +52,8 @@ export type CapabilityPackageManifest = {
 	readonly mcpServers?: readonly CapabilityMcpServer[];
 	readonly skillFile?: string;
 	readonly settingsPageFile?: string;
+	readonly installSteps?: readonly CapabilityInstallStep[];
+	readonly verificationSteps?: readonly CapabilityVerificationStep[];
 };
 
 export type ManifestValidation =
@@ -85,6 +99,21 @@ export function validateCapabilityPackageManifest(value: unknown): ManifestValid
 		return invalid("skillFile must be a safe package-relative path.");
 	if (value.settingsPageFile !== undefined && (!isSafeRelativeFile(value.settingsPageFile) || !/\.html?$/iu.test(value.settingsPageFile)))
 		return invalid("settingsPageFile must be a safe package-relative HTML file path.");
+	if (value.installSteps !== undefined && (!Array.isArray(value.installSteps) || !value.installSteps.every(isCapabilityInstallStep)))
+		return invalid("Manifest installSteps must contain supported declarative steps.");
+	if (value.verificationSteps !== undefined && (!Array.isArray(value.verificationSteps) || !value.verificationSteps.every(isCapabilityVerificationStep)))
+		return invalid("Manifest verificationSteps must contain supported declarative steps.");
+	for (const step of value.installSteps ?? []) {
+		const capability = value.capabilities.find((candidate) => candidate.id === step.capabilityId);
+		if (!capability || (capability.skillFile !== step.file && value.skillFile !== step.file))
+			return invalid(`Install step references undeclared skill file ${step.file} for ${step.capabilityId}.`);
+	}
+	for (const step of value.verificationSteps ?? []) {
+		if (!mcpServerIds.has(step.serverId)) return invalid(`Verification step references undeclared MCP server ${step.serverId}.`);
+		if (!value.capabilities.some((capability) => capability.operations.some((operation) =>
+			operation.adapter?.serverId === step.serverId && operation.adapter.toolName === step.toolName)))
+			return invalid(`Verification step references undeclared MCP tool ${step.toolName} on ${step.serverId}.`);
+	}
 	return { ok: true, manifest: value as unknown as CapabilityPackageManifest };
 }
 
@@ -119,6 +148,20 @@ function isCapabilityMcpServer(value: unknown): value is CapabilityMcpServer {
 	} catch {
 		return false;
 	}
+}
+
+function isCapabilityInstallStep(value: unknown): value is CapabilityInstallStep {
+	return isRecord(value) && hasOnlyKeys(value, ["kind", "capabilityId", "file"]) &&
+		value.kind === "register-skill" && isStableId(value.capabilityId) && isSafeRelativeFile(value.file);
+}
+
+function isCapabilityVerificationStep(value: unknown): value is CapabilityVerificationStep {
+	return isRecord(value) && hasOnlyKeys(value, ["kind", "serverId", "toolName"]) &&
+		value.kind === "mcp-tool" && isStableId(value.serverId) && isNonEmptyString(value.toolName);
+}
+
+function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+	return Object.keys(value).every((key) => keys.includes(key)) && Object.keys(value).length === keys.length;
 }
 
 function isExactVersion(value: unknown): value is string {
