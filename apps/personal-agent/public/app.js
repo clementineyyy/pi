@@ -1685,7 +1685,6 @@ async function loadConfiguration() {
 		const config = await readJson(await fetch("/api/config", { headers: { Accept: "application/json" } }));
 		for (const [key, selector] of Object.entries(fields)) document.querySelector(selector).textContent = config[key] || "未配置";
 		if (loadedPermissionModeVersion === permissionModeSaveVersion) {
-			document.querySelector("#permission-mode").value = config.permissionMode;
 			updateComposerPermissionMode(config.permissionMode);
 		}
 		setCredentialStatus("#config-model-credential", config.modelCredentialConfigured);
@@ -1711,14 +1710,10 @@ function updateComposerPermissionMode(mode) {
 }
 
 async function persistPermissionMode(mode) {
-	const select = document.querySelector("#permission-mode");
-	const status = document.querySelector("#permission-mode-status");
 	const composerStatus = document.querySelector("#composer-permission-status");
 	const trigger = document.querySelector("#permission-mode-trigger");
 	permissionModeSaveVersion++;
-	select.disabled = true;
 	trigger.disabled = true;
-	status.textContent = "正在保存…";
 	composerStatus.textContent = "正在保存…";
 	try {
 		const result = await readJson(await fetch("/api/permission-mode", {
@@ -1726,24 +1721,16 @@ async function persistPermissionMode(mode) {
 			headers: { "Content-Type": "application/json", Accept: "application/json" },
 			body: JSON.stringify({ permissionMode: mode }),
 		}));
-		select.value = result.permissionMode;
 		updateComposerPermissionMode(result.permissionMode);
-		status.textContent = result.permissionMode === "auto" ? "自动模式已启用。" : "逐项审批已启用。";
 		composerStatus.textContent = result.permissionMode === "auto" ? "Auto mode 已启用。" : "人工审批已启用。";
 		return true;
 	} catch (error) {
-		status.textContent = error instanceof Error ? error.message : "无法保存权限模式。";
-		composerStatus.textContent = status.textContent;
+		composerStatus.textContent = error instanceof Error ? error.message : "无法保存权限模式。";
 		void loadConfiguration();
 		return false;
 	} finally {
-		select.disabled = false;
 		trigger.disabled = false;
 	}
-}
-
-async function savePermissionMode() {
-	await persistPermissionMode(document.querySelector("#permission-mode").value);
 }
 
 async function chooseComposerPermissionMode(mode) {
@@ -2374,7 +2361,6 @@ document.querySelector("#proactive-open-settings").addEventListener("click", () 
 document.querySelector("#edit-model-settings").addEventListener("click", () => void openConnectionSettingsDialog("model"));
 document.querySelector("#edit-permission-model-settings").addEventListener("click", () => void openConnectionSettingsDialog("classifier"));
 document.querySelector("#edit-search-settings").addEventListener("click", () => void openConnectionSettingsDialog("search"));
-document.querySelector("#permission-mode").addEventListener("change", () => void savePermissionMode());
 document.querySelector("#cancel-model-settings").addEventListener("click", () => document.querySelector("#model-settings-dialog").close());
 document.querySelector("#model-settings-form").addEventListener("submit", saveConnectionSettings);
 document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => {
