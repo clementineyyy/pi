@@ -22,7 +22,7 @@ export function createPiActionClassifier(models: Pick<Models, "completeSimple">,
 	const complete = options.complete ?? ((model: Model<Api>, context: Context, stage: "screen" | "review") =>
 		models.completeSimple(model, context, {
 			temperature: 0,
-			maxTokens: stage === "screen" ? 1 : 160,
+			maxTokens: stage === "screen" ? 8 : 160,
 		}));
 	return {
 		timeoutMs: options.timeoutMs,

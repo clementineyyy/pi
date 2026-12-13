@@ -111,7 +111,7 @@ test("non-stop model responses are rejected for the gate's unavailable fallback"
 	await assert.rejects(adapter.screen({ userMessages: [], toolCalls: [] }), /did not complete successfully/u);
 });
 
-test("pi-ai completion uses the selected review model and a one-token screen", async () => {
+test("pi-ai completion gives the screen enough tokens for a complete gate decision", async () => {
 	const requests: { readonly model: Model<Api>; readonly context: Context; readonly options: ModelsSimpleStreamOptions | undefined }[] = [];
 	const outputs = ["REVIEW", "BLOCK: The action is outside the requested scope."];
 	const models: Pick<Models, "completeSimple"> = {
@@ -125,6 +125,7 @@ test("pi-ai completion uses the selected review model and a one-token screen", a
 	assert.equal(await adapter.screen(input), "review");
 	assert.deepEqual(await adapter.review(input), { decision: "block", reason: "The action is outside the requested scope." });
 	assert.equal(requests[0]?.model, reviewModel);
-	assert.equal(requests[0]?.options?.maxTokens, 1);
+	// Regression for #41: max_tokens=1 truncated DeepSeek's ALLOW token and forced approval fallback.
+	assert.equal(requests[0]?.options?.maxTokens, 8);
 	assert.equal(requests[1]?.options?.maxTokens, 160);
 });
