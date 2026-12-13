@@ -19,6 +19,9 @@ Set these values in the service's runtime secret/configuration mechanism before 
 - `AGENT_MODEL_ENDPOINT`: model API base URL.
 - `AGENT_MODEL_ID`: model identity supported by pi-ai.
 - `AGENT_MODEL_API_KEY`: provider credential.
+- `AGENT_PERMISSION_MODEL_ID`: optional separate security classifier model identity.
+- `AGENT_PERMISSION_MODEL_ENDPOINT`: optional separate classifier API base URL.
+- `AGENT_PERMISSION_MODEL_API_KEY`: optional classifier provider credential.
 - `AGENT_SEARCH_MCP_URL`: optional MCP server endpoint that exposes public web search.
 - `AGENT_SEARCH_MCP_TOKEN`: optional MCP authorization token.
 - `AGENT_SEARCH_MCP_KEYLESS`: set to `true` to send the Tavily keyless access header.
@@ -36,12 +39,12 @@ owner-only permissions. Run one writable service instance. Tasks resume after a 
 submissions and proactive state from JSONL; an interrupted model turn restarts from its accepted request. A public search
 call may repeat if the process stops before recording its result.
 
-The settings page can update `AGENT_MODEL_ID`, `AGENT_MODEL_ENDPOINT`, `AGENT_MODEL_API_KEY`, `AGENT_SEARCH_MCP_URL`,
-and `AGENT_SEARCH_MCP_TOKEN` in the configured env file. API keys and tokens are write-only in the browser; leaving the
-credential field blank keeps its current value. The local server writes to `.env` in its working directory by default.
-The Compose service mounts its deployment
-`.env` at `/run/personal-agent-config/.env` for this purpose. After saving model settings, recreate the service from the
-deployment directory with `docker compose --env-file .env up -d` so Compose injects the updated values into the process.
+The settings page can update the model, classifier, and search settings in the configured env file. API keys and tokens
+are write-only in the browser; leaving the credential field blank keeps its current value. The local server writes to
+`.env` in its working directory by default. The Compose service mounts the deployment directory at
+`/run/personal-agent-config`, so the settings writer can atomically replace `.env` and Compose can read the updated
+model and classifier variables on restart. After saving model settings, recreate the service from the deployment
+directory with `docker compose --env-file .env up -d` to inject the updated values into the process.
 
 The service writes accepted task state, model-facing messages, proactive definitions, events, and execution records to
 per-conversation coding-agent JSONL files. A SQLite index maps conversation IDs to archive paths and caches list
