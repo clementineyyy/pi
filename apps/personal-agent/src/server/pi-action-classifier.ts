@@ -22,7 +22,7 @@ export function createPiActionClassifier(models: Pick<Models, "completeSimple">,
 	const complete = options.complete ?? ((model: Model<Api>, context: Context, stage: "screen" | "review") =>
 		models.completeSimple(model, context, {
 			temperature: 0,
-			maxTokens: stage === "screen" ? 8 : 160,
+			maxTokens: stage === "screen" ? 32 : 160,
 		}));
 	return {
 		timeoutMs: options.timeoutMs,
@@ -62,7 +62,7 @@ function responseText(response: AssistantMessage): string {
 }
 
 function parseReviewDecision(text: string): { readonly decision: "allow" } | { readonly decision: "block"; readonly reason: string } {
-	if (text === "ALLOW") return { decision: "allow" };
+	if (text === "ALLOW" || /^ALLOW: [^\r\n]+$/u.test(text)) return { decision: "allow" };
 	const match = /^BLOCK: ([^\r\n]+)$/u.exec(text);
 	const reason = match?.[1]?.trim();
 	if (reason) return { decision: "block", reason };

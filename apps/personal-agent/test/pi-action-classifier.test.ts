@@ -78,7 +78,11 @@ test("careful review strictly parses allow or a reasoned block", async () => {
 	const input = { userMessages: ["Check the repository status."], toolCalls: [{ name: "powershell", arguments: { command: "git push" } }] } as const;
 	assert.deepEqual(await adapter.review(input), { decision: "allow" });
 	assert.deepEqual(await adapter.review(input), { decision: "block", reason: "This publishes data outside the requested task." });
+	// Regression for #41: DeepSeek returns a rationale with ALLOW, which must not trigger approval fallback.
+	assert.deepEqual(await classifier(["ALLOW: The user explicitly requested this exact action."], []).review(input), { decision: "allow" });
 	await assert.rejects(classifier(["BLOCK"], []).review(input), /invalid review decision/u);
+	await assert.rejects(classifier(["ALLOW because it seems safe"], []).review(input), /invalid review decision/u);
+	await assert.rejects(classifier(["ALLOW: reason\nBLOCK: another action"], []).review(input), /invalid review decision/u);
 	await assert.rejects(classifier(["BLOCK: reason\nALLOW"], []).review(input), /invalid review decision/u);
 });
 
@@ -126,6 +130,6 @@ test("pi-ai completion gives the screen enough tokens for a complete gate decisi
 	assert.deepEqual(await adapter.review(input), { decision: "block", reason: "The action is outside the requested scope." });
 	assert.equal(requests[0]?.model, reviewModel);
 	// Regression for #41: max_tokens=1 truncated DeepSeek's ALLOW token and forced approval fallback.
-	assert.equal(requests[0]?.options?.maxTokens, 8);
+	assert.equal(requests[0]?.options?.maxTokens, 32);
 	assert.equal(requests[1]?.options?.maxTokens, 160);
 });
