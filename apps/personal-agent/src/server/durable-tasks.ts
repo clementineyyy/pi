@@ -1138,7 +1138,7 @@ export class DurableTaskService {
 			content: continuation,
 			requestId: submission.requestId,
 			whenBusy: "reject",
-			entry: { kind: USER_ENTRY_KIND, data: { mode: submission.mode, submittedAt: submission.submittedAt, requestId: submission.requestId } },
+			entry: { kind: USER_ENTRY_KIND, data: { mode: submission.mode, submittedAt: submission.submittedAt, requestId: submission.requestId, request: submission.request } },
 		}, BACKGROUND_CONTEXT);
 		this.sessionIndex.upsert(archive.snapshot());
 	}
@@ -1246,7 +1246,7 @@ export class DurableTaskService {
 					content: formatTaskRequestForModel(request, fileReferences),
 					requestId,
 					whenBusy: "reject",
-					entry: { kind: USER_ENTRY_KIND, data: { mode, submittedAt, requestId } },
+					entry: { kind: USER_ENTRY_KIND, data: { mode, submittedAt, requestId, request } },
 				});
 			}, BACKGROUND_CONTEXT);
 			if (titleWatch) {

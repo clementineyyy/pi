@@ -279,6 +279,7 @@ test("approval mode leaves the existing tool approval path in control", async (t
 
 test("classifier blocks return a safer-action refusal without executing the tool", async (t) => {
 	let toolExecuted = false;
+	const classifierInputs: ActionReviewInput[] = [];
 	const progressSteps: { readonly summary: string; readonly state: string }[] = [];
 	const faux = fauxProvider();
 	const models = createModels();
@@ -316,8 +317,8 @@ test("classifier blocks return a safer-action refusal without executing the tool
 		),
 		classifier: {
 			timeoutMs: 100,
-			async screen() { return "review"; },
-			async review() { return { decision: "block", reason: "This goes beyond the user's request." }; },
+			async screen(input) { classifierInputs.push(input); return "review"; },
+			async review(input) { classifierInputs.push(input); return { decision: "block", reason: "This goes beyond the user's request." }; },
 		},
 	});
 	const registry = createRegistry();
@@ -333,10 +334,12 @@ test("classifier blocks return a safer-action refusal without executing the tool
 	const outcome = await (await conversation.submit({
 		type: "input",
 		content: "Review without publishing.",
-		entry: { kind: "personal-agent.user", data: { requestId: "blocked-action-request" } },
+		entry: { kind: "personal-agent.user", data: { requestId: "blocked-action-request", request: "Review without publishing." } },
 	}, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
 	assert.equal(outcome.status, "done", JSON.stringify(outcome));
 	assert.equal(toolExecuted, false);
+	assert.ok(classifierInputs.every((input) => input.userMessages.includes("Review without publishing.")));
+	assert.ok(classifierInputs.every((input) => input.toolCalls.some((toolCall) => toolCall.name === "publish_action")));
 	assert.ok(progressSteps.some((step) => step.state === "blocked" && step.summary.includes("This goes beyond the user's request")));
 });
 

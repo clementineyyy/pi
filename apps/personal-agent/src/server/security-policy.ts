@@ -196,8 +196,13 @@ function collectReviewContent(
 	toolCalls: ActionReviewInput["toolCalls"][number][],
 	seenCallIds: Set<string>,
 ): void {
+	const request = personalAgentRequest(entry);
+	if (request !== undefined && !userMessages.includes(request)) userMessages.push(request);
 	for (const message of entry.model ?? []) {
-		if (message.role === "user") userMessages.push(userMessageText(message));
+		if (message.role === "user") {
+			const text = userMessageText(message);
+			if (!userMessages.includes(text)) userMessages.push(text);
+		}
 		else if (message.role === "assistant") {
 			for (const item of message.content) {
 				if (item.type !== "toolCall" || seenCallIds.has(item.id)) continue;
@@ -206,6 +211,12 @@ function collectReviewContent(
 			}
 		}
 	}
+}
+
+function personalAgentRequest(entry: EntryRecord): string | undefined {
+	if (entry.kind !== "personal-agent.user" || entry.data === undefined || entry.data === null || typeof entry.data !== "object" || Array.isArray(entry.data)) return undefined;
+	const request = entry.data.request;
+	return typeof request === "string" ? request : undefined;
 }
 
 function classifierArguments(arguments_: ToolHookCall["arguments"]): ActionReviewInput["toolCalls"][number]["arguments"] {
