@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reviewAction } from "../src/server/action-classifier.ts";
+import { InvalidClassifierOutputError, reviewAction } from "../src/server/action-classifier.ts";
 import type { ActionReviewInput } from "../src/server/action-classifier.ts";
 
 test("an unflagged action skips careful review", async () => {
@@ -39,6 +39,19 @@ test("classifier failure returns unavailable for the caller's approval fallback"
 		async review() { return { decision: "allow" }; },
 	});
 	assert.deepEqual(result, { kind: "unavailable" });
+});
+
+test("invalid classifier output is distinct from provider unavailability", async () => {
+	const result = await reviewAction({ userMessages: ["Run the requested command."], toolCalls: [] }, {
+		timeoutMs: 100,
+		async screen() { throw new InvalidClassifierOutputError("review", "The classifier response did not match the required decision format."); },
+		async review() { return { decision: "allow" }; },
+	});
+	assert.deepEqual(result, {
+		kind: "invalid",
+		stage: "review",
+		reason: "The classifier response did not match the required decision format.",
+	});
 });
 
 test("classifier timeout returns unavailable instead of allowing the action", async () => {

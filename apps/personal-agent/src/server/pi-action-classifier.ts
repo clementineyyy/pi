@@ -2,7 +2,7 @@
 
 import type { Context, Model, Models, ModelsSimpleStreamOptions } from "@earendil-works/pi-ai";
 import type { Api, AssistantMessage } from "@earendil-works/pi-ai";
-import type { ActionClassifier, ActionReviewInput } from "./action-classifier.ts";
+import { InvalidClassifierOutputError, type ActionClassifier, type ActionReviewInput } from "./action-classifier.ts";
 
 export type ActionPolicyCustomization = {
 	readonly trustedScope: string;
@@ -29,9 +29,10 @@ export function createPiActionClassifier(models: Pick<Models, "completeSimple">,
 		async screen(input) {
 			const response = await complete(options.model, reviewContext(options.policy, input, "screen"), "screen");
 			const token = responseText(response);
-			if (token === "ALLOW") return "allow";
-			if (token === "REVIEW") return "review";
-			throw new Error("The action classifier returned an invalid screen decision.");
+			const decision = classifierDecisionLines(token, "screen")?.decision;
+			if (decision === "ALLOW") return "allow";
+			if (decision === "REVIEW") return "review";
+			throw new InvalidClassifierOutputError("screen", "The action classifier returned an invalid screen decision.");
 		},
 		async review(input) {
 			const response = await complete(options.model, reviewContext(options.policy, input, "review"), "review");
@@ -62,9 +63,23 @@ function responseText(response: AssistantMessage): string {
 }
 
 function parseReviewDecision(text: string): { readonly decision: "allow" } | { readonly decision: "block"; readonly reason: string } {
-	if (text === "ALLOW" || /^ALLOW: [^\r\n]+$/u.test(text)) return { decision: "allow" };
-	const match = /^BLOCK: ([^\r\n]+)$/u.exec(text);
-	const reason = match?.[1]?.trim();
-	if (reason) return { decision: "block", reason };
-	throw new Error("The action classifier returned an invalid review decision.");
+	const lines = classifierDecisionLines(text, "review");
+	if (lines?.decision === "ALLOW") return { decision: "allow" };
+	if (lines?.decision === "BLOCK" && lines.reason) return { decision: "block", reason: lines.reason };
+	throw new InvalidClassifierOutputError("review", "The action classifier returned an invalid review decision.");
+}
+
+function classifierDecisionLines(text: string, stage: "screen" | "review"):
+	{ readonly decision: "ALLOW" | "REVIEW" | "BLOCK"; readonly reason?: string } | undefined {
+	const lines = text.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
+	const first = lines[0];
+	if (first === undefined || lines.slice(1).some((line) => /^(?:ALLOW|REVIEW|BLOCK)(?::|\s|$)/u.test(line))) return undefined;
+	const allow = /^ALLOW(?::\s*(.+))?$/u.exec(first);
+	if (allow) return { decision: "ALLOW", ...(allow[1] ? { reason: allow[1] } : {}) };
+	if (stage === "screen" && /^REVIEW(?::\s*(.+))?$/u.test(first)) return { decision: "REVIEW" };
+	if (stage === "review") {
+		const block = /^BLOCK:\s*(.+)$/u.exec(first);
+		if (block?.[1]) return { decision: "BLOCK", reason: block[1] };
+	}
+	return undefined;
 }

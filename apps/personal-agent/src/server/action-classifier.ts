@@ -10,7 +10,21 @@ export type ActionReviewInput = {
 export type ActionReviewDecision =
 	| { readonly kind: "decision"; readonly decision: "allow" }
 	| { readonly kind: "decision"; readonly decision: "block"; readonly reason: string }
+	| { readonly kind: "invalid"; readonly stage: ClassifierStage; readonly reason: string }
 	| { readonly kind: "unavailable" };
+
+export type ClassifierStage = "screen" | "review";
+
+/** Identifies a classifier response that arrived but did not contain a usable decision. */
+export class InvalidClassifierOutputError extends Error {
+	readonly stage: ClassifierStage;
+
+	constructor(stage: ClassifierStage, message: string) {
+		super(message);
+		this.name = "InvalidClassifierOutputError";
+		this.stage = stage;
+	}
+}
 
 export type ActionClassifier = {
 	readonly timeoutMs: number;
@@ -20,7 +34,7 @@ export type ActionClassifier = {
 
 const timeout = Symbol("classifier timeout");
 
-/** Returns a binary permission decision, or unavailable so the caller can use exact-action approval. */
+/** Returns a permission decision, a distinct invalid-output result, or unavailable for the approval fallback. */
 export async function reviewAction(input: ActionReviewInput, classifier: ActionClassifier): Promise<ActionReviewDecision> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const deadline = new Promise<typeof timeout>((resolve) => {
@@ -32,7 +46,8 @@ export async function reviewAction(input: ActionReviewInput, classifier: ActionC
 			deadline,
 		]);
 		return outcome === timeout ? { kind: "unavailable" } : { kind: "decision", ...outcome };
-	} catch {
+	} catch (error) {
+		if (error instanceof InvalidClassifierOutputError) return { kind: "invalid", stage: error.stage, reason: error.message };
 		return { kind: "unavailable" };
 	} finally {
 		if (timer !== undefined) clearTimeout(timer);

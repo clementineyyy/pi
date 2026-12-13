@@ -63,16 +63,17 @@ function classifier(outputs: readonly string[], contexts: Context[]) {
 	});
 }
 
-test("screen parses only exact ALLOW and REVIEW tokens", async () => {
+test("screen accepts a clear decision with an explanation and rejects unstructured prose", async () => {
 	const contexts: Context[] = [];
 	const adapter = classifier(["ALLOW", "REVIEW", "ALLOW because safe"], contexts);
 	const input = { userMessages: ["Inspect files"], toolCalls: [] } as const;
 	assert.equal(await adapter.screen(input), "allow");
 	assert.equal(await adapter.screen(input), "review");
+	assert.equal(await classifier(["REVIEW: The action needs a careful check.\nThe target is outside the project."], []).screen(input), "review");
 	await assert.rejects(adapter.screen(input), /invalid screen decision/u);
 });
 
-test("careful review strictly parses allow or a reasoned block", async () => {
+test("careful review parses multiline explanations and rejects conflicting decisions", async () => {
 	const contexts: Context[] = [];
 	const adapter = classifier(["ALLOW", "BLOCK: This publishes data outside the requested task."], contexts);
 	const input = { userMessages: ["Check the repository status."], toolCalls: [{ name: "powershell", arguments: { command: "git push" } }] } as const;
@@ -80,8 +81,13 @@ test("careful review strictly parses allow or a reasoned block", async () => {
 	assert.deepEqual(await adapter.review(input), { decision: "block", reason: "This publishes data outside the requested task." });
 	// Regression for #41: DeepSeek returns a rationale with ALLOW, which must not trigger approval fallback.
 	assert.deepEqual(await classifier(["ALLOW: The user explicitly requested this exact action."], []).review(input), { decision: "allow" });
+	assert.deepEqual(await classifier(["ALLOW: The user requested this exact write.\nThe target is the named file."], []).review(input), { decision: "allow" });
+	assert.deepEqual(await classifier(["BLOCK: This publishes data outside the request.\nThe destination was not authorized."], []).review(input), { decision: "block", reason: "This publishes data outside the request." });
 	await assert.rejects(classifier(["BLOCK"], []).review(input), /invalid review decision/u);
-	await assert.rejects(classifier(["ALLOW because it seems safe"], []).review(input), /invalid review decision/u);
+	await assert.rejects(classifier(["ALLOW because it seems safe"], []).review(input), {
+		name: "InvalidClassifierOutputError",
+		message: /invalid review decision/u,
+	});
 	await assert.rejects(classifier(["ALLOW: reason\nBLOCK: another action"], []).review(input), /invalid review decision/u);
 	await assert.rejects(classifier(["BLOCK: reason\nALLOW"], []).review(input), /invalid review decision/u);
 });

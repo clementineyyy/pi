@@ -70,6 +70,12 @@ export function createSecurityPolicyExtension(options: SecurityPolicyOptions) {
 						await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), decision.reason, context);
 						return { block: refusal(decision.reason) };
 					}
+					if (decision.kind === "invalid") {
+						await api.memo(callMemo(BLOCKED_MEMO, call.id), true, context);
+						const reason = `The classifier returned an invalid ${decision.stage} decision format.`;
+						await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), reason, context);
+						return { block: refusal(reason) };
+					}
 					if (decision.kind === "unavailable") {
 						const approved = await options.requestApproval?.(call, api, context) ?? false;
 						if (!approved) {

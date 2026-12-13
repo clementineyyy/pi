@@ -12,7 +12,7 @@ import {
 	MemoryStorage,
 } from "@earendil-works/pi-durable";
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
-import type { ActionReviewInput } from "../src/server/action-classifier.ts";
+import { InvalidClassifierOutputError, type ActionReviewInput } from "../src/server/action-classifier.ts";
 import { createSecurityPolicyExtension } from "../src/server/security-policy.ts";
 import { createExecutionProgressExtension } from "../src/server/execution-progress.ts";
 
@@ -133,6 +133,54 @@ test("classifier unavailability falls back to exact-action approval", async (t) 
 	const outcome = await (await conversation.submit({ type: "input", content: "Run the requested action." }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
 	assert.equal(outcome.status, "done", JSON.stringify(outcome));
 	assert.equal(approvedCall, "reviewed_action:{}");
+});
+
+test("invalid classifier output blocks with a format error instead of entering approval fallback", async (t) => {
+	let approvalRequested = false;
+	let toolExecuted = false;
+	const faux = fauxProvider();
+	const models = createModels();
+	models.setProvider(faux.provider);
+	faux.setResponses([
+		fauxAssistantMessage(fauxToolCall("reviewed_action", {}), { stopReason: "toolUse" }),
+		(context) => {
+			assert.match(JSON.stringify(context.messages), /invalid screen decision format/u);
+			return fauxAssistantMessage("The classifier output format was invalid, so I stopped the action.");
+		},
+	]);
+	const tools = defineExtension({
+		name: "invalid-classifier-output-fixture",
+		tools: [defineTool({
+			name: "reviewed_action",
+			description: "Performs a fixture action.",
+			parameters: obj({}),
+			async execute() {
+				toolExecuted = true;
+				return { output: [{ type: "text", text: "executed" }] };
+			},
+		})],
+	});
+	const policy = createSecurityPolicyExtension({
+		permissionMode: () => "auto",
+		classifier: {
+			timeoutMs: 100,
+			async screen() { throw new InvalidClassifierOutputError("screen", "The classifier returned malformed screen output."); },
+			async review() { return { decision: "allow" }; },
+		},
+		async requestApproval() { approvalRequested = true; return true; },
+	});
+	const registry = createRegistry();
+	registry.install(tools);
+	registry.install(policy);
+	const harness = await Harness.open(new MemoryStorage(), { models, registry }, BACKGROUND_CONTEXT);
+	t.after(async () => harness.close(BACKGROUND_CONTEXT));
+	const conversation = await harness.root(BACKGROUND_CONTEXT, {
+		agent: { model: { provider: "faux", modelId: "faux-1" }, extensions: [tools, policy] },
+	});
+	const outcome = await (await conversation.submit({ type: "input", content: "Run the requested action." }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
+	assert.equal(outcome.status, "done", JSON.stringify(outcome));
+	assert.equal(approvalRequested, false);
+	assert.equal(toolExecuted, false);
 });
 
 test("rejecting exact-action approval after classifier unavailability prevents execution", async (t) => {
