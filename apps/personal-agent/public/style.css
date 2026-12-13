@@ -250,6 +250,23 @@ a { color: inherit; }
 .plugin-menu-item strong { font-size: 11px; font-weight: 600; }
 .plugin-menu-item small { color: var(--foreground-muted); font-size: 10px; }
 .plugin-menu-check { margin-left: auto; color: var(--success); }
+.permission-mode-menu { position: relative; }
+.permission-mode-trigger { display: inline-flex; min-height: 38px; align-items: center; gap: 7px; padding: 0 10px; border: 1px solid #e7e7eb; border-radius: 999px; background: #fff; color: #4d4f55; font: inherit; font-size: 11px; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease; }
+.permission-mode-trigger:hover, .permission-mode-trigger[aria-expanded="true"] { border-color: #d9d9de; background: #f7f7f8; }
+.permission-mode-trigger:disabled { cursor: wait; opacity: .6; }
+.permission-mode-trigger > svg:first-child { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; }
+.permission-mode-trigger .permission-mode-chevron { width: 13px; height: 13px; fill: none; stroke: #85878d; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; }
+.permission-mode-popup { position: absolute; z-index: 12; bottom: 46px; left: 0; width: 260px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: #fff; box-shadow: 0 8px 32px rgb(20 20 30 / 15%); }
+.permission-mode-popup[hidden] { display: none; }
+.permission-mode-option { display: flex; width: 100%; min-height: 54px; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 0; border-radius: 8px; background: #fff; text-align: left; cursor: pointer; }
+.permission-mode-option:hover, .permission-mode-option:focus-visible { background: #f5f5f7; }
+.permission-mode-option > span:first-child { display: grid; gap: 4px; }
+.permission-mode-option strong { color: #303136; font-size: 12px; font-weight: 600; }
+.permission-mode-option small { color: var(--foreground-muted); font-size: 10px; }
+.permission-mode-check { color: var(--success); visibility: hidden; }
+.permission-mode-option[aria-checked="true"] .permission-mode-check { visibility: visible; }
+.permission-mode-menu-status { min-height: 0; margin: 2px 10px 4px; color: var(--foreground-muted); font-size: 10px; }
+.permission-mode-menu-status:empty { display: none; }
 .plugin-manage-link { display: block; padding: 10px 8px 5px; border-top: 1px solid #eeeef0; color: var(--accent); font-size: 11px; text-decoration: none; }
 .plugin-manage-link:hover { text-decoration: underline; }
 

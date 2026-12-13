@@ -100,6 +100,7 @@ let pendingProactiveRetryTimer;
 let pendingProactiveRetryDelay = 1000;
 let searchEnabled = false;
 let searchServiceReady = false;
+let permissionModeSaveVersion = 0;
 let pendingCapabilityInstallation;
 let capabilityMarkets = [];
 
@@ -1677,12 +1678,16 @@ async function sendPendingSubmission() {
 
 async function loadConfiguration() {
 	const fields = { modelId: "#config-model-id", modelEndpoint: "#config-model-endpoint", searchEndpoint: "#config-search-endpoint", permissionClassifierModelId: "#config-permission-model-id", permissionClassifierModelEndpoint: "#config-permission-model-endpoint" };
+	const loadedPermissionModeVersion = permissionModeSaveVersion;
 	document.querySelector("#settings-error").textContent = "";
 	document.querySelector("#settings-error").classList.remove("is-success");
 	try {
 		const config = await readJson(await fetch("/api/config", { headers: { Accept: "application/json" } }));
 		for (const [key, selector] of Object.entries(fields)) document.querySelector(selector).textContent = config[key] || "未配置";
-		document.querySelector("#permission-mode").value = config.permissionMode;
+		if (loadedPermissionModeVersion === permissionModeSaveVersion) {
+			document.querySelector("#permission-mode").value = config.permissionMode;
+			updateComposerPermissionMode(config.permissionMode);
+		}
 		setCredentialStatus("#config-model-credential", config.modelCredentialConfigured);
 		setCredentialStatus("#config-search-credential", config.searchCredentialConfigured);
 		setCredentialStatus("#config-permission-model-credential", config.permissionClassifierCredentialConfigured);
@@ -1697,25 +1702,58 @@ async function loadConfiguration() {
 	}
 }
 
-async function savePermissionMode() {
+function updateComposerPermissionMode(mode) {
+	const triggerLabel = document.querySelector("#permission-mode-trigger-label");
+	triggerLabel.textContent = mode === "auto" ? "Auto mode" : "人工审批";
+	for (const option of document.querySelectorAll("[data-permission-mode]")) {
+		option.setAttribute("aria-checked", String(option.dataset.permissionMode === mode));
+	}
+}
+
+async function persistPermissionMode(mode) {
 	const select = document.querySelector("#permission-mode");
 	const status = document.querySelector("#permission-mode-status");
+	const composerStatus = document.querySelector("#composer-permission-status");
+	const trigger = document.querySelector("#permission-mode-trigger");
+	permissionModeSaveVersion++;
 	select.disabled = true;
+	trigger.disabled = true;
 	status.textContent = "正在保存…";
+	composerStatus.textContent = "正在保存…";
 	try {
 		const result = await readJson(await fetch("/api/permission-mode", {
 			method: "PUT",
 			headers: { "Content-Type": "application/json", Accept: "application/json" },
-			body: JSON.stringify({ permissionMode: select.value }),
+			body: JSON.stringify({ permissionMode: mode }),
 		}));
 		select.value = result.permissionMode;
+		updateComposerPermissionMode(result.permissionMode);
 		status.textContent = result.permissionMode === "auto" ? "自动模式已启用。" : "逐项审批已启用。";
+		composerStatus.textContent = result.permissionMode === "auto" ? "Auto mode 已启用。" : "人工审批已启用。";
+		return true;
 	} catch (error) {
 		status.textContent = error instanceof Error ? error.message : "无法保存权限模式。";
+		composerStatus.textContent = status.textContent;
 		void loadConfiguration();
+		return false;
 	} finally {
 		select.disabled = false;
+		trigger.disabled = false;
 	}
+}
+
+async function savePermissionMode() {
+	await persistPermissionMode(document.querySelector("#permission-mode").value);
+}
+
+async function chooseComposerPermissionMode(mode) {
+	if (await persistPermissionMode(mode)) closeComposerPermissionMenu();
+}
+
+function closeComposerPermissionMenu() {
+	const menu = document.querySelector("#composer-permission-menu");
+	menu.hidden = true;
+	document.querySelector("#permission-mode-trigger").setAttribute("aria-expanded", "false");
 }
 
 async function openConnectionSettingsDialog(kind) {
@@ -2384,6 +2422,14 @@ document.querySelector("#plugin-picker").addEventListener("click", () => {
 	menu.hidden = !menu.hidden;
 	document.querySelector("#plugin-picker").setAttribute("aria-expanded", String(!menu.hidden));
 });
+document.querySelector("#permission-mode-trigger").addEventListener("click", () => {
+	const menu = document.querySelector("#composer-permission-menu");
+	menu.hidden = !menu.hidden;
+	document.querySelector("#permission-mode-trigger").setAttribute("aria-expanded", String(!menu.hidden));
+});
+document.querySelectorAll("[data-permission-mode]").forEach((option) => option.addEventListener("click", () => {
+	void chooseComposerPermissionMode(option.dataset.permissionMode);
+}));
 document.querySelector("#plugin-menu-search").addEventListener("click", () => {
 	setSearchEnabled(!searchEnabled);
 	document.querySelector("#plugin-menu").hidden = true;
@@ -2411,6 +2457,7 @@ document.addEventListener("click", (event) => {
 		document.querySelector("#plugin-menu").hidden = true;
 		document.querySelector("#plugin-picker").setAttribute("aria-expanded", "false");
 	}
+	if (!event.target.closest(".permission-mode-menu") && !document.querySelector("#composer-permission-menu").hidden) closeComposerPermissionMenu();
 	if (!event.target.closest(".proactive-task-menu")) {
 		for (const trigger of document.querySelectorAll(".proactive-task-menu-trigger[aria-expanded='true']")) {
 			closeProactiveMenu(trigger);
@@ -2469,6 +2516,10 @@ window.addEventListener("keydown", (event) => {
 		document.querySelector("#plugin-menu").hidden = true;
 		document.querySelector("#plugin-picker").setAttribute("aria-expanded", "false");
 	}
+	if (event.key === "Escape" && !document.querySelector("#composer-permission-menu").hidden) {
+		closeComposerPermissionMenu();
+		document.querySelector("#permission-mode-trigger").focus();
+	}
 	if (event.key === "Escape") {
 		const trigger = document.querySelector(".proactive-task-menu-trigger[aria-expanded='true']");
 		if (trigger) {
@@ -2494,5 +2545,5 @@ if (pendingSubmission !== undefined) {
 	void sendPendingSubmission();
 }
 if (pendingProactiveSubmission !== undefined) void sendProactiveSubmission();
-if (activeView === "settings" || activeView === "plugins") void loadConfiguration();
+void loadConfiguration();
 if (activeView === "plugins") void loadCapabilityPackages();
