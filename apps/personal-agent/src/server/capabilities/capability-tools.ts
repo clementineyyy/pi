@@ -6,6 +6,7 @@ import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import type { Extension, JsonObject, ToolExecutionApi } from "@earendil-works/pi-durable";
 import { compile, map, obj, opt, str, unknown } from "@earendil-works/pi-schema";
 import type { CapabilityId, CapabilityOperation, CapabilityPackageManifest } from "./manifest.ts";
+import type { ExecutionPermissionMode } from "../../shared/contracts.ts";
 import { buildCapabilityCatalogPrompt, type CapabilityCatalogTruncationRecord } from "./prompt-catalog.ts";
 import { loadReferencedSkillResource, loadSkillInstructions, referencedSkillResources, restoreCapabilityContext, type SkillResource } from "./skill-resources.ts";
 
@@ -47,6 +48,7 @@ export type ActiveCapabilityContextUpdate = {
 export type CapabilityToolOptions = {
 	readonly packages: readonly InstalledCapabilityPackage[];
 	readonly contextWindowTokens: number;
+	readonly permissionMode?: () => ExecutionPermissionMode;
 	readonly permissionRule?: (capabilityId: CapabilityId, operation: string) => CapabilityPermission | undefined;
 	readonly permissionSetting?: (capabilityId: CapabilityId, operation: string) => CapabilityPermission | undefined;
 	readonly readPackageSettings?: (packageId: string) => Promise<JsonObject>;
@@ -214,7 +216,8 @@ export function createCapabilityExtension(options: CapabilityToolOptions) {
 					const setting = options.permissionSetting?.(capabilityId, operation);
 					const effective = refinePermission(baseline, rule, setting);
 					if (effective === "deny") throw new Error(`Operation ${capabilityId}/${operation} is blocked by its effective permission.`);
-					if (effective === "ask") {
+					const classifierReviewed = options.permissionMode?.() === "auto" && await api.memo<boolean>(`personal_agent_auto_reviewed:${api.callId}`, context) === true;
+					if (effective === "ask" && !classifierReviewed) {
 						if (!options.approvals) throw new Error(`Operation ${capabilityId}/${operation} requires user approval, but approval is unavailable.`);
 						await options.reportWaitingApproval?.(api);
 						const approved = await options.approvals.requestApproval({

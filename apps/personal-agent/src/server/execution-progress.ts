@@ -43,13 +43,13 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 		await report(conversationId, requestId, step);
 		if (step.id === currentThinkingStepId && step.state !== "running") thinkingStepByRequest.delete(key);
 	};
-	const progress = (api: Pick<ToolExecutionApi, "callId" | "conversationId" | "now">, summary: string, state: ToolProgressState): Promise<void> => {
+	const progress = (api: Pick<ToolExecutionApi, "callId" | "conversationId" | "now">, state: ToolProgressState, summary = ""): Promise<void> => {
 		const key = toolProgressKey(String(api.conversationId), api.callId);
 		const owner = requestByCall.get(key);
 		if (!owner) return Promise.resolve();
 		return publish(owner.conversationId, owner.requestId, {
 			id: `tool:${api.callId}`,
-			summary: boundedSummary(owner.summary || summary),
+			summary: boundedSummary(summary || owner.summary),
 			state,
 			updatedAt: new Date(api.now()).toISOString(),
 		});
@@ -113,7 +113,7 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 						const callKey = toolProgressKey(String(api.conversationId), call.id);
 						const pcCommand = pcCommandDetails(result.details);
 						const state = pcCommand?.state === "running" ? "running" : result.isError ? "failed" : "completed";
-						await progress({ callId: call.id, conversationId: api.conversationId, now: api.now }, toolSummary(call), state);
+						await progress({ callId: call.id, conversationId: api.conversationId, now: api.now }, state, toolSummary(call));
 						const originalKey = originalCallByWait.get(callKey);
 						if (originalKey && pcCommand?.state !== "running") {
 							const original = ownerByProcess.get(originalKey);
@@ -135,7 +135,19 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 				}),
 			],
 		}),
-			reportToolState: (api: Pick<ToolExecutionApi, "callId" | "conversationId" | "now">, state: ToolProgressState) => progress(api, "", state),
+		reportToolState: (api: Pick<ToolExecutionApi, "callId" | "conversationId" | "now">, state: ToolProgressState, summary?: string) => progress(api, state, summary),
+			requestIdForTool: (api: Pick<ToolExecutionApi, "callId" | "conversationId">) =>
+				requestByCall.get(toolProgressKey(String(api.conversationId), api.callId))?.requestId,
+			reportToolStateForCall: async (call: ToolHookCall, api: HookApi, context: Context, state: ToolProgressState, summary: string) => {
+				const active = await activeRequest(api, context);
+				if (!active) return;
+				await publish(String(api.conversationId), active.requestId, {
+					id: `tool:${call.id}`,
+					summary: boundedSummary(summary || toolSummary(call)),
+					state,
+					updatedAt: new Date(api.now()).toISOString(),
+				});
+			},
 	};
 }
 

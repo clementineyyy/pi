@@ -6,9 +6,11 @@ import { limitMcpContent } from "@earendil-works/pi-mcp";
 import { num, obj, opt, str } from "@earendil-works/pi-schema";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { ExecutionStep } from "../shared/contracts.ts";
+import type { ExecutionPermissionMode } from "../shared/contracts.ts";
 import type { PcApprovalRequest, PcCommandBroker, PcCommandResult } from "./pc-companion.ts";
 
 type PcProgressReporter = (api: Pick<ToolExecutionApi, "callId" | "conversationId" | "now">, state: ExecutionStep["state"]) => Promise<void>;
+type PcCompanionOptions = { readonly permissionMode?: () => ExecutionPermissionMode };
 
 const powerShellParameters = obj({
 	command: str({ description: "PowerShell 7 command to run on the owner's connected PC." }),
@@ -27,7 +29,7 @@ const stdinParameters = obj({
 });
 
 /** Adds a cloud-side PowerShell tool whose commands wait for an authorized PC companion. */
-export function createPcCompanionExtension(broker: PcCommandBroker, reportProgress: PcProgressReporter) {
+export function createPcCompanionExtension(broker: PcCommandBroker, reportProgress: PcProgressReporter, options: PcCompanionOptions = {}) {
 	return defineExtension({
 		name: "pc-companion",
 		tools: [
@@ -41,7 +43,8 @@ export function createPcCompanionExtension(broker: PcCommandBroker, reportProgre
 				async execute({ command, cwd }, api, context) {
 					const permission = powerShellPermission(command, cwd);
 					if (permission === "deny") return toolError("This PowerShell command is blocked by the cloud shell policy.");
-					if (permission === "ask") {
+					const classifierReviewed = options.permissionMode?.() === "auto" && await api.memo<boolean>(`personal_agent_auto_reviewed:${api.callId}`, context) === true;
+					if (permission === "ask" && !classifierReviewed) {
 						await reportProgress(api, "waiting_approval");
 						const approved = await approvedOnce(
 							broker,
@@ -110,19 +113,22 @@ export function createPcCompanionExtension(broker: PcCommandBroker, reportProgre
 				executionMode: "sequential",
 				async execute({ processId, input }, api, context) {
 					if (looksLikeSecret(input)) return toolError("Secret-like input is blocked from the shared cloud stdin path.");
-					const approved = await approvedOnce(
-						broker,
-						{
-							commandId: api.callId,
-							taskId: String(api.taskId),
-							conversationId: String(api.conversationId),
-							command: `stdin_approval for process ${processId}:\n${input}`,
-							createdAt: new Date(api.now()).toISOString(),
-						},
-						api,
-						context,
-					);
-					if (!approved) return toolError("The user rejected this process input. Nothing was written.");
+					const classifierReviewed = options.permissionMode?.() === "auto" && await api.memo<boolean>(`personal_agent_auto_reviewed:${api.callId}`, context) === true;
+					if (!classifierReviewed) {
+						const approved = await approvedOnce(
+							broker,
+							{
+								commandId: api.callId,
+								taskId: String(api.taskId),
+								conversationId: String(api.conversationId),
+								command: `stdin_approval for process ${processId}:\n${input}`,
+								createdAt: new Date(api.now()).toISOString(),
+							},
+							api,
+							context,
+						);
+						if (!approved) return toolError("The user rejected this process input. Nothing was written.");
+					}
 					if (!broker.isOnline()) {
 						await reportProgress(api, "waiting_pc");
 						return { sleep: { until: api.now() + 5_000, checkpoint: { processId } } };
@@ -185,7 +191,7 @@ function cancellableDispatch(
 	});
 }
 
-function powerShellPermission(command: string, cwd: string | undefined): "allow" | "deny" | "ask" {
+export function powerShellPermission(command: string, cwd: string | undefined): "allow" | "deny" | "ask" {
 	if (/\b(?:Remove-Item|Clear-Disk|Format-Volume|Stop-Computer|Restart-Computer|Set-ExecutionPolicy|Invoke-Expression|Stop-Process|Stop-Service|Clear-Content)\b/iu.test(command)) return "deny";
 	if (cwd !== undefined) return "ask";
 	const safeCommands = new Set([
@@ -229,7 +235,7 @@ function toolError(message: string) {
 	return { output: [{ type: "text" as const, text: message }], isError: true };
 }
 
-function looksLikeSecret(input: string): boolean {
+export function looksLikeSecret(input: string): boolean {
 	return /\b(?:password|passwd|api[_ -]?key|access[_ -]?token|client[_ -]?secret|credential)\b\s*[:=]/iu.test(input)
 		|| /\bBearer\s+[A-Za-z0-9._~+/-]+=*/iu.test(input)
 		|| /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/u.test(input);
@@ -241,9 +247,10 @@ async function approvedOnce(
 	api: ToolExecutionApi,
 	context: Context,
 ): Promise<boolean> {
-	const previousDecision = await api.memo("pc_approval", context);
+	const memoKey = `pc_approval:${api.callId}`;
+	const previousDecision = await api.memo(memoKey, context);
 	if (previousDecision === true) return true;
 	const approved = await broker.requestApproval(request, context.abortSignal);
-	if (approved) await api.memo("pc_approval", true, context);
+	if (approved) await api.memo(memoKey, true, context);
 	return approved;
 }

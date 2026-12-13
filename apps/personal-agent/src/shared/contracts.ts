@@ -12,7 +12,7 @@ export type TaskSource = {
 export type ExecutionStep = {
 	readonly id: string;
 	readonly summary: string;
-	readonly state: "running" | "waiting_approval" | "waiting_pc" | "completed" | "failed";
+	readonly state: "running" | "waiting_approval" | "waiting_clarification" | "waiting_pc" | "blocked" | "completed" | "failed";
 	readonly updatedAt: string;
 };
 
@@ -43,7 +43,13 @@ export type RuntimeConfiguration = {
 	readonly modelCredentialConfigured: boolean;
 	readonly searchEndpoint: string;
 	readonly searchCredentialConfigured: boolean;
+	readonly permissionMode: ExecutionPermissionMode;
+	readonly permissionClassifierModelId: string;
+	readonly permissionClassifierModelEndpoint: string;
+	readonly permissionClassifierCredentialConfigured: boolean;
 };
+
+export type ExecutionPermissionMode = "auto" | "approval";
 
 export type CreateTaskRequest = {
 	readonly requestId: string;

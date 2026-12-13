@@ -10,6 +10,10 @@ export type RuntimeEnvironmentUpdate = {
 	readonly modelApiKey?: string;
 	readonly searchEndpoint?: string;
 	readonly searchToken?: string;
+	readonly permissionMode?: "auto" | "approval";
+	readonly permissionModelId?: string;
+	readonly permissionModelEndpoint?: string;
+	readonly permissionModelApiKey?: string;
 };
 
 const pendingWrites = new Map<string, Promise<void>>();
@@ -42,6 +46,10 @@ async function persistRuntimeEnvironmentSettings(target: string, update: Runtime
 	if (update.modelApiKey !== undefined) setEnvironmentValue(lines, "AGENT_MODEL_API_KEY", update.modelApiKey);
 	if (update.searchEndpoint !== undefined) setEnvironmentValue(lines, "AGENT_SEARCH_MCP_URL", update.searchEndpoint);
 	if (update.searchToken !== undefined) setEnvironmentValue(lines, "AGENT_SEARCH_MCP_TOKEN", update.searchToken);
+	if (update.permissionMode !== undefined) setEnvironmentValue(lines, "AGENT_PERMISSION_MODE", update.permissionMode);
+	if (update.permissionModelId !== undefined) setEnvironmentValue(lines, "AGENT_PERMISSION_MODEL_ID", update.permissionModelId);
+	if (update.permissionModelEndpoint !== undefined) setEnvironmentValue(lines, "AGENT_PERMISSION_MODEL_ENDPOINT", update.permissionModelEndpoint);
+	if (update.permissionModelApiKey !== undefined) setEnvironmentValue(lines, "AGENT_PERMISSION_MODEL_API_KEY", update.permissionModelApiKey);
 	const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
 	try {
 		await writeFile(temporary, `${lines.join(lineEnding)}${lineEnding}`, { encoding: "utf8", flag: "wx", mode: 0o600 });

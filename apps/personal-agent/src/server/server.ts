@@ -213,7 +213,83 @@ async function handleRequest(
 				? writeJson(response, 409, { error: "The command changed after it was shown for approval." })
 				: writeJson(response, 404, { error: "Approval request is no longer pending." });
 	}
+	if (request.method === "GET" && url.pathname === "/api/clarifications")
+		return writeJson(response, 200, tasks.listPendingClarifications().map(({ conversationId, requestId, callId, question, createdAt }) => ({
+			conversationId,
+			requestId,
+			callId,
+			question,
+			createdAt,
+		})));
+	const clarificationPath = /^\/api\/clarifications\/([^/]+)$/u.exec(url.pathname);
+	if (request.method === "POST" && clarificationPath) {
+		let callId: string;
+		try {
+			callId = decodeURIComponent(clarificationPath[1]!);
+		} catch {
+			return writeJson(response, 400, { error: "Invalid clarification id." });
+		}
+		let input: unknown;
+		try {
+			input = await readRequest(request);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (!isClarificationReply(input)) return writeJson(response, 400, { error: "Provide the conversation id and your reply." });
+		const result = await tasks.replyToClarification(input.conversationId, callId, input.reply.trim());
+		return result === "accepted"
+			? writeJson(response, 202, { accepted: true })
+			: result === "duplicate"
+				? writeJson(response, 200, { accepted: true, duplicate: true })
+				: result === "closed"
+					? writeJson(response, 409, { error: "This clarification is no longer waiting for a reply." })
+					: writeJson(response, 404, { error: "Clarification request was not found." });
+	}
 	if (request.method === "GET" && url.pathname === "/api/config") return writeJson(response, 200, modelRuntime.configuration);
+	if (request.method === "PUT" && url.pathname === "/api/permission-mode") {
+		let input: unknown;
+		try {
+			input = await readRequest(request);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (!isPermissionModeUpdate(input)) return writeJson(response, 400, { error: "Choose auto or approval mode." });
+		try {
+			await writeRuntimeEnvironmentSettings(modelEnvironmentFile, { permissionMode: input.permissionMode });
+			return writeJson(response, 200, { saved: true, permissionMode: modelRuntime.updatePermissionMode(input.permissionMode).permissionMode });
+		} catch {
+			return writeJson(response, 500, { error: "Could not save the permission mode." });
+		}
+	}
+	if (request.method === "PUT" && url.pathname === "/api/permission-model-settings") {
+		let input: unknown;
+		try {
+			input = await readRequest(request);
+		} catch (error) {
+			return writeJson(response, 400, { error: errorText(error) });
+		}
+		if (!isModelSettingsUpdate(input)) return writeJson(response, 400, { error: "Provide a classifier model ID, HTTP(S) service address, and a valid API key update." });
+		const problem = validateModelSettingsUpdate(input);
+		if (problem) return writeJson(response, 400, { error: problem });
+		try {
+			await writeRuntimeEnvironmentSettings(modelEnvironmentFile, {
+				permissionModelId: input.modelId.trim(),
+				permissionModelEndpoint: input.endpoint.trim(),
+				...(input.apiKey?.trim() ? { permissionModelApiKey: input.apiKey.trim() } : {}),
+			});
+			const nextConfiguration = modelRuntime.updatePermissionClassifierSettings(input.modelId.trim(), input.endpoint.trim(), input.apiKey?.trim() || undefined);
+			return writeJson(response, 200, {
+				saved: true,
+				restartRequired: false,
+				appliedImmediately: true,
+				permissionClassifierModelId: nextConfiguration.permissionClassifierModelId,
+				permissionClassifierModelEndpoint: nextConfiguration.permissionClassifierModelEndpoint,
+				permissionClassifierCredentialConfigured: nextConfiguration.permissionClassifierCredentialConfigured,
+			});
+		} catch {
+			return writeJson(response, 500, { error: "Could not save the permission classifier model settings." });
+		}
+	}
 	if (request.method === "PUT" && url.pathname === "/api/model-settings") {
 		let input: unknown;
 		try {
@@ -691,6 +767,11 @@ async function handleRequest(
 	return writeJson(response, 405, { error: "Method not allowed." });
 }
 
+function isPermissionModeUpdate(value: unknown): value is { readonly permissionMode: "auto" | "approval" } {
+	return value !== null && typeof value === "object" && !Array.isArray(value)
+		&& "permissionMode" in value && (value.permissionMode === "auto" || value.permissionMode === "approval");
+}
+
 function authorizedCompanion(request: IncomingMessage, token: string): boolean {
 	const header = request.headers.authorization;
 	if (typeof header !== "string" || !header.startsWith("Bearer ")) return false;
@@ -723,6 +804,13 @@ function isApprovalDecision(value: unknown): value is { readonly command: string
 		"command" in value && typeof value.command === "string" &&
 		"approved" in value && typeof value.approved === "boolean"
 	);
+}
+
+function isClarificationReply(value: unknown): value is { readonly conversationId: string; readonly reply: string } {
+	return value !== null && typeof value === "object" && !Array.isArray(value) &&
+		"conversationId" in value && typeof value.conversationId === "string" && value.conversationId.length > 0 && value.conversationId.length <= 200 &&
+		"reply" in value && typeof value.reply === "string" && value.reply.trim().length > 0 && value.reply.length <= 4_000 &&
+		!/[\0]/u.test(value.reply);
 }
 
 function isLocalCapabilityPackageImport(value: unknown): value is { readonly archiveBase64: string } {

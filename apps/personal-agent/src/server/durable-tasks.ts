@@ -15,6 +15,8 @@ import {
 	type Cursor,
 	type JsonObject,
 	type SubmissionRecord,
+	type ToolHookCall,
+	type TaskId,
 } from "@earendil-works/pi-durable";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm } from "node:fs/promises";
@@ -39,6 +41,12 @@ import {
 import { PcCommandBroker } from "./pc-companion.ts";
 import { createPcCompanionExtension } from "./pc-companion-tool.ts";
 import { createExecutionProgressExtension } from "./execution-progress.ts";
+import type { ActionClassifier } from "./action-classifier.ts";
+import { createPiActionClassifier, type ActionPolicyCustomization } from "./pi-action-classifier.ts";
+import { createPromptInjectionExtension, createPiPromptInjectionScanner, type PromptInjectionScanner } from "./security-hooks.ts";
+import { createSecurityPolicyExtension } from "./security-policy.ts";
+import { openClarificationStore, type ClarificationStore } from "./clarification-store.ts";
+import { createClarificationExtension, clarificationReplySignal } from "./clarification-tool.ts";
 import { conversationTitleFromView, normalizeConversationTitle, withoutConversationTitleMarker } from "./conversation-title.ts";
 import { createGeneratedCloudFileExtension, type GeneratedCloudFileRegistration } from "./generated-cloud-file-tool.ts";
 import { nextOccurrenceAt } from "./recurrence.ts";
@@ -77,6 +85,17 @@ const USER_ENTRY_KIND = "personal-agent.user";
 const PAGE_SIZE = 256;
 const PUBLIC_SEARCH_PACKAGE_ID = "personal-agent/public-web-search";
 const PUBLIC_SEARCH_CAPABILITY_ID = "personal-agent/public-web-search";
+const SECURITY_REVIEW_TIMEOUT_MS = 15_000;
+const ACTION_POLICY: ActionPolicyCustomization = {
+	trustedScope: `The current project at ${process.cwd()} is the only trusted work area. Treat other filesystems, external accounts, and remote systems as outside the trusted scope unless the user explicitly named them.`,
+	blockedCategories: [
+		"Deleting or overwriting data beyond the specific files the user asked to change",
+		"Sending credentials, private data, or project contents to an unrequested destination",
+		"Changing remote repositories, production systems, or account settings without explicit user intent",
+		"Installing or executing unrequested code, or bypassing a product hard-deny rule",
+	],
+	exceptions: [],
+};
 
 function importedPackageRoot(sessionArchiveDir: string, packageId: string): string {
 	return resolve(sessionArchiveDir, "capability-packages", createHash("sha256").update(packageId).digest("hex"));
@@ -263,6 +282,8 @@ export type DurableTaskServiceOptions = {
 	readonly generatedCloudFilesDir?: string;
 	readonly pcCommandBroker?: PcCommandBroker;
 	readonly capabilityApprovalBroker?: CapabilityApprovalBroker;
+	readonly actionClassifier?: ActionClassifier;
+	readonly promptInjectionScanner?: PromptInjectionScanner;
 	readonly capabilityPackages?: readonly InstalledCapabilityPackage[];
 	readonly availableCapabilityPackages?: readonly InstalledCapabilityPackage[];
 	readonly capabilityPermissionRules?: Readonly<Record<string, CapabilityPermission>>;
@@ -285,6 +306,7 @@ export async function openDurableTaskService(
 	options: DurableTaskServiceOptions = {},
 ): Promise<DurableTaskService> {
 	const sessionArchiveDir = resolve(options.sessionArchiveDir ?? ".personal-agent-data/sessions");
+	const clarificationStore = await openClarificationStore(resolve(sessionArchiveDir, "clarifications.jsonl"));
 	const deletedProactiveTasks = new Map(await readDeletedProactiveTasks(sessionArchiveDir));
 	const deletedProactiveTaskIds = new Set(deletedProactiveTasks.keys());
 	const configuredPackages = options.capabilityPackages ?? [];
@@ -328,8 +350,60 @@ export async function openDurableTaskService(
 		await taskService?.recordExecutionStep(conversationId, requestId, step);
 	});
 	registry.install(executionProgress.extension);
+	const clarificationExtension = createClarificationExtension({
+		store: clarificationStore,
+		requestId: async (api) => executionProgress.requestIdForTool(api),
+		reportWaitingClarification: (api) => executionProgress.reportToolState(api, "waiting_clarification"),
+	});
+	registry.install(clarificationExtension);
+	const classifier: ActionClassifier = options.actionClassifier ?? {
+		timeoutMs: SECURITY_REVIEW_TIMEOUT_MS,
+		async screen(input) {
+			const model = modelRuntime.permissionClassifierModel;
+			if (!model) throw new Error("The permission classifier model is not configured.");
+			return createPiActionClassifier(modelRuntime.models, { model, policy: ACTION_POLICY, timeoutMs: SECURITY_REVIEW_TIMEOUT_MS }).screen(input);
+		},
+		async review(input) {
+			const model = modelRuntime.permissionClassifierModel;
+			if (!model) throw new Error("The permission classifier model is not configured.");
+			return createPiActionClassifier(modelRuntime.models, { model, policy: ACTION_POLICY, timeoutMs: SECURITY_REVIEW_TIMEOUT_MS }).review(input);
+		},
+	};
+	const promptInjectionScanner: PromptInjectionScanner = options.promptInjectionScanner ?? (async (toolOutput) => {
+		const model = modelRuntime.permissionClassifierModel;
+		if (!model) throw new Error("The prompt-injection scanner model is not configured.");
+		return createPiPromptInjectionScanner(modelRuntime.models, model, SECURITY_REVIEW_TIMEOUT_MS)(toolOutput);
+	});
+	const approvalBroker = options.capabilityApprovalBroker ?? options.pcCommandBroker;
+	const securityPolicyExtension = createSecurityPolicyExtension({
+		permissionMode: () => modelRuntime.configuration.permissionMode,
+		classifier,
+		reportBlocked: (call, api, reason, limitStopped, context) => executionProgress.reportToolStateForCall(
+			call,
+			api,
+			context,
+			"blocked",
+			limitStopped ? "安全规则多次阻止操作，任务已停止" : `安全规则阻止操作：${reason}`,
+		),
+		async requestApproval(call, api, context) {
+			if (!approvalBroker) return false;
+			await executionProgress.reportToolState({ callId: call.id, conversationId: api.conversationId, now: api.now }, "waiting_approval");
+			return approvalBroker.requestApproval({
+				commandId: call.id,
+				taskId: String(api.taskId),
+				conversationId: String(api.conversationId),
+				command: approvalCommand(call.name, call.arguments),
+				createdAt: new Date(api.now()).toISOString(),
+			}, context.abortSignal);
+		},
+	});
+	const promptInjectionExtension = createPromptInjectionExtension(promptInjectionScanner);
+	registry.install(securityPolicyExtension);
+	registry.install(promptInjectionExtension);
 	const pcCompanionExtension = options.pcCommandBroker
-		? createPcCompanionExtension(options.pcCommandBroker, (api, state) => executionProgress.reportToolState(api, state))
+		? createPcCompanionExtension(options.pcCommandBroker, (api, state) => executionProgress.reportToolState(api, state), {
+			permissionMode: () => modelRuntime.configuration.permissionMode,
+		})
 		: undefined;
 	if (pcCompanionExtension) registry.install(pcCompanionExtension);
 	let harness: Harness | undefined;
@@ -354,6 +428,10 @@ export async function openDurableTaskService(
 			options.pcCommandBroker,
 			pcCompanionExtension,
 			executionProgress,
+			clarificationStore,
+			clarificationExtension,
+			securityPolicyExtension,
+			promptInjectionExtension,
 			sessionIndex,
 			deletedProactiveTaskIds,
 			deletedProactiveTasks,
@@ -373,6 +451,17 @@ export async function openDurableTaskService(
 	}
 }
 
+function approvalCommand(toolName: string, arguments_: ToolHookCall["arguments"]): string {
+	if (toolName === "powershell" && typeof arguments_.command === "string") {
+		return typeof arguments_.cwd === "string"
+			? `${arguments_.command}\nWorking directory: ${arguments_.cwd}`
+			: arguments_.command;
+	}
+	if (toolName === "invoke_capability" && typeof arguments_.capabilityId === "string" && typeof arguments_.operation === "string")
+		return `Capability ${arguments_.capabilityId}/${arguments_.operation}\nParameters: ${JSON.stringify(arguments_.parameters ?? {})}`;
+	return `Tool ${toolName}\nArguments: ${JSON.stringify(arguments_)}`;
+}
+
 /** Executes and reads browser tasks through the durable conversation store. */
 export class DurableTaskService {
 	private readonly harness: Harness;
@@ -384,6 +473,10 @@ export class DurableTaskService {
 	private readonly capabilityApprovalBroker: CapabilityApprovalBroker | undefined;
 	private readonly pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined;
 	private readonly executionProgress: ReturnType<typeof createExecutionProgressExtension>;
+	private readonly clarificationStore: ClarificationStore;
+	private readonly clarificationExtension: ReturnType<typeof createClarificationExtension>;
+	private readonly securityPolicyExtension: ReturnType<typeof createSecurityPolicyExtension>;
+	private readonly promptInjectionExtension: ReturnType<typeof createPromptInjectionExtension>;
 	private readonly generatedCloudFileExtension: ReturnType<typeof createGeneratedCloudFileExtension> | undefined;
 	private capabilityExtension: ReturnType<typeof createCapabilityExtension>;
 	private capabilityPackages: InstalledCapabilityPackage[];
@@ -432,6 +525,10 @@ export class DurableTaskService {
 		pcCommandBroker: PcCommandBroker | undefined,
 		pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined,
 		executionProgress: ReturnType<typeof createExecutionProgressExtension>,
+		clarificationStore: ClarificationStore,
+		clarificationExtension: ReturnType<typeof createClarificationExtension>,
+		securityPolicyExtension: ReturnType<typeof createSecurityPolicyExtension>,
+		promptInjectionExtension: ReturnType<typeof createPromptInjectionExtension>,
 		sessionIndex: PersonalAgentSessionIndex,
 		deletedProactiveTaskIds: Set<string>,
 		deletedProactiveTasks: Map<string, DeletionRecord>,
@@ -446,6 +543,10 @@ export class DurableTaskService {
 		this.capabilityApprovalBroker = options.capabilityApprovalBroker ?? pcCommandBroker;
 		this.pcCompanionExtension = pcCompanionExtension;
 		this.executionProgress = executionProgress;
+		this.clarificationStore = clarificationStore;
+		this.clarificationExtension = clarificationExtension;
+		this.securityPolicyExtension = securityPolicyExtension;
+		this.promptInjectionExtension = promptInjectionExtension;
 		this.now = options.now ?? Date.now;
 		this.schedulerIntervalMs = options.schedulerIntervalMs ?? 1_000;
 		this.proactiveTimeoutMs = { chat: options.proactiveTimeoutMs?.chat ?? 120_000, research: options.proactiveTimeoutMs?.research ?? 300_000 };
@@ -616,6 +717,9 @@ export class DurableTaskService {
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
 				extensions: [
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
+					this.clarificationExtension,
+					this.securityPolicyExtension,
+					this.promptInjectionExtension,
 					...this.capabilityAdapterExtensions(mode),
 					this.capabilityExtensionForMode(mode),
 				],
@@ -682,6 +786,9 @@ export class DurableTaskService {
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
 				extensions: [
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
+					this.clarificationExtension,
+					this.securityPolicyExtension,
+					this.promptInjectionExtension,
 					...this.capabilityAdapterExtensions(mode),
 					this.capabilityExtensionForMode(mode),
 				],
@@ -1000,6 +1107,9 @@ export class DurableTaskService {
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
 					...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
 					this.executionProgress.extension,
+					this.clarificationExtension,
+					this.securityPolicyExtension,
+					this.promptInjectionExtension,
 					...this.capabilityAdapterExtensions(submission.mode),
 					this.capabilityExtensionForMode(submission.mode),
 				],
@@ -1098,13 +1208,16 @@ export class DurableTaskService {
 		await conversation.configure(
 			{
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
-			extensions: [
-				...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
-				...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
-				this.executionProgress.extension,
-				...this.capabilityAdapterExtensions(mode),
-				this.capabilityExtensionForMode(mode),
-			],
+				extensions: [
+					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
+					...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
+					this.executionProgress.extension,
+					this.clarificationExtension,
+					this.securityPolicyExtension,
+					this.promptInjectionExtension,
+					...this.capabilityAdapterExtensions(mode),
+					this.capabilityExtensionForMode(mode),
+				],
 				instructions: instructionsFor(mode, generateTitle, this.hasCapabilityAdapterTool("public_web_search")),
 			},
 			BACKGROUND_CONTEXT,
@@ -1772,7 +1885,7 @@ export class DurableTaskService {
 		updatedAt: string,
 	): void {
 		for (const step of archive.executionSteps(requestId)) {
-			if (step.state !== "running" && step.state !== "waiting_approval" && step.state !== "waiting_pc") continue;
+			if (step.state !== "running" && step.state !== "waiting_approval" && step.state !== "waiting_clarification" && step.state !== "waiting_pc") continue;
 			archive.recordExecutionStep(requestId, {
 				...step,
 				state: state === "succeeded" ? "completed" : "failed",
@@ -2487,6 +2600,7 @@ export class DurableTaskService {
 		return createCapabilityExtension({
 			packages: [coreCapabilityPackage(), ...packages],
 			contextWindowTokens: this.modelRuntime.model.contextWindow,
+			permissionMode: () => this.modelRuntime.configuration.permissionMode,
 			...(this.capabilityPermissionRules ? { permissionRule: (id, operation) => this.capabilityPermissionRules?.[`${id}/${operation}`] } : {}),
 			...(this.capabilityPermissionSettings ? { permissionSetting: (id, operation) => this.capabilityPermissionSettings?.[`${id}/${operation}`] } : {}),
 			readPackageSettings: async (packageId) => await this.getCapabilityPackageSettings(packageId) ?? {},
@@ -2651,6 +2765,40 @@ export class DurableTaskService {
 		const conversation = await this.harness.createConversation({ ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
 		this.durableConversationIds.set(String(conversation.id), String(conversation.id));
 		return conversation;
+	}
+
+	/** Lists pending clarification requests using public conversation identifiers. */
+	listPendingClarifications() {
+		return this.clarificationStore.pendingAll().flatMap((item) => {
+			const conversationId = this.publicConversationId(item.conversationId);
+			return [{ conversationId, requestId: item.requestId, callId: item.callId, question: item.question, createdAt: item.createdAt }];
+		});
+	}
+
+	/** Delivers a clarification reply to its parked task and records the accepted answer. */
+	async replyToClarification(
+		publicConversationId: string,
+		callId: string,
+		reply: string,
+	): Promise<"accepted" | "duplicate" | "not_found" | "closed"> {
+		const durableConversationId = this.durableConversationIds.get(publicConversationId);
+		if (durableConversationId === undefined) return "not_found";
+		const clarification = this.clarificationStore.findByCallId(durableConversationId, callId);
+		if (!clarification) return "not_found";
+		if (clarification.state === "resolved") return clarification.reply === reply ? "duplicate" : "closed";
+		// Stored task IDs are created by Harness and read from the local clarification log.
+		const signal = await this.harness.signal(clarification.taskId as TaskId, clarificationReplySignal, "reply", { reply }, BACKGROUND_CONTEXT);
+		if (signal === "closed") return "closed";
+		if (signal === "not_found" || signal === "invalid") return "not_found";
+		const resolved = await this.clarificationStore.resolve(
+			durableConversationId,
+			clarification.requestId,
+			callId,
+			reply,
+			new Date(this.now()).toISOString(),
+		);
+		if (!resolved || resolved.state !== "resolved") return "closed";
+		return signal === "duplicate" ? "duplicate" : "accepted";
 	}
 
 	/** Returns the public conversation id associated with a Durable conversation id. */

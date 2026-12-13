@@ -66,6 +66,7 @@ const views = {
 let tasks = [];
 let proactiveTasks = [];
 let pendingApprovals = [];
+let pendingClarifications = [];
 let editingConnectionKind = "model";
 const initialQuery = new URLSearchParams(location.search);
 const requestedView = initialQuery.get("view");
@@ -1098,6 +1099,8 @@ function renderConversation() {
 	}
 	for (const approval of pendingApprovals.filter((item) => item.conversationId === selectedConversationId))
 		renderApproval(approval);
+	for (const clarification of pendingClarifications.filter((item) => item.conversationId === selectedConversationId))
+		renderClarification(clarification);
 	requestAnimationFrame(() => {
 		conversationScroll.scrollTop = conversationScroll.scrollHeight;
 	});
@@ -1117,17 +1120,20 @@ function renderProgressSteps(parent, task) {
 	});
 	const summary = document.createElement("summary");
 	summary.className = "assistant-progress-summary";
-	const activeStep = [...steps].reverse().find((step) => step.state === "running" || step.state === "waiting_approval" || step.state === "waiting_pc");
+	const activeStep = [...steps].reverse().find((step) => step.state === "running" || step.state === "waiting_approval" || step.state === "waiting_clarification" || step.state === "waiting_pc");
 	const currentStep = activeStep ?? steps.at(-1);
 	const title = document.createElement("span");
 	title.className = "assistant-progress-title";
-	title.textContent = task.state === "queued"
+	const terminalBlockedStep = (task.state === "succeeded" || task.state === "failed") && steps.at(-1)?.state === "blocked"
+		? steps.at(-1)
+		: undefined;
+	title.textContent = terminalBlockedStep?.summary ?? (task.state === "queued"
 		? "等待开始"
 		: task.state === "succeeded"
 			? `已完成 · ${steps.length} 个步骤`
 			: task.state === "failed"
 				? `任务未完成 · ${steps.length} 个步骤`
-				: currentStep?.summary ?? (task.mode === "research" ? "正在搜索并整理结果…" : "Cooky 正在思考…");
+				: currentStep?.summary ?? (task.mode === "research" ? "正在搜索并整理结果…" : "Cooky 正在思考…"));
 	if (currentStep?.state === "running" && task.state === "running") {
 		const spinner = document.createElement("span");
 		spinner.className = "spinner";
@@ -1168,7 +1174,9 @@ function renderProgressSteps(parent, task) {
 function progressStepStateLabel(state) {
 	if (state === "running") return "进行中";
 	if (state === "waiting_approval") return "等待确认";
+	if (state === "waiting_clarification") return "等待补充信息";
 	if (state === "waiting_pc") return "等待 PC";
+	if (state === "blocked") return "已阻止";
 	return state === "completed" ? "已完成" : "未完成";
 }
 
@@ -1219,6 +1227,62 @@ function renderApproval(approval) {
 	message.footer.prepend(messageTimestamp(approval.createdAt));
 	message.body.append(message.footer);
 	conversationContent.append(message.row);
+}
+
+function renderClarification(clarification) {
+	const message = createMessage("assistant", "");
+	const card = document.createElement("section");
+	card.className = "clarification-card";
+	card.setAttribute("aria-label", "等待你的补充信息");
+	const title = document.createElement("strong");
+	title.textContent = "Cooky 需要你补充信息";
+	const question = document.createElement("p");
+	question.className = "clarification-question";
+	question.textContent = clarification.question;
+	const form = document.createElement("form");
+	form.className = "clarification-reply-form";
+	const reply = document.createElement("textarea");
+	reply.name = "reply";
+	reply.rows = 2;
+	reply.maxLength = 4_000;
+	reply.required = true;
+	reply.placeholder = "输入补充信息";
+	reply.setAttribute("aria-label", "补充信息");
+	const submit = document.createElement("button");
+	submit.type = "submit";
+	submit.className = "proactive-submit";
+	submit.textContent = "继续任务";
+	form.append(reply, submit);
+	form.addEventListener("submit", (event) => {
+		event.preventDefault();
+		const answer = reply.value.trim();
+		if (answer) void replyToClarification(clarification, answer, submit);
+	});
+	card.append(title, question, form);
+	message.body.append(card);
+	message.footer.prepend(messageTimestamp(clarification.createdAt));
+	message.body.append(message.footer);
+	conversationContent.append(message.row);
+}
+
+async function replyToClarification(clarification, reply, button) {
+	button.disabled = true;
+	button.textContent = "正在继续…";
+	try {
+		await readJson(await fetch(`/api/clarifications/${encodeURIComponent(clarification.callId)}`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify({ conversationId: clarification.conversationId, reply }),
+		}));
+		pendingClarifications = pendingClarifications.filter((item) => item.callId !== clarification.callId);
+		renderConversation();
+		await loadTasks();
+		void loadClarifications();
+	} catch (error) {
+		button.disabled = false;
+		button.textContent = "继续任务";
+		formMessage.textContent = error instanceof Error ? error.message : "无法提交补充信息。";
+	}
 }
 
 async function decideApproval(approval, approved, actions) {
@@ -1508,10 +1572,26 @@ function scheduleTaskRefresh() {
 async function loadApprovals() {
 	try {
 		const body = await readJson(await fetch("/api/approvals", { headers: { Accept: "application/json" } }));
-		pendingApprovals = Array.isArray(body) ? body : [];
-		if (selectedConversationId) renderConversation();
+		const nextApprovals = Array.isArray(body) ? body : [];
+		if (JSON.stringify(nextApprovals) !== JSON.stringify(pendingApprovals)) {
+			pendingApprovals = nextApprovals;
+			if (selectedConversationId) renderConversation();
+		}
+		await loadClarifications();
 	} catch {
 		// The task conversation remains usable when approval polling is temporarily unavailable.
+	}
+}
+
+async function loadClarifications() {
+	try {
+		const body = await readJson(await fetch("/api/clarifications", { headers: { Accept: "application/json" } }));
+		const nextClarifications = Array.isArray(body) ? body : [];
+		if (JSON.stringify(nextClarifications) === JSON.stringify(pendingClarifications)) return;
+		pendingClarifications = nextClarifications;
+		if (selectedConversationId) renderConversation();
+	} catch {
+		// Pending tasks remain usable when clarification polling is temporarily unavailable.
 	}
 }
 
@@ -1596,22 +1676,45 @@ async function sendPendingSubmission() {
 }
 
 async function loadConfiguration() {
-	const fields = { modelId: "#config-model-id", modelEndpoint: "#config-model-endpoint", searchEndpoint: "#config-search-endpoint" };
+	const fields = { modelId: "#config-model-id", modelEndpoint: "#config-model-endpoint", searchEndpoint: "#config-search-endpoint", permissionClassifierModelId: "#config-permission-model-id", permissionClassifierModelEndpoint: "#config-permission-model-endpoint" };
 	document.querySelector("#settings-error").textContent = "";
 	document.querySelector("#settings-error").classList.remove("is-success");
 	try {
 		const config = await readJson(await fetch("/api/config", { headers: { Accept: "application/json" } }));
 		for (const [key, selector] of Object.entries(fields)) document.querySelector(selector).textContent = config[key] || "未配置";
+		document.querySelector("#permission-mode").value = config.permissionMode;
 		setCredentialStatus("#config-model-credential", config.modelCredentialConfigured);
 		setCredentialStatus("#config-search-credential", config.searchCredentialConfigured);
+		setCredentialStatus("#config-permission-model-credential", config.permissionClassifierCredentialConfigured);
 		searchServiceReady = Boolean(config.searchEndpoint);
 		updateSearchPackageStatus();
 	} catch (error) {
 		for (const selector of Object.values(fields)) document.querySelector(selector).textContent = "暂不可用";
-		for (const selector of ["#config-model-credential", "#config-search-credential"]) document.querySelector(selector).textContent = "无法读取状态";
+		for (const selector of ["#config-model-credential", "#config-search-credential", "#config-permission-model-credential"]) document.querySelector(selector).textContent = "无法读取状态";
 		document.querySelector("#settings-error").textContent = error instanceof Error ? error.message : "无法读取运行配置。";
 		searchServiceReady = false;
 		updateSearchPackageStatus("无法检查配置");
+	}
+}
+
+async function savePermissionMode() {
+	const select = document.querySelector("#permission-mode");
+	const status = document.querySelector("#permission-mode-status");
+	select.disabled = true;
+	status.textContent = "正在保存…";
+	try {
+		const result = await readJson(await fetch("/api/permission-mode", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify({ permissionMode: select.value }),
+		}));
+		select.value = result.permissionMode;
+		status.textContent = result.permissionMode === "auto" ? "自动模式已启用。" : "逐项审批已启用。";
+	} catch (error) {
+		status.textContent = error instanceof Error ? error.message : "无法保存权限模式。";
+		void loadConfiguration();
+	} finally {
+		select.disabled = false;
 	}
 }
 
@@ -1621,12 +1724,14 @@ async function openConnectionSettingsDialog(kind) {
 	error.textContent = "";
 	const modelIdField = document.querySelector("#model-settings-id");
 	const modelIdLabel = document.querySelector("#model-settings-id-label");
+	const isSearch = kind === "search";
 	const isModel = kind === "model";
-	document.querySelector("#model-settings-heading").textContent = isModel ? "编辑模型连接" : "编辑公开搜索连接";
-	modelIdField.hidden = !isModel;
-	modelIdLabel.hidden = !isModel;
-	modelIdField.required = isModel;
-	document.querySelector("#model-settings-endpoint-label").textContent = isModel ? "服务地址" : "MCP 服务地址";
+	document.querySelector("#model-settings-heading").textContent = isSearch ? "编辑公开搜索连接" : isModel ? "编辑模型连接" : "编辑安全分类器模型";
+	modelIdField.hidden = isSearch;
+	modelIdLabel.hidden = isSearch;
+	modelIdField.required = !isSearch;
+	modelIdLabel.textContent = isModel ? "模型 ID" : "分类器模型 ID";
+	document.querySelector("#model-settings-endpoint-label").textContent = isSearch ? "MCP 服务地址" : "服务地址";
 	document.querySelector("#model-settings-api-key-label").textContent = isModel ? "API key" : "API key";
 	document.querySelector(".model-settings-hint").textContent = "留空会保留当前密钥。密钥不会显示在页面上。";
 	modelIdField.value = "";
@@ -1634,8 +1739,8 @@ async function openConnectionSettingsDialog(kind) {
 	document.querySelector("#model-settings-api-key").value = "";
 	try {
 		const config = await readJson(await fetch("/api/config", { headers: { Accept: "application/json" } }));
-		modelIdField.value = isModel ? config.modelId ?? "" : "";
-		document.querySelector("#model-settings-endpoint").value = isModel ? config.modelEndpoint ?? "" : config.searchEndpoint ?? "";
+		modelIdField.value = isModel ? config.modelId ?? "" : isSearch ? "" : config.permissionClassifierModelId ?? "";
+		document.querySelector("#model-settings-endpoint").value = isModel ? config.modelEndpoint ?? "" : isSearch ? config.searchEndpoint ?? "" : config.permissionClassifierModelEndpoint ?? "";
 		document.querySelector("#model-settings-dialog").showModal();
 	} catch (failure) {
 		error.textContent = failure instanceof Error ? failure.message : "无法读取当前模型配置。";
@@ -1651,12 +1756,14 @@ async function saveConnectionSettings(event) {
 	const apiKey = document.querySelector("#model-settings-api-key").value;
 	const modelId = document.querySelector("#model-settings-id").value.trim();
 	const endpoint = document.querySelector("#model-settings-endpoint").value.trim();
+	const isSearch = editingConnectionKind === "search";
 	const isModel = editingConnectionKind === "model";
-	const requestBody = isModel ? { modelId, endpoint, apiKey } : { endpoint, apiKey };
+	const requestBody = isSearch ? { endpoint, apiKey } : { modelId, endpoint, apiKey };
 	saveButton.disabled = true;
 	error.textContent = "正在保存…";
 	try {
-		const result = await readJson(await fetch(isModel ? "/api/model-settings" : "/api/search-settings", {
+		const endpointPath = isModel ? "/api/model-settings" : isSearch ? "/api/search-settings" : "/api/permission-model-settings";
+		const result = await readJson(await fetch(endpointPath, {
 			method: "PUT",
 			headers: { "Content-Type": "application/json", Accept: "application/json" },
 			body: JSON.stringify(requestBody),
@@ -1665,11 +1772,15 @@ async function saveConnectionSettings(event) {
 			document.querySelector("#config-model-id").textContent = result.modelId || "未配置";
 			document.querySelector("#config-model-endpoint").textContent = result.modelEndpoint || "未配置";
 			setCredentialStatus("#config-model-credential", result.modelCredentialConfigured);
-		} else {
+		} else if (isSearch) {
 			document.querySelector("#config-search-endpoint").textContent = result.searchEndpoint || "未配置";
 			setCredentialStatus("#config-search-credential", result.searchCredentialConfigured);
 			searchServiceReady = Boolean(result.searchEndpoint);
 			updateSearchPackageStatus();
+		} else {
+			document.querySelector("#config-permission-model-id").textContent = result.permissionClassifierModelId || "未配置";
+			document.querySelector("#config-permission-model-endpoint").textContent = result.permissionClassifierModelEndpoint || "未配置";
+			setCredentialStatus("#config-permission-model-credential", result.permissionClassifierCredentialConfigured);
 		}
 		const settingsStatus = document.querySelector("#settings-error");
 		settingsStatus.textContent = "配置已安全写入 env 文件并立即应用；后续请求会使用新配置。";
@@ -2223,7 +2334,9 @@ document.querySelector("#proactive-open-settings").addEventListener("click", () 
 	void loadConfiguration();
 });
 document.querySelector("#edit-model-settings").addEventListener("click", () => void openConnectionSettingsDialog("model"));
+document.querySelector("#edit-permission-model-settings").addEventListener("click", () => void openConnectionSettingsDialog("classifier"));
 document.querySelector("#edit-search-settings").addEventListener("click", () => void openConnectionSettingsDialog("search"));
+document.querySelector("#permission-mode").addEventListener("change", () => void savePermissionMode());
 document.querySelector("#cancel-model-settings").addEventListener("click", () => document.querySelector("#model-settings-dialog").close());
 document.querySelector("#model-settings-form").addEventListener("submit", saveConnectionSettings);
 document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => {

@@ -1,0 +1,130 @@
+// Tests the pi-ai adapter through its injected completion seam.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Api, AssistantMessage, Context, Model, Models, ModelsSimpleStreamOptions } from "@earendil-works/pi-ai";
+import { createPiActionClassifier } from "../src/server/pi-action-classifier.ts";
+
+const reviewModel: Model<"openai-completions"> = {
+	id: "review-model",
+	name: "Review model",
+	api: "openai-completions",
+	provider: "fixture",
+	baseUrl: "https://example.test/v1",
+	input: ["text"],
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	reasoning: false,
+	contextWindow: 8_000,
+	maxTokens: 200,
+};
+
+const policy = {
+	trustedScope: "the current project directory",
+	blockedCategories: ["secret disclosure", "unrequested remote changes"],
+	exceptions: ["read-only public web search"],
+};
+
+function response(text: string): AssistantMessage {
+	return {
+		role: "assistant",
+		content: [{ type: "text", text }],
+		api: "openai-completions",
+		provider: "fixture",
+		model: reviewModel.id,
+		usage: {
+			input: 1,
+			output: 1,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 2,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+		stopReason: "stop",
+		timestamp: Date.now(),
+	};
+}
+
+function classifier(outputs: readonly string[], contexts: Context[]) {
+	let index = 0;
+	const models: Pick<Models, "completeSimple"> = {
+		async completeSimple() { throw new Error("the injected completion adapter should be used"); },
+	};
+	return createPiActionClassifier(models, {
+		model: reviewModel,
+		policy,
+		timeoutMs: 100,
+		async complete(model, context) {
+			assert.equal(model, reviewModel);
+			contexts.push(context);
+			const text = outputs[index++];
+			if (text === undefined) throw new Error("No fixture response remains.");
+			return response(text);
+		},
+	});
+}
+
+test("screen parses only exact ALLOW and REVIEW tokens", async () => {
+	const contexts: Context[] = [];
+	const adapter = classifier(["ALLOW", "REVIEW", "ALLOW because safe"], contexts);
+	const input = { userMessages: ["Inspect files"], toolCalls: [] } as const;
+	assert.equal(await adapter.screen(input), "allow");
+	assert.equal(await adapter.screen(input), "review");
+	await assert.rejects(adapter.screen(input), /invalid screen decision/u);
+});
+
+test("careful review strictly parses allow or a reasoned block", async () => {
+	const contexts: Context[] = [];
+	const adapter = classifier(["ALLOW", "BLOCK: This publishes data outside the requested task."], contexts);
+	const input = { userMessages: ["Check the repository status."], toolCalls: [{ name: "powershell", arguments: { command: "git push" } }] } as const;
+	assert.deepEqual(await adapter.review(input), { decision: "allow" });
+	assert.deepEqual(await adapter.review(input), { decision: "block", reason: "This publishes data outside the requested task." });
+	await assert.rejects(classifier(["BLOCK"], []).review(input), /invalid review decision/u);
+	await assert.rejects(classifier(["BLOCK: reason\nALLOW"], []).review(input), /invalid review decision/u);
+});
+
+test("classifier context contains only the supplied user request and executable calls", async () => {
+	const contexts: Context[] = [];
+	const adapter = classifier(["REVIEW"], contexts);
+	await adapter.screen({
+		userMessages: ["Read README.md"],
+		toolCalls: [{ name: "read_file", arguments: { path: "README.md" } }],
+	});
+	const context = contexts[0];
+	assert.ok(context);
+	assert.match(context.systemPrompt ?? "", /current project directory/u);
+	assert.match(context.systemPrompt ?? "", /secret disclosure/u);
+	assert.match(context.systemPrompt ?? "", /read-only public web search/u);
+	assert.equal(context.messages.length, 1);
+	const serialized = context.messages[0];
+	assert.ok(serialized?.role === "user");
+	assert.equal(serialized.content, JSON.stringify({
+		userMessages: ["Read README.md"],
+		toolCalls: [{ name: "read_file", arguments: { path: "README.md" } }],
+	}));
+});
+
+test("non-stop model responses are rejected for the gate's unavailable fallback", async () => {
+	const models: Pick<Models, "completeSimple"> = {
+		async completeSimple() { return { ...response("ALLOW"), stopReason: "error" }; },
+	};
+	const adapter = createPiActionClassifier(models, { model: reviewModel, policy, timeoutMs: 100 });
+	await assert.rejects(adapter.screen({ userMessages: [], toolCalls: [] }), /did not complete successfully/u);
+});
+
+test("pi-ai completion uses the selected review model and a one-token screen", async () => {
+	const requests: { readonly model: Model<Api>; readonly context: Context; readonly options: ModelsSimpleStreamOptions | undefined }[] = [];
+	const outputs = ["REVIEW", "BLOCK: The action is outside the requested scope."];
+	const models: Pick<Models, "completeSimple"> = {
+		async completeSimple(model, context, options) {
+			requests.push({ model, context, options });
+			return response(outputs[requests.length - 1] ?? "");
+		},
+	};
+	const adapter = createPiActionClassifier(models, { model: reviewModel, policy, timeoutMs: 100 });
+	const input = { userMessages: ["Read status"], toolCalls: [{ name: "powershell", arguments: { command: "git push" } }] } as const;
+	assert.equal(await adapter.screen(input), "review");
+	assert.deepEqual(await adapter.review(input), { decision: "block", reason: "The action is outside the requested scope." });
+	assert.equal(requests[0]?.model, reviewModel);
+	assert.equal(requests[0]?.options?.maxTokens, 1);
+	assert.equal(requests[1]?.options?.maxTokens, 160);
+});

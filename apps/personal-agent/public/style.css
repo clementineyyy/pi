@@ -397,9 +397,19 @@ a { color: inherit; }
 .capability-install-plan { max-height: min(55vh, 460px); overflow: auto; }
 .capability-install-plan:empty { display: none; }
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; }
+.permission-mode-label { display: block; margin-top: 16px; color: #85878d; font-size: 10px; }
+.permission-mode-select { width: 100%; min-height: 40px; margin-top: 6px; padding: 8px 10px; border: 1px solid #e3e3e7; border-radius: 8px; background: #fff; color: #303136; font: inherit; font-size: 12px; }
+.permission-mode-status { min-height: 14px; margin: 8px 0 0; color: #85878d; font-size: 10px; }
 .settings-card-heading { display: flex; align-items: center; gap: 12px; }
 .settings-card-heading h2 { margin: 0; font-size: 13px; font-weight: 600; }
 .settings-card-heading p { margin: 4px 0 0; color: #85878d; font-size: 10px; line-height: 1.5; }
+.clarification-card { display: grid; gap: 11px; margin: 14px 0; padding: 16px; border: 1px solid #ead3df; border-radius: 12px; background: #fff9fc; }
+.clarification-card > strong { color: #9f3c70; font-size: 12px; }
+.clarification-question { margin: 0; color: #38383d; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.clarification-reply-form { display: grid; justify-items: end; gap: 9px; }
+.clarification-reply-form textarea { width: 100%; min-height: 62px; resize: vertical; padding: 10px; border: 1px solid #e3d8de; border-radius: 8px; background: #fff; color: var(--text); font: inherit; font-size: 12px; line-height: 1.5; }
+.clarification-reply-form textarea:focus { outline: 2px solid #c23f83; outline-offset: 1px; }
+.clarification-reply-form .proactive-submit { min-height: 36px; }
 .model-icon { background: #fff0f7; color: #c23f83; }
 .search-icon { background: #eaf6f5; color: #318277; }
 .config-list { display: grid; gap: 0; margin: 17px 0 0; }
