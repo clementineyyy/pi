@@ -47,6 +47,7 @@ import { createPromptInjectionExtension, createPiPromptInjectionScanner, type Pr
 import { createSecurityPolicyExtension } from "./security-policy.ts";
 import { openClarificationStore, type ClarificationStore } from "./clarification-store.ts";
 import { createClarificationExtension, clarificationReplySignal } from "./clarification-tool.ts";
+import { createActionClarificationGate } from "./action-clarification.ts";
 import { conversationTitleFromView, normalizeConversationTitle, withoutConversationTitleMarker } from "./conversation-title.ts";
 import { createGeneratedCloudFileExtension, type GeneratedCloudFileRegistration } from "./generated-cloud-file-tool.ts";
 import { nextOccurrenceAt } from "./recurrence.ts";
@@ -356,6 +357,11 @@ export async function openDurableTaskService(
 		reportWaitingClarification: (api) => executionProgress.reportToolState(api, "waiting_clarification"),
 	});
 	registry.install(clarificationExtension);
+	const requestActionClarification = createActionClarificationGate({
+		store: clarificationStore,
+		requestId: async (call, api) => executionProgress.requestIdForTool({ callId: call.id, conversationId: api.conversationId }),
+		reportWaiting: (call, api) => executionProgress.reportToolState({ callId: call.id, conversationId: api.conversationId, now: api.now }, "waiting_clarification"),
+	});
 	const classifier: ActionClassifier = options.actionClassifier ?? {
 		timeoutMs: SECURITY_REVIEW_TIMEOUT_MS,
 		async screen(input) {
@@ -378,6 +384,15 @@ export async function openDurableTaskService(
 	const securityPolicyExtension = createSecurityPolicyExtension({
 		permissionMode: () => modelRuntime.configuration.permissionMode,
 		classifier,
+		capabilityDenyReason(call) {
+			if (call.name !== "invoke_capability") return undefined;
+			const capabilityId = call.arguments.capabilityId;
+			const operationName = call.arguments.operation;
+			if (typeof capabilityId !== "string" || typeof operationName !== "string") return undefined;
+			return taskService?.capabilityDenyReason(capabilityId, operationName);
+		},
+		requestClarification: requestActionClarification,
+		clarificationReplies: (conversationId) => clarificationStore.resolvedActionReplies(conversationId),
 		reportBlocked: (call, api, reason, limitStopped, context) => executionProgress.reportToolStateForCall(
 			call,
 			api,
@@ -2010,6 +2025,7 @@ export class DurableTaskService {
 		try {
 			await conversation.abort(BACKGROUND_CONTEXT);
 		} finally {
+			await this.clarificationStore.cancelPending(String(conversation.id));
 			await this.pcCommandBroker?.cancelConversation(String(conversation.id));
 		}
 	}
@@ -2613,6 +2629,17 @@ export class DurableTaskService {
 		});
 	}
 
+	/** Returns a hard deny for an installed operation before classifier review. */
+	capabilityDenyReason(capabilityId: string, operationName: string): string | undefined {
+		const operation = this.capabilityPackages.flatMap((item) => item.manifest.capabilities)
+			.find((capability) => capability.id === capabilityId)?.operations
+			.find((candidate) => candidate.name === operationName);
+		const key = `${capabilityId}/${operationName}`;
+		if (operation?.permission === "deny" || this.capabilityPermissionRules?.[key] === "deny" || this.capabilityPermissionSettings?.[key] === "deny")
+			return `Operation ${key} is blocked by its effective permission.`;
+		return undefined;
+	}
+
 	private capabilityPackagesForMode(mode: TaskMode): InstalledCapabilityPackage[] {
 		return mode === "research"
 			? this.capabilityPackages
@@ -2771,20 +2798,22 @@ export class DurableTaskService {
 	listPendingClarifications() {
 		return this.clarificationStore.pendingAll().flatMap((item) => {
 			const conversationId = this.publicConversationId(item.conversationId);
-			return [{ conversationId, requestId: item.requestId, callId: item.callId, question: item.question, createdAt: item.createdAt }];
+			return [{ conversationId, requestId: item.requestId, callId: item.callId, taskId: item.taskId, question: item.question, createdAt: item.createdAt, ...(item.actionName ? { actionName: item.actionName } : {}) }];
 		});
 	}
 
 	/** Delivers a clarification reply to its parked task and records the accepted answer. */
 	async replyToClarification(
 		publicConversationId: string,
+		requestId: string,
 		callId: string,
+		taskId: number,
 		reply: string,
 	): Promise<"accepted" | "duplicate" | "not_found" | "closed"> {
 		const durableConversationId = this.durableConversationIds.get(publicConversationId);
 		if (durableConversationId === undefined) return "not_found";
-		const clarification = this.clarificationStore.findByCallId(durableConversationId, callId);
-		if (!clarification) return "not_found";
+		const clarification = this.clarificationStore.get(durableConversationId, requestId, callId);
+		if (!clarification || clarification.taskId !== taskId) return "not_found";
 		if (clarification.state === "resolved") return clarification.reply === reply ? "duplicate" : "closed";
 		// Stored task IDs are created by Harness and read from the local clarification log.
 		const signal = await this.harness.signal(clarification.taskId as TaskId, clarificationReplySignal, "reply", { reply }, BACKGROUND_CONTEXT);

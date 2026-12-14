@@ -1100,8 +1100,8 @@ function renderConversation() {
 	}
 	for (const approval of pendingApprovals.filter((item) => item.conversationId === selectedConversationId))
 		renderApproval(approval);
-	for (const clarification of pendingClarifications.filter((item) => item.conversationId === selectedConversationId))
-		renderClarification(clarification);
+	const clarification = pendingClarifications.find((item) => item.conversationId === selectedConversationId);
+	if (clarification) renderClarification(clarification);
 	requestAnimationFrame(() => {
 		conversationScroll.scrollTop = conversationScroll.scrollHeight;
 	});
@@ -1240,8 +1240,19 @@ function renderClarification(clarification) {
 	const question = document.createElement("p");
 	question.className = "clarification-question";
 	question.textContent = clarification.question;
+	if (clarification.actionName) {
+		const action = document.createElement("p");
+		action.className = "clarification-action";
+		action.textContent = `待确认操作：${clarification.actionName}`;
+		card.append(title, question, action);
+	} else {
+		card.append(title, question);
+	}
 	const form = document.createElement("form");
 	form.className = "clarification-reply-form";
+	const warning = document.createElement("p");
+	warning.className = "clarification-warning";
+	warning.textContent = "请勿在此输入密码、API 密钥、令牌或验证码。";
 	const reply = document.createElement("textarea");
 	reply.name = "reply";
 	reply.rows = 2;
@@ -1259,7 +1270,7 @@ function renderClarification(clarification) {
 		const answer = reply.value.trim();
 		if (answer) void replyToClarification(clarification, answer, submit);
 	});
-	card.append(title, question, form);
+	card.append(warning, form);
 	message.body.append(card);
 	message.footer.prepend(messageTimestamp(clarification.createdAt));
 	message.body.append(message.footer);
@@ -1273,7 +1284,7 @@ async function replyToClarification(clarification, reply, button) {
 		await readJson(await fetch(`/api/clarifications/${encodeURIComponent(clarification.callId)}`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json", Accept: "application/json" },
-			body: JSON.stringify({ conversationId: clarification.conversationId, reply }),
+			body: JSON.stringify({ conversationId: clarification.conversationId, requestId: clarification.requestId, taskId: clarification.taskId, reply }),
 		}));
 		pendingClarifications = pendingClarifications.filter((item) => item.callId !== clarification.callId);
 		renderConversation();

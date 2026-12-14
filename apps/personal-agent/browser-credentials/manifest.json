@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Personal Agent Browser Credentials",
+  "version": "0.1.0",
+  "description": "Fills saved login forms for configured HTTPS sites without sending passwords to Personal Agent.",
+  "permissions": ["storage"],
+  "content_scripts": [
+    {
+      "matches": ["https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "background": { "service_worker": "background.js" },
+  "options_page": "options.html"
+}

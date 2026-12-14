@@ -18,10 +18,10 @@ Set these values in the service's runtime secret/configuration mechanism before 
 
 - `AGENT_MODEL_ENDPOINT`: model API base URL.
 - `AGENT_MODEL_ID`: model identity supported by pi-ai.
-- `AGENT_MODEL_API_KEY`: provider credential.
+- `AGENT_MODEL_API_KEY`: provider credential for local direct mode; the Compose proxy deployment uses a non-secret placeholder.
 - `AGENT_PERMISSION_MODEL_ID`: optional separate security classifier model identity.
 - `AGENT_PERMISSION_MODEL_ENDPOINT`: optional separate classifier API base URL.
-- `AGENT_PERMISSION_MODEL_API_KEY`: optional classifier provider credential.
+- `AGENT_PERMISSION_MODEL_API_KEY`: optional classifier credential for local direct mode; the proxy deployment uses a placeholder.
 - `AGENT_SEARCH_MCP_URL`: optional MCP server endpoint that exposes public web search.
 - `AGENT_SEARCH_MCP_TOKEN`: optional MCP authorization token.
 - `AGENT_SEARCH_MCP_KEYLESS`: set to `true` to send the Tavily keyless access header.
@@ -39,8 +39,32 @@ owner-only permissions. Run one writable service instance. Tasks resume after a 
 submissions and proactive state from JSONL; an interrupted model turn restarts from its accepted request. A public search
 call may repeat if the process stops before recording its result.
 
-The settings page can update the model, classifier, and search settings in the configured env file. API keys and tokens
-are write-only in the browser; leaving the credential field blank keeps its current value. The local server writes to
+### External API credentials
+
+The Compose deployment includes an Envoy credential proxy. Create `/srv/personal-agent/credential-proxy/envoy.yaml`
+from `deploy/aliyun-ecs/envoy.example.yaml`, set its upstream hosts and real bearer values, and restrict it to the
+deployment owner (`chmod 600`). The agent container does not mount this file. Its model endpoint is
+`http://credential-proxy:10000/model/v1`; pi-ai's required API-key setting is the non-secret
+`credential-proxy-placeholder`, which Envoy overwrites with the real authorization header before forwarding. Configure
+the classifier at `/classifier/v1` in the same way. Unmatched routes fail locally; missing or incorrect service keys
+result in an upstream authentication failure.
+Only endpoints explicitly set to the proxy pass through Envoy. Public search can connect directly without a credential,
+or use `http://credential-proxy:10000/search/` for an authenticated MCP service, with no search token in the agent
+environment. Other unauthenticated requests retain their direct endpoints. Add another route and upstream cluster to the
+protected Envoy file for each service account that needs
+authentication. Keep its real key only in that file, and give the agent the corresponding internal proxy endpoint and
+non-secret placeholder if its client requires a key. Do not enter a real API key in the Personal Agent settings page
+for a proxied endpoint.
+
+Website passwords use the separate `browser-credentials` Chrome extension. Load that directory as an unpacked
+extension, open its Options page, and save an HTTPS site origin, username, and password. The extension's background
+credential service stores credentials in browser-local extension storage and sends them only to its own content script
+on an exactly matching origin. The content script fills a login form in that browser; the cloud agent never receives
+the password. Browser sync and browser profile protection remain the browser owner's responsibility.
+
+The settings page can update the model, classifier, and search settings in the configured env file. In local direct mode,
+API keys and tokens are write-only in the browser; leaving the credential field blank keeps its current value. The
+Compose proxy deployment rejects credential changes and direct model endpoints through this API. The local server writes to
 `.env` in its working directory by default. The Compose service mounts the deployment directory at
 `/run/personal-agent-config`, so the settings writer can atomically replace `.env` and Compose can read the updated
 model and classifier variables on restart. After saving model settings, recreate the service from the deployment
@@ -82,6 +106,9 @@ git clone <repository-url> /srv/personal-agent/app
 cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
 cp .env.example .env
 chmod 600 .env
+sudo mkdir -p /srv/personal-agent/credential-proxy
+sudo cp envoy.example.yaml /srv/personal-agent/credential-proxy/envoy.yaml
+sudo chmod 600 /srv/personal-agent/credential-proxy/envoy.yaml
 ```
 
 Edit `.env` with the domain, model provider, Basic Auth credentials, and a random proxy token. Generate the Basic Auth hash with

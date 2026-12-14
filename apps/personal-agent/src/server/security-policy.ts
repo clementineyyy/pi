@@ -4,7 +4,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { Message } from "@earendil-works/pi-ai";
 import { defineExtension, hook, ToolTask } from "@earendil-works/pi-durable";
-import type { Cursor, EntryRecord, HookApi, ToolHookCall } from "@earendil-works/pi-durable";
+import type { Cursor, EntryRecord, HookApi, ToolHookCall, ToolHooks } from "@earendil-works/pi-durable";
 import type { ActionClassifier, ActionReviewInput } from "./action-classifier.ts";
 import { reviewAction } from "./action-classifier.ts";
 import type { ExecutionPermissionMode } from "../shared/contracts.ts";
@@ -35,6 +35,9 @@ export type SecurityPolicyOptions = {
 	readonly permissionMode: () => ExecutionPermissionMode;
 	readonly classifier: ActionClassifier;
 	readonly requestApproval?: (call: ToolHookCall, api: HookApi, context: Context) => Promise<boolean>;
+	readonly capabilityDenyReason?: (call: ToolHookCall) => string | undefined;
+	readonly requestClarification?: (call: ToolHookCall, api: HookApi, question: string | undefined, context: Context) => Promise<Awaited<ReturnType<ToolHooks["beforeTool"]>>>;
+	readonly clarificationReplies?: (conversationId: string) => readonly string[];
 	readonly reportBlocked?: (call: ToolHookCall, api: HookApi, reason: string, limitStopped: boolean, context: Context) => Promise<void>;
 };
 
@@ -45,6 +48,9 @@ export function createSecurityPolicyExtension(options: SecurityPolicyOptions) {
 		hooks: [
 			hook(ToolTask, {
 				async beforeTool(call, api, context) {
+					// A parked call must be blocked after its reply, so the model regenerates and reclassifies the operation.
+					const priorClarification = await options.requestClarification?.(call, api, undefined, context);
+					if (priorClarification !== undefined) return priorClarification;
 					const counts = await classifierRejectionCounts(api, context);
 					if (rejectionLimitReached(counts)) {
 						await api.memo(callMemo(LIMIT_STOP_MEMO, call.id), true, context);
@@ -53,7 +59,7 @@ export function createSecurityPolicyExtension(options: SecurityPolicyOptions) {
 						return { block: refusal("The task was stopped after reaching the classifier rejection limit.") };
 					}
 					if (options.permissionMode() === "approval") return;
-					const denied = hardDenyReason(call);
+					const denied = hardDenyReason(call) ?? options.capabilityDenyReason?.(call);
 					if (denied !== undefined) {
 						await api.memo(callMemo(BLOCKED_MEMO, call.id), true, context);
 						await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), denied, context);
@@ -63,7 +69,12 @@ export function createSecurityPolicyExtension(options: SecurityPolicyOptions) {
 						await api.memo(callMemo(AUTO_REVIEWED_MEMO, call.id), true, context);
 						return;
 					}
-					const decision = await reviewAction(await reviewInput(api, call, context), options.classifier);
+					const decision = await reviewAction(await reviewInput(api, call, options.clarificationReplies, context), options.classifier);
+					if (decision.kind === "decision" && decision.decision === "clarification") {
+						return await options.requestClarification?.(call, api, decision.question, context) ?? {
+							block: "The classifier requested clarification, but the question could not be saved. Do not execute this action.",
+						};
+					}
 					if (decision.kind === "decision" && decision.decision === "block") {
 						await api.memo(callMemo(CLASSIFIER_REJECTION_MEMO, call.id), true, context);
 						await api.memo(callMemo(BLOCKED_MEMO, call.id), true, context);
@@ -181,6 +192,7 @@ function callMemo(name: string, callId: string): string {
 async function reviewInput(
 	api: HookApi,
 	call: ToolHookCall,
+	clarificationReplies: SecurityPolicyOptions["clarificationReplies"],
 	context: Context,
 ): Promise<ActionReviewInput> {
 	const userMessages: string[] = [];
@@ -192,6 +204,9 @@ async function reviewInput(
 		for (const entry of page.items) collectReviewContent(entry, userMessages, toolCalls, seenCallIds);
 		cursor = page.next;
 	} while (cursor !== undefined);
+	for (const reply of clarificationReplies?.(String(api.conversationId)) ?? []) {
+		if (!userMessages.includes(reply)) userMessages.push(reply);
+	}
 	if (!seenCallIds.has(call.id)) toolCalls.push({ name: call.name, arguments: classifierArguments(call.arguments) });
 	return { userMessages, toolCalls };
 }

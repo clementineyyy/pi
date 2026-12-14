@@ -39,6 +39,8 @@ export function createClarificationExtension(options: ClarificationToolOptions) 
 				replay: "safe",
 				executionMode: "sequential",
 				async execute({ question }, api, context) {
+					if (requestsCredential(question))
+						return toolError("Do not request credentials or verification codes through a model-visible clarification. Use the external credential service.");
 					const requestId = api.checkpoint?.requestId ?? await options.requestId(api) ?? String(api.taskId);
 					const signalKey = "reply";
 					const existing = options.store.get(String(api.conversationId), requestId, api.callId);
@@ -91,4 +93,9 @@ function clarificationResult(reply: string) {
 
 function toolError(message: string) {
 	return { output: [{ type: "text" as const, text: message }], isError: true };
+}
+
+/** Rejects questions that would ask a user to put a credential into model-visible context. */
+export function requestsCredential(question: string): boolean {
+	return /(?:password|passcode|api[_ -]?key|access[_ -]?token|client[_ -]?secret|verification code|one-time code|密码|验证码|密钥|令牌)/iu.test(question);
 }

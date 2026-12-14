@@ -94,6 +94,17 @@ test("careful review parses multiline explanations and rejects conflicting decis
 	await assert.rejects(classifier(["BLOCK: reason\nALLOW"], []).review(input), /invalid review decision/u);
 });
 
+// GitHub issue #42: the classifier, rather than the agent, supplies a material clarification question.
+test("careful review parses one clarification question", async () => {
+	const input = { userMessages: ["Send the report."], toolCalls: [{ name: "send_report", arguments: {} }] } as const;
+	assert.deepEqual(await classifier(["CLARIFICATION: Which recipient should receive the report?"], []).review(input), {
+		decision: "clarification",
+		question: "Which recipient should receive the report?",
+	});
+	await assert.rejects(classifier(["CLARIFICATION:"], []).review(input), /invalid review decision/u);
+	await assert.rejects(classifier(["CLARIFICATION: Which recipient?\nALLOW"], []).review(input), /invalid review decision/u);
+});
+
 test("classifier context contains only the supplied user request and executable calls", async () => {
 	const contexts: Context[] = [];
 	const adapter = classifier(["REVIEW"], contexts);

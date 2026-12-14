@@ -9,6 +9,7 @@ import { createModelRuntime, publicEndpoint, type ModelRuntime } from "./model.t
 import { readMcpSearchConfiguration } from "./search.ts";
 import { DurableTaskService, openDurableTaskService, type DurableTaskServiceOptions } from "./durable-tasks.ts";
 import { PcCommandBroker, type PcCommandResult } from "./pc-companion.ts";
+import { looksLikeSecret } from "./pc-companion-tool.ts";
 import { normalizeConversationTitle } from "./conversation-title.ts";
 import { isTaskFileReferences } from "./task-file-references.ts";
 import { isStableId } from "./capabilities/manifest.ts";
@@ -19,6 +20,7 @@ import { writeRuntimeEnvironmentSettings } from "./model-settings-store.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_PACKAGE_IMPORT_REQUEST_BYTES = 23 * 1024 * 1024;
+const CREDENTIAL_PROXY_PLACEHOLDER = "credential-proxy-placeholder";
 
 export type PersonalAgentServerOptions = {
 	readonly hostname?: string;
@@ -46,6 +48,8 @@ export async function startPersonalAgentServer(
 	options: PersonalAgentServerOptions = {},
 ): Promise<PersonalAgentServer> {
 	const env = options.env ?? process.env;
+	const credentialProxyOnly = env.AGENT_CREDENTIAL_PROXY_ONLY === "true";
+	if (credentialProxyOnly) validateCredentialProxyEnvironment(env);
 	const hostname = options.hostname ?? "127.0.0.1";
 	const modelRuntime = options.modelRuntime ?? createModelRuntime(env);
 	const modelEnvironmentFile = env.AGENT_ENV_FILE_PATH?.trim()
@@ -69,7 +73,7 @@ export async function startPersonalAgentServer(
 	);
 	const authorize = options.authorize ?? loopbackOnly;
 	const server = createServer((request, response) => {
-		void handleRequest(request, response, tasks, modelRuntime, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile, options.taskServiceOptions?.capabilityPackageFetcher ?? fetch).catch(
+		void handleRequest(request, response, tasks, modelRuntime, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile, credentialProxyOnly, options.taskServiceOptions?.capabilityPackageFetcher ?? fetch).catch(
 			(error: unknown) => {
 				if (response.headersSent) {
 					response.destroy(error instanceof Error ? error : undefined);
@@ -110,6 +114,7 @@ async function handleRequest(
 	pcCompanionToken: string | undefined,
 	capabilityMarketConfiguration: string | undefined,
 	modelEnvironmentFile: string,
+	credentialProxyOnly: boolean,
 	capabilityPackageFetcher: typeof fetch,
 ): Promise<void> {
 	const url = new URL(request.url ?? "/", "http://localhost");
@@ -214,12 +219,14 @@ async function handleRequest(
 				: writeJson(response, 404, { error: "Approval request is no longer pending." });
 	}
 	if (request.method === "GET" && url.pathname === "/api/clarifications")
-		return writeJson(response, 200, tasks.listPendingClarifications().map(({ conversationId, requestId, callId, question, createdAt }) => ({
+		return writeJson(response, 200, tasks.listPendingClarifications().map(({ conversationId, requestId, callId, taskId, question, createdAt, actionName }) => ({
 			conversationId,
 			requestId,
 			callId,
+			taskId,
 			question,
 			createdAt,
+			...(actionName ? { actionName } : {}),
 		})));
 	const clarificationPath = /^\/api\/clarifications\/([^/]+)$/u.exec(url.pathname);
 	if (request.method === "POST" && clarificationPath) {
@@ -235,8 +242,9 @@ async function handleRequest(
 		} catch (error) {
 			return writeJson(response, 400, { error: errorText(error) });
 		}
-		if (!isClarificationReply(input)) return writeJson(response, 400, { error: "Provide the conversation id and your reply." });
-		const result = await tasks.replyToClarification(input.conversationId, callId, input.reply.trim());
+		if (!isClarificationReply(input)) return writeJson(response, 400, { error: "Provide the conversation, request, task, and reply shown on the clarification card." });
+		if (looksLikeSecret(input.reply)) return writeJson(response, 400, { error: "Do not enter passwords, API keys, or tokens in a clarification reply." });
+		const result = await tasks.replyToClarification(input.conversationId, input.requestId, callId, input.taskId, input.reply.trim());
 		return result === "accepted"
 			? writeJson(response, 202, { accepted: true })
 			: result === "duplicate"
@@ -271,6 +279,8 @@ async function handleRequest(
 		if (!isModelSettingsUpdate(input)) return writeJson(response, 400, { error: "Provide a classifier model ID, HTTP(S) service address, and a valid API key update." });
 		const problem = validateModelSettingsUpdate(input);
 		if (problem) return writeJson(response, 400, { error: problem });
+		if (credentialProxyOnly && (input.apiKey?.trim() || !isCredentialProxyEndpoint(input.endpoint, "classifier")))
+			return writeJson(response, 400, { error: "Classifier credentials are managed by the external proxy." });
 		try {
 			await writeRuntimeEnvironmentSettings(modelEnvironmentFile, {
 				permissionModelId: input.modelId.trim(),
@@ -300,6 +310,8 @@ async function handleRequest(
 		if (!isModelSettingsUpdate(input)) return writeJson(response, 400, { error: "Provide a model ID, HTTP(S) service address, and a valid API key update." });
 		const problem = validateModelSettingsUpdate(input);
 		if (problem) return writeJson(response, 400, { error: problem });
+		if (credentialProxyOnly && (input.apiKey?.trim() || !isCredentialProxyEndpoint(input.endpoint, "model")))
+			return writeJson(response, 400, { error: "Model credentials are managed by the external proxy." });
 		try {
 			await writeRuntimeEnvironmentSettings(modelEnvironmentFile, {
 				modelId: input.modelId.trim(),
@@ -330,6 +342,8 @@ async function handleRequest(
 		if (!isSearchSettingsUpdate(input)) return writeJson(response, 400, { error: "Provide an HTTP(S) MCP service address and an optional replacement API key." });
 		const problem = validateSearchSettingsUpdate(input);
 		if (problem) return writeJson(response, 400, { error: problem });
+		if (credentialProxyOnly && input.apiKey?.trim())
+			return writeJson(response, 400, { error: "Search credentials are managed by the external proxy." });
 		try {
 			await writeRuntimeEnvironmentSettings(modelEnvironmentFile, {
 				searchEndpoint: input.endpoint.trim(),
@@ -806,9 +820,11 @@ function isApprovalDecision(value: unknown): value is { readonly command: string
 	);
 }
 
-function isClarificationReply(value: unknown): value is { readonly conversationId: string; readonly reply: string } {
+function isClarificationReply(value: unknown): value is { readonly conversationId: string; readonly requestId: string; readonly taskId: number; readonly reply: string } {
 	return value !== null && typeof value === "object" && !Array.isArray(value) &&
 		"conversationId" in value && typeof value.conversationId === "string" && value.conversationId.length > 0 && value.conversationId.length <= 200 &&
+		"requestId" in value && typeof value.requestId === "string" && value.requestId.length > 0 && value.requestId.length <= 200 &&
+		"taskId" in value && typeof value.taskId === "number" && Number.isSafeInteger(value.taskId) && value.taskId > 0 &&
 		"reply" in value && typeof value.reply === "string" && value.reply.trim().length > 0 && value.reply.length <= 4_000 &&
 		!/[\0]/u.test(value.reply);
 }
@@ -870,6 +886,27 @@ function validateSearchSettingsUpdate(input: { readonly endpoint: string; readon
 	if (input.apiKey !== undefined && (input.apiKey.length > 4_096 || /[\r\n\0]/u.test(input.apiKey)))
 		return "API key must be no longer than 4096 characters and cannot contain line breaks.";
 	return undefined;
+}
+
+function validateCredentialProxyEnvironment(env: NodeJS.ProcessEnv): void {
+	if (!isCredentialProxyEndpoint(env.AGENT_MODEL_ENDPOINT ?? "", "model") || env.AGENT_MODEL_API_KEY !== CREDENTIAL_PROXY_PLACEHOLDER)
+		throw new Error("Credential proxy mode requires the model proxy endpoint and non-secret placeholder key.");
+	if (env.AGENT_PERMISSION_MODEL_ID &&
+		(!isCredentialProxyEndpoint(env.AGENT_PERMISSION_MODEL_ENDPOINT ?? "", "classifier") ||
+			env.AGENT_PERMISSION_MODEL_API_KEY !== CREDENTIAL_PROXY_PLACEHOLDER))
+		throw new Error("Credential proxy mode requires the classifier proxy endpoint and non-secret placeholder key.");
+	if (env.AGENT_SEARCH_MCP_TOKEN?.trim())
+		throw new Error("Credential proxy mode does not allow a search token in the agent environment.");
+}
+
+function isCredentialProxyEndpoint(value: string, account: "model" | "classifier"): boolean {
+	try {
+		const url = new URL(value);
+		return url.origin === "http://credential-proxy:10000" && url.pathname.startsWith(`/${account}/`) &&
+			url.username === "" && url.password === "" && url.search === "" && url.hash === "";
+	} catch {
+		return false;
+	}
 }
 
 function isGitHubCapabilityPackageImport(value: unknown): value is { readonly repositoryUrl: string } {

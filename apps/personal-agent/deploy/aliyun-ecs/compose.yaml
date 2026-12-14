@@ -14,6 +14,7 @@ services:
             AGENT_MODEL_ENDPOINT: ${AGENT_MODEL_ENDPOINT:?Set AGENT_MODEL_ENDPOINT in .env}
             AGENT_MODEL_ID: ${AGENT_MODEL_ID:?Set AGENT_MODEL_ID in .env}
             AGENT_MODEL_API_KEY: ${AGENT_MODEL_API_KEY:?Set AGENT_MODEL_API_KEY in .env}
+            AGENT_CREDENTIAL_PROXY_ONLY: "true"
             AGENT_PERMISSION_MODEL_ID: ${AGENT_PERMISSION_MODEL_ID:-}
             AGENT_PERMISSION_MODEL_ENDPOINT: ${AGENT_PERMISSION_MODEL_ENDPOINT:-}
             AGENT_PERMISSION_MODEL_API_KEY: ${AGENT_PERMISSION_MODEL_API_KEY:-}
@@ -29,6 +30,18 @@ services:
             - ./:/run/personal-agent-config
             - /srv/personal-agent/sessions:/var/lib/personal-agent/sessions
             - /srv/personal-agent/backups:/var/lib/personal-agent/backups
+        networks:
+            - proxy
+        depends_on:
+            - credential-proxy
+
+    credential-proxy:
+        image: envoyproxy/envoy:v1.33.4
+        restart: unless-stopped
+        mem_limit: 128m
+        command: ["envoy", "-c", "/etc/envoy/envoy.yaml"]
+        volumes:
+            - /srv/personal-agent/credential-proxy/envoy.yaml:/etc/envoy/envoy.yaml:ro
         networks:
             - proxy
 

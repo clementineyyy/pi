@@ -11,6 +11,7 @@ export type ClarificationRequest = {
 	readonly taskId: number;
 	readonly question: string;
 	readonly createdAt: string;
+	readonly actionName?: string;
 };
 
 export type Clarification =
@@ -19,7 +20,8 @@ export type Clarification =
 
 type RequestedEvent = ClarificationRequest & { readonly type: "clarification.requested"; readonly eventId: string };
 type ResolvedEvent = { readonly type: "clarification.resolved"; readonly eventId: string; readonly conversationId: string; readonly requestId: string; readonly callId: string; readonly taskId: number; readonly reply: string; readonly resolvedAt: string };
-type ClarificationEvent = RequestedEvent | ResolvedEvent;
+type CancelledEvent = { readonly type: "clarification.cancelled"; readonly eventId: string; readonly conversationId: string; readonly requestId: string; readonly callId: string; readonly taskId: number };
+type ClarificationEvent = RequestedEvent | ResolvedEvent | CancelledEvent;
 
 /** Opens a durable clarification event log and reconstructs its current requests. */
 export async function openClarificationStore(path: string): Promise<ClarificationStore> {
@@ -101,6 +103,32 @@ export class ClarificationStore {
 		return [...this.clarifications.values()].find((item) => item.conversationId === conversationId && item.callId === callId);
 	}
 
+	/** Returns accepted user replies as intent for subsequent action reviews. */
+	resolvedActionReplies(conversationId: string): readonly string[] {
+		return [...this.clarifications.values()].flatMap((item) =>
+			item.conversationId === conversationId && item.actionName !== undefined && item.state === "resolved"
+				? [`User clarification reply: ${item.reply}`]
+				: [],
+		);
+	}
+
+	/** Removes pending cards after the conversation's work is explicitly cancelled. */
+	cancelPending(conversationId: string): Promise<void> {
+		return this.serialize(async () => {
+			for (const item of this.pending(conversationId)) {
+				await this.append({
+					type: "clarification.cancelled",
+					eventId: randomUUID(),
+					conversationId: item.conversationId,
+					requestId: item.requestId,
+					callId: item.callId,
+					taskId: item.taskId,
+				});
+				this.clarifications.delete(clarificationKey(item.conversationId, item.requestId, item.callId));
+			}
+		});
+	}
+
 	/** Returns pending requests for a conversation in their original creation order. */
 	pending(conversationId: string): readonly Extract<Clarification, { readonly state: "pending" }>[] {
 		return [...this.clarifications.values()].filter((item): item is Extract<Clarification, { readonly state: "pending" }> =>
@@ -139,6 +167,10 @@ export class ClarificationStore {
 		}
 		const existing = this.clarifications.get(key);
 		if (!existing || existing.state === "resolved") throw new Error("The clarification log contains a reply without one pending request.");
+		if (event.type === "clarification.cancelled") {
+			this.clarifications.delete(key);
+			return;
+		}
 		this.clarifications.set(key, { ...existing, state: "resolved", reply: event.reply, resolvedAt: event.resolvedAt });
 	}
 }
@@ -150,7 +182,8 @@ function clarificationKey(conversationId: string, requestId: string, callId: str
 function sameRequest(clarification: Clarification, request: ClarificationRequest): boolean {
 	return clarification.conversationId === request.conversationId && clarification.requestId === request.requestId &&
 		clarification.callId === request.callId && clarification.taskId === request.taskId &&
-		clarification.question === request.question && clarification.createdAt === request.createdAt;
+		clarification.question === request.question && clarification.createdAt === request.createdAt &&
+		clarification.actionName === request.actionName;
 }
 
 function parseEvent(value: unknown): ClarificationEvent {
@@ -172,6 +205,7 @@ function parseEvent(value: unknown): ClarificationEvent {
 			taskId: record.taskId,
 			question: record.question,
 			createdAt: record.createdAt,
+			...(typeof record.actionName === "string" ? { actionName: record.actionName } : {}),
 		};
 	if (record.type === "clarification.resolved" && typeof record.reply === "string" && typeof record.resolvedAt === "string")
 		return {
@@ -183,6 +217,15 @@ function parseEvent(value: unknown): ClarificationEvent {
 			taskId: record.taskId,
 			reply: record.reply,
 			resolvedAt: record.resolvedAt,
+		};
+	if (record.type === "clarification.cancelled")
+		return {
+			type: "clarification.cancelled",
+			eventId: record.eventId,
+			conversationId: record.conversationId,
+			requestId: record.requestId,
+			callId: record.callId,
+			taskId: record.taskId,
 		};
 	throw new Error("The clarification log contains an invalid event.");
 }

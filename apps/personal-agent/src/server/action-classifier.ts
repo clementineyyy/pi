@@ -10,6 +10,7 @@ export type ActionReviewInput = {
 export type ActionReviewDecision =
 	| { readonly kind: "decision"; readonly decision: "allow" }
 	| { readonly kind: "decision"; readonly decision: "block"; readonly reason: string }
+	| { readonly kind: "decision"; readonly decision: "clarification"; readonly question: string }
 	| { readonly kind: "invalid"; readonly stage: ClassifierStage; readonly reason: string }
 	| { readonly kind: "unavailable" };
 
@@ -29,7 +30,7 @@ export class InvalidClassifierOutputError extends Error {
 export type ActionClassifier = {
 	readonly timeoutMs: number;
 	screen(input: ActionReviewInput): Promise<"allow" | "review">;
-	review(input: ActionReviewInput): Promise<{ readonly decision: "allow" } | { readonly decision: "block"; readonly reason: string }>;
+	review(input: ActionReviewInput): Promise<{ readonly decision: "allow" } | { readonly decision: "block"; readonly reason: string } | { readonly decision: "clarification"; readonly question: string }>;
 };
 
 const timeout = Symbol("classifier timeout");
@@ -57,7 +58,7 @@ export async function reviewAction(input: ActionReviewInput, classifier: ActionC
 async function classifyAction(
 	input: ActionReviewInput,
 	classifier: ActionClassifier,
-): Promise<{ readonly decision: "allow" } | { readonly decision: "block"; readonly reason: string }> {
+): Promise<{ readonly decision: "allow" } | { readonly decision: "block"; readonly reason: string } | { readonly decision: "clarification"; readonly question: string }> {
 	if (await classifier.screen(input) === "allow") return { decision: "allow" };
 	return classifier.review(input);
 }

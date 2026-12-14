@@ -88,6 +88,49 @@ test("auto review receives only user messages and executable tool calls, then me
 	assert.equal(actionWasReviewed, true);
 });
 
+test("a hard capability deny bypasses classifier clarification", async (t) => {
+	let classifierCalled = false;
+	let actionExecuted = false;
+	const faux = fauxProvider();
+	const models = createModels();
+	models.setProvider(faux.provider);
+	faux.setResponses([
+		fauxAssistantMessage(fauxToolCall("invoke_capability", { capabilityId: "fixture/private", operation: "publish" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage("The denied operation was not run."),
+	]);
+	const tools = defineExtension({
+		name: "hard-deny-fixture",
+		tools: [defineTool({
+			name: "invoke_capability",
+			description: "Invokes a capability.",
+			parameters: obj({ capabilityId: str(), operation: str() }),
+			async execute() { actionExecuted = true; return { output: [] }; },
+		})],
+	});
+	const policy = createSecurityPolicyExtension({
+		permissionMode: () => "auto",
+		capabilityDenyReason: (call) => call.arguments.capabilityId === "fixture/private" ? "Operation is denied." : undefined,
+		async requestClarification() { throw new Error("A hard deny must not ask for clarification."); },
+		classifier: {
+			timeoutMs: 100,
+			async screen() { classifierCalled = true; return "review"; },
+			async review() { return { decision: "clarification", question: "Should I publish?" }; },
+		},
+	});
+	const registry = createRegistry();
+	registry.install(tools);
+	registry.install(policy);
+	const harness = await Harness.open(new MemoryStorage(), { models, registry }, BACKGROUND_CONTEXT);
+	t.after(async () => harness.close(BACKGROUND_CONTEXT));
+	const conversation = await harness.root(BACKGROUND_CONTEXT, {
+		agent: { model: { provider: "faux", modelId: "faux-1" }, extensions: [tools, policy] },
+	});
+	const outcome = await (await conversation.submit({ type: "input", content: "Do not publish this capability." }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
+	assert.equal(outcome.status, "done", JSON.stringify(outcome));
+	assert.equal(classifierCalled, false);
+	assert.equal(actionExecuted, false);
+});
+
 test("classifier unavailability falls back to exact-action approval", async (t) => {
 	let approvedCall: string | undefined;
 	const faux = fauxProvider();
@@ -389,6 +432,61 @@ test("classifier blocks return a safer-action refusal without executing the tool
 	assert.ok(classifierInputs.every((input) => input.userMessages.includes("Review without publishing.")));
 	assert.ok(classifierInputs.every((input) => input.toolCalls.some((toolCall) => toolCall.name === "publish_action")));
 	assert.ok(progressSteps.some((step) => step.state === "blocked" && step.summary.includes("This goes beyond the user's request")));
+});
+
+// GitHub issue #42: classifier clarification is bound to the pending call and never executes it.
+test("classifier clarification delegates the exact call to the clarification gate", async (t) => {
+	let toolExecuted = false;
+	const questions: string[] = [];
+	const classifierInputs: ActionReviewInput[] = [];
+	const faux = fauxProvider();
+	const models = createModels();
+	models.setProvider(faux.provider);
+	faux.setResponses([
+		fauxAssistantMessage(fauxToolCall("publish_action", { destination: "unspecified" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage("I will wait for the user's choice."),
+	]);
+	const tools = defineExtension({
+		name: "clarification-gate-fixture",
+		tools: [defineTool({
+			name: "publish_action",
+			description: "Publishes the report to a destination.",
+			parameters: obj({ destination: str() }),
+			async execute() {
+				toolExecuted = true;
+				return { output: [{ type: "text", text: "published" }] };
+			},
+		})],
+	});
+	const policy = createSecurityPolicyExtension({
+		permissionMode: () => "auto",
+		classifier: {
+			timeoutMs: 100,
+			async screen(input) { classifierInputs.push(input); return "review"; },
+			async review() { return { decision: "clarification", question: "Which destination should receive the report?" }; },
+		},
+		clarificationReplies: () => ["Use the project review channel."],
+		async requestClarification(call, _api, question) {
+			if (question === undefined) return;
+			questions.push(`${call.name}:${JSON.stringify(call.arguments)}:${question}`);
+			return { block: "The call is waiting for the user's answer." };
+		},
+	});
+	const registry = createRegistry();
+	registry.install(tools);
+	registry.install(policy);
+	const harness = await Harness.open(new MemoryStorage(), { models, registry }, BACKGROUND_CONTEXT);
+	t.after(async () => harness.close(BACKGROUND_CONTEXT));
+	const conversation = await harness.root(BACKGROUND_CONTEXT, {
+		agent: { model: { provider: "faux", modelId: "faux-1" }, extensions: [tools, policy] },
+	});
+	const outcome = await (await conversation.submit({ type: "input", content: "Publish the report." }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
+	assert.equal(outcome.status, "done", JSON.stringify(outcome));
+	assert.equal(toolExecuted, false);
+	assert.deepEqual(questions, ['publish_action:{"destination":"unspecified"}:Which destination should receive the report?']);
+	assert.ok(classifierInputs[0]?.userMessages.includes("Use the project review channel."));
+	const entries = await conversation.entries({ order: "ascending" }, 256, undefined, BACKGROUND_CONTEXT);
+	assert.equal(entries.items.some((entry) => JSON.stringify(entry.data ?? null).includes("personal_agent_classifier_rejection")), false);
 });
 
 test("three consecutive classifier rejections terminate the task across a Harness restart", async (t) => {

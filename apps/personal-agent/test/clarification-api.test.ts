@@ -11,13 +11,14 @@ test("the clarification API lists pending requests and forwards a reply", { time
 		conversationId: "conversation-1",
 		requestId: "request-1",
 		callId: "call-1",
+		taskId: 1,
 		question: "Which folder should contain the report?",
 		createdAt: "2026-12-13T00:00:00.000Z",
 	}];
 	const replies: { readonly conversationId: string; readonly callId: string; readonly reply: string }[] = [];
 	const tasks = {
 		listPendingClarifications: () => pending,
-		replyToClarification: async (conversationId: string, callId: string, reply: string) => {
+		replyToClarification: async (conversationId: string, _requestId: string, callId: string, _taskId: number, reply: string) => {
 			replies.push({ conversationId, callId, reply });
 			return "accepted" as const;
 		},
@@ -34,7 +35,7 @@ test("the clarification API lists pending requests and forwards a reply", { time
 	const reply = await fetch(`${origin}/api/clarifications/call-1`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ conversationId: "conversation-1", reply: "Use reports/." }),
+		body: JSON.stringify({ conversationId: "conversation-1", requestId: "request-1", taskId: 1, reply: "Use reports/." }),
 	});
 	assert.equal(reply.status, 202);
 	assert.deepEqual(replies, [{ conversationId: "conversation-1", callId: "call-1", reply: "Use reports/." }]);
@@ -50,7 +51,7 @@ test("the clarification API rejects empty replies", { timeout: 10_000 }, async (
 	const response = await fetch(`http://${server.host}:${server.port}/api/clarifications/call-1`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ conversationId: "conversation-1", reply: "  " }),
+		body: JSON.stringify({ conversationId: "conversation-1", requestId: "request-1", taskId: 1, reply: "  " }),
 	});
 	assert.equal(response.status, 400);
 });

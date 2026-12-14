@@ -1,0 +1,96 @@
+# Copy to /srv/personal-agent/credential-proxy/envoy.yaml and replace each host and bearer value.
+# This file contains real secrets after configuration. Never mount it in personal-agent.
+static_resources:
+  listeners:
+    - name: credential_listener
+      address:
+        socket_address: { address: 0.0.0.0, port_value: 10000 }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: credential_http
+                route_config:
+                  name: credential_routes
+                  virtual_hosts:
+                    - name: configured_accounts
+                      domains: ["*"]
+                      routes:
+                        - match: { prefix: "/model/" }
+                          route:
+                            cluster: model_account
+                            prefix_rewrite: "/"
+                            auto_host_rewrite: true
+                          request_headers_to_add:
+                            - header: { key: authorization, value: "Bearer REPLACE_WITH_MODEL_KEY" }
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                        - match: { prefix: "/classifier/" }
+                          route:
+                            cluster: classifier_account
+                            prefix_rewrite: "/"
+                            auto_host_rewrite: true
+                          request_headers_to_add:
+                            - header: { key: authorization, value: "Bearer REPLACE_WITH_CLASSIFIER_KEY" }
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                        - match: { prefix: "/search/" }
+                          route:
+                            cluster: search_account
+                            prefix_rewrite: "/"
+                            auto_host_rewrite: true
+                          request_headers_to_add:
+                            - header: { key: authorization, value: "Bearer REPLACE_WITH_SEARCH_KEY" }
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+    - name: model_account
+      connect_timeout: 5s
+      type: LOGICAL_DNS
+      dns_lookup_family: V4_ONLY
+      load_assignment:
+        cluster_name: model_account
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: api.example.com, port_value: 443 }
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: api.example.com
+    - name: classifier_account
+      connect_timeout: 5s
+      type: LOGICAL_DNS
+      dns_lookup_family: V4_ONLY
+      load_assignment:
+        cluster_name: classifier_account
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: classifier.example.com, port_value: 443 }
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: classifier.example.com
+    - name: search_account
+      connect_timeout: 5s
+      type: LOGICAL_DNS
+      dns_lookup_family: V4_ONLY
+      load_assignment:
+        cluster_name: search_account
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: { address: search.example.com, port_value: 443 }
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+          sni: search.example.com

@@ -17,7 +17,7 @@ test("an unflagged action skips careful review", async () => {
 	assert.deepEqual(calls, ["screen"]);
 });
 
-test("flagged actions return only a binary decision and a block reason", async () => {
+test("flagged actions can return a block reason", async () => {
 	const input = {
 		userMessages: ["Read the current git status."],
 		toolCalls: [{ name: "powershell", arguments: { command: "git push --force" } }],
@@ -30,6 +30,17 @@ test("flagged actions return only a binary decision and a block reason", async (
 	});
 	assert.deepEqual(result, { kind: "decision", decision: "block", reason: "This changes remote history beyond the request." });
 	assert.deepEqual(reviewed, input);
+});
+
+// GitHub issue #42: a missing user choice pauses the operation without counting as a rejection.
+test("careful review can return the classifier's clarification question", async () => {
+	const input = { userMessages: ["Publish the report."], toolCalls: [{ name: "publish", arguments: { target: "unknown" } }] } as const;
+	const result = await reviewAction(input, {
+		timeoutMs: 100,
+		async screen() { return "review"; },
+		async review() { return { decision: "clarification", question: "Which destination should receive the report?" }; },
+	});
+	assert.deepEqual(result, { kind: "decision", decision: "clarification", question: "Which destination should receive the report?" });
 });
 
 test("classifier failure returns unavailable for the caller's approval fallback", async () => {
