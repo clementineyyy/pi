@@ -12,9 +12,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  prepare-envoy-image:
+    if: github.repository == 'clementineyyy/pi'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull and archive the official Envoy image
+        run: |
+          set -Eeuo pipefail
+          docker pull --platform linux/amd64 envoyproxy/envoy:v1.33.4
+          docker save envoyproxy/envoy:v1.33.4 | gzip -1 > envoy-image.tar.gz
+
+      - name: Upload Envoy image artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: personal-agent-envoy-image
+          path: envoy-image.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   deploy:
     if: github.repository == 'clementineyyy/pi'
     runs-on: [self-hosted, Linux, X64, personal-agent-deploy]
+    needs: prepare-envoy-image
     timeout-minutes: 45
     steps:
       - name: Record deployment start
@@ -105,6 +125,19 @@ jobs:
           docker compose --env-file .env build --progress plain personal-agent
           echo "seconds=$((SECONDS - started))" >> "$GITHUB_OUTPUT"
 
+      - name: Download and load Envoy image
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: personal-agent-envoy-image
+          path: ${{ runner.temp }}/personal-agent-envoy-image
+
+      - name: Verify loaded Envoy image
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          gzip --decompress --stdout "$RUNNER_TEMP/personal-agent-envoy-image/envoy-image.tar.gz" | docker load
+          docker image inspect envoyproxy/envoy:v1.33.4 >/dev/null
+
       - name: Restart services and check readiness
         id: restart
         shell: bash
@@ -112,23 +145,11 @@ jobs:
           set -Eeuo pipefail
           started=$SECONDS
           cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
-          for attempt in 1 2 3 4; do
-            if docker compose --env-file .env pull credential-proxy; then
-              break
-            fi
-            if [[ "$attempt" == 4 ]]; then
-              echo "Could not pull credential-proxy after 4 attempts; existing services were left running" >&2
-              exit 1
-            fi
-            delay=$((5 * 2 ** (attempt - 1)))
-            echo "credential-proxy image pull failed; retrying in ${delay}s (attempt $((attempt + 1))/4)" >&2
-            sleep "$delay"
-          done
           recover_services() {
             result=$?
             trap - EXIT
             if [[ "$result" != 0 ]]; then
-              docker compose --env-file .env up -d --no-build --wait --wait-timeout 180 || true
+              docker compose --env-file .env up -d --no-build --pull never --wait --wait-timeout 180 || true
             fi
             exit "$result"
           }
@@ -138,7 +159,7 @@ jobs:
             --experimental-strip-types /workspace/apps/personal-agent/scripts/backup-sessions.ts
           docker compose --env-file .env run --rm --no-deps --entrypoint node session-backup \
             --experimental-strip-types /workspace/apps/personal-agent/scripts/backup-sessions.ts --verify
-          docker compose --env-file .env up -d --no-build --wait --wait-timeout 180
+          docker compose --env-file .env up -d --no-build --pull never --wait --wait-timeout 180
           ready=0
           for attempt in $(seq 1 30); do
             if docker compose --env-file .env exec -T personal-agent node --input-type=module -e '
@@ -175,7 +196,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
-          docker compose --env-file .env up -d --no-build --remove-orphans --wait --wait-timeout 180
+          docker compose --env-file .env up -d --no-build --pull never --remove-orphans --wait --wait-timeout 180
           legacy_compose_file=/srv/personal-agent/app/apps/personal-agent/deploy/aliyun-swas/compose.yaml
           if [[ -f "$legacy_compose_file" ]]; then
             echo "The legacy aliyun-swas Compose file still exists; refusing to delete its database" >&2
