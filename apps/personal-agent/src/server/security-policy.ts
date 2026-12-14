@@ -36,6 +36,8 @@ export type SecurityPolicyOptions = {
 	readonly classifier: ActionClassifier;
 	readonly requestApproval?: (call: ToolHookCall, api: HookApi, context: Context) => Promise<boolean>;
 	readonly capabilityDenyReason?: (call: ToolHookCall) => string | undefined;
+	readonly projectFileDenyReason?: (call: ToolHookCall) => Promise<string | undefined>;
+	readonly projectFileOperationAllowed?: (call: ToolHookCall) => Promise<boolean>;
 	readonly requestClarification?: (call: ToolHookCall, api: HookApi, question: string | undefined, context: Context) => Promise<Awaited<ReturnType<ToolHooks["beforeTool"]>>>;
 	readonly clarificationReplies?: (conversationId: string) => readonly string[];
 	readonly reportBlocked?: (call: ToolHookCall, api: HookApi, reason: string, limitStopped: boolean, context: Context) => Promise<void>;
@@ -58,14 +60,26 @@ export function createSecurityPolicyExtension(options: SecurityPolicyOptions) {
 						await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), `Stopped after ${counts.consecutive} consecutive or ${counts.total} total classifier rejections.`, context);
 						return { block: refusal("The task was stopped after reaching the classifier rejection limit.") };
 					}
-					if (options.permissionMode() === "approval") return;
-					const denied = hardDenyReason(call) ?? options.capabilityDenyReason?.(call);
+					if (options.permissionMode() === "approval") {
+						if (call.name !== "edit" && call.name !== "write") return;
+						const approved = await options.requestApproval?.(call, api, context) ?? false;
+						if (approved) return;
+						await api.memo(callMemo(BLOCKED_MEMO, call.id), true, context);
+					const reason = "The user did not approve this file change.";
+					await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), reason, context);
+					return { block: refusal(reason) };
+					}
+					const denied = hardDenyReason(call) ?? options.capabilityDenyReason?.(call) ?? await options.projectFileDenyReason?.(call);
 					if (denied !== undefined) {
 						await api.memo(callMemo(BLOCKED_MEMO, call.id), true, context);
 						await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), denied, context);
 						return { block: refusal(denied) };
 					}
 					if (directlyAllowed(call)) {
+						await api.memo(callMemo(AUTO_REVIEWED_MEMO, call.id), true, context);
+						return;
+					}
+					if (await options.projectFileOperationAllowed?.(call)) {
 						await api.memo(callMemo(AUTO_REVIEWED_MEMO, call.id), true, context);
 						return;
 					}

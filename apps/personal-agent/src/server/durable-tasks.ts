@@ -21,6 +21,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
+import { createProjectFileWorkspace } from "./project-file-tools.ts";
 import type { Message } from "@earendil-works/pi-ai";
 import type {
 	ExecutionStep,
@@ -338,6 +339,10 @@ export async function openDurableTaskService(
 	};
 	const sessionIndex = await openPersonalAgentSessionIndex(sessionArchiveDir, process.cwd(), deletedProactiveTaskIds);
 	const registry = createRegistry();
+	const projectFileWorkspace = await createProjectFileWorkspace(process.cwd());
+	const projectFileTools = projectFileWorkspace.extension;
+	const projectFileEnvironment = projectFileWorkspace.env;
+	registry.install(projectFileTools);
 	let searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined;
 	if (searchConfiguration && !disabledCapabilityPackageIds.has(PUBLIC_SEARCH_PACKAGE_ID)) {
 		try {
@@ -384,6 +389,8 @@ export async function openDurableTaskService(
 	const securityPolicyExtension = createSecurityPolicyExtension({
 		permissionMode: () => modelRuntime.configuration.permissionMode,
 		classifier,
+		projectFileDenyReason: projectFileWorkspace.projectFileDenyReason,
+		projectFileOperationAllowed: projectFileWorkspace.canAutoAllowProjectFileCall,
 		capabilityDenyReason(call) {
 			if (call.name !== "invoke_capability") return undefined;
 			const capabilityId = call.arguments.capabilityId;
@@ -429,6 +436,7 @@ export async function openDurableTaskService(
 			{
 				models: modelRuntime.models,
 				registry,
+				env: () => projectFileEnvironment,
 				settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 2_000 } },
 			},
 			BACKGROUND_CONTEXT,
@@ -438,6 +446,7 @@ export async function openDurableTaskService(
 			storage,
 			modelRuntime,
 			registry,
+			projectFileTools,
 			searchConfiguration,
 			searchExtension,
 			options.pcCommandBroker,
@@ -483,6 +492,7 @@ export class DurableTaskService {
 	private readonly storage: Storage;
 	private readonly modelRuntime: ModelRuntime;
 	private readonly registry: ReturnType<typeof createRegistry>;
+	private readonly projectFileTools: Awaited<ReturnType<typeof createProjectFileWorkspace>>["extension"];
 	private searchConfiguration: McpSearchConfiguration | undefined;
 	private readonly pcCommandBroker: PcCommandBroker | undefined;
 	private readonly capabilityApprovalBroker: CapabilityApprovalBroker | undefined;
@@ -535,6 +545,7 @@ export class DurableTaskService {
 		storage: Storage,
 		modelRuntime: ModelRuntime,
 		registry: ReturnType<typeof createRegistry>,
+		projectFileTools: Awaited<ReturnType<typeof createProjectFileWorkspace>>["extension"],
 		searchConfiguration: McpSearchConfiguration | undefined,
 		searchExtension: Awaited<ReturnType<typeof createDurableMcpPublicSearchExtension>> | undefined,
 		pcCommandBroker: PcCommandBroker | undefined,
@@ -553,6 +564,7 @@ export class DurableTaskService {
 		this.storage = storage;
 		this.modelRuntime = modelRuntime;
 		this.registry = registry;
+		this.projectFileTools = projectFileTools;
 		this.searchConfiguration = searchConfiguration;
 		this.pcCommandBroker = pcCommandBroker;
 		this.capabilityApprovalBroker = options.capabilityApprovalBroker ?? pcCommandBroker;
@@ -732,6 +744,7 @@ export class DurableTaskService {
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
 				extensions: [
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
+					this.projectFileTools,
 					this.clarificationExtension,
 					this.securityPolicyExtension,
 					this.promptInjectionExtension,
@@ -801,6 +814,7 @@ export class DurableTaskService {
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
 				extensions: [
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
+					this.projectFileTools,
 					this.clarificationExtension,
 					this.securityPolicyExtension,
 					this.promptInjectionExtension,
@@ -1120,6 +1134,7 @@ export class DurableTaskService {
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
 				extensions: [
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
+					this.projectFileTools,
 					...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
 					this.executionProgress.extension,
 					this.clarificationExtension,
@@ -1225,6 +1240,7 @@ export class DurableTaskService {
 				model: { provider: this.modelRuntime.model.provider, modelId: this.modelRuntime.model.id },
 				extensions: [
 					...(this.pcCompanionExtension ? [this.pcCompanionExtension] : []),
+					this.projectFileTools,
 					...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
 					this.executionProgress.extension,
 					this.clarificationExtension,
