@@ -12,6 +12,7 @@ import {
 
 const INDEX_FILE_NAME = "session-index.sqlite";
 const DELETION_LEDGER_FILE_NAME = "deleted-proactive-tasks.jsonl";
+const CLARIFICATION_LOG_FILE_NAME = "clarifications.jsonl";
 const INDEX_SCHEMA_VERSION = 1;
 
 export type PersonalAgentConversationSummary = {
@@ -222,7 +223,7 @@ export class PersonalAgentSessionIndex {
 
 	private async archiveFiles(): Promise<readonly { readonly path: string; readonly size: number; readonly modifiedAt: number }[]> {
 		const names = await readdir(this.sessionDir);
-		const files = await Promise.all(names.filter((name) => name.endsWith(".jsonl") && name !== DELETION_LEDGER_FILE_NAME).map(async (name) => {
+		const files = await Promise.all(names.filter((name) => name.endsWith(".jsonl") && name !== DELETION_LEDGER_FILE_NAME && name !== CLARIFICATION_LOG_FILE_NAME).map(async (name) => {
 			const path = join(this.sessionDir, name);
 			const stats = await stat(path);
 			return { path: resolve(path), size: stats.size, modifiedAt: stats.mtimeMs };
