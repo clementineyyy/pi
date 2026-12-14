@@ -4,9 +4,11 @@
 self-hosted GitHub Actions runner on the ECS, so the workflow does not connect to a hard-coded public IP and does not
 require opening SSH to GitHub-hosted runner address ranges. The runner connects to GitHub over outbound HTTPS.
 
-The workflow checks out the pushed commit and verifies the MySQL migration marker before changing the server. It then
-synchronizes source to `/srv/personal-agent/app`, preserves server-only `.env` files and `.personal-agent-data`, and
-builds the Personal Agent image. Before removing MySQL, it stops the app and backup loop, creates a fresh JSONL backup,
+The workflow checks out the pushed commit, uses the existing local image in a one-time container to set the deployment
+`.env` owner and mode, and verifies the MySQL migration marker before syncing source. This check works even when the
+running Personal Agent container is restarting. The workflow then synchronizes source to `/srv/personal-agent/app`,
+preserves server-only `.env` files and `.personal-agent-data`, and builds the Personal Agent image. Before removing MySQL,
+it stops the app and backup loop, creates a fresh JSONL backup,
 and verifies its manifest hashes and exact match with the current session archives. It starts the app without removing
 the MySQL container, checks API readiness, and only then removes the MySQL container, data directory, and image. A failed
 backup check restarts the app and leaves MySQL and its data in place. Checked-in `.env.example` templates are still

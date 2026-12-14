@@ -52,18 +52,13 @@ jobs:
             echo "The deployment .env must be a regular file before deploying" >&2
             exit 1
           fi
-          personal_agent_container="$(docker ps -q \
-            --filter "label=com.docker.compose.project.working_dir=$PWD" \
-            --filter "label=com.docker.compose.service=personal-agent")"
-          if [[ -z "$personal_agent_container" || "$personal_agent_container" == *$'\n'* ]]; then
-            echo "Expected one running Personal Agent container for this deployment directory" >&2
-            exit 1
-          fi
-          docker exec --user 0 \
+          docker run --rm --pull never --network none --user 0 \
+            --mount "type=bind,source=$PWD/.env,target=/run/personal-agent-config/.env" \
+            --mount type=bind,source=/srv/personal-agent/sessions,target=/var/lib/personal-agent/sessions,readonly \
             --env DEPLOY_UID="$(id -u)" \
             --env DEPLOY_GID="$(id -g)" \
-            "$personal_agent_container" node --input-type=module -e '
-            import { chmodSync, chownSync, lstatSync } from "node:fs";
+            pi-personal-agent:latest node --input-type=module -e '
+            import { chmodSync, chownSync, lstatSync, readFileSync } from "node:fs";
             const configPath = "/run/personal-agent-config/.env";
             const uid = Number(process.env.DEPLOY_UID);
             const gid = Number(process.env.DEPLOY_GID);
@@ -76,11 +71,8 @@ jobs:
               throw new Error("Could not set private deployment .env permissions for the runner");
             }
             console.log("Deployment .env is owned by the runner and remains mode 0600");
-          '
-          docker exec "$personal_agent_container" node --input-type=module -e '
-            import { readFile } from "node:fs/promises";
-            const markerPath = `${process.env.AGENT_SESSION_ARCHIVE_DIR}/legacy-mysql-migration.jsonl.complete`;
-            const marker = JSON.parse(await readFile(markerPath, "utf8"));
+            const markerPath = "/var/lib/personal-agent/sessions/legacy-mysql-migration.jsonl.complete";
+            const marker = JSON.parse(readFileSync(markerPath, "utf8"));
             if (marker.format !== "pi-personal-agent-mysql-migration-v1" || typeof marker.completedAt !== "string" || Number.isNaN(Date.parse(marker.completedAt))) {
               throw new Error("The legacy MySQL migration marker is missing or invalid");
             }
