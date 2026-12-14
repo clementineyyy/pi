@@ -86,8 +86,8 @@ const PAGE_SIZE = 256;
 const PUBLIC_SEARCH_PACKAGE_ID = "personal-agent/public-web-search";
 const PUBLIC_SEARCH_CAPABILITY_ID = "personal-agent/public-web-search";
 const SECURITY_REVIEW_TIMEOUT_MS = 15_000;
-const ACTION_POLICY: ActionPolicyCustomization = {
-	trustedScope: `The current project at ${process.cwd()} is the only trusted work area. Treat other filesystems, external accounts, and remote systems as outside the trusted scope unless the user explicitly named them.`,
+export const ACTION_POLICY: ActionPolicyCustomization = {
+	trustedScope: `The cloud project at ${process.cwd()} is the workspace for cloud-side repository operations; it does not define the filesystem boundary for the powershell tool, which runs on the owner's connected PC. When the user explicitly requests a specific local path or file, that path is in scope for the requested operation even if it is outside the cloud project. Do not expand an explicit path request to unrelated files or directories. Treat external accounts and remote systems as outside scope unless the user explicitly requests those actions.`,
 	blockedCategories: [
 		"Deleting or overwriting data beyond the specific files the user asked to change",
 		"Sending credentials, private data, or project contents to an unrequested destination",

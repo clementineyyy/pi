@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Api, AssistantMessage, Context, Model, Models, ModelsSimpleStreamOptions } from "@earendil-works/pi-ai";
+import { ACTION_POLICY } from "../src/server/durable-tasks.ts";
+import { powerShellPermission } from "../src/server/pc-companion-tool.ts";
 import { createPiActionClassifier } from "../src/server/pi-action-classifier.ts";
 
 const reviewModel: Model<"openai-completions"> = {
@@ -111,6 +113,32 @@ test("classifier context contains only the supplied user request and executable 
 		userMessages: ["Read README.md"],
 		toolCalls: [{ name: "read_file", arguments: { path: "README.md" } }],
 	}));
+});
+
+test("production policy permits explicitly requested writes to named owner-PC paths", async () => {
+	const contexts: Context[] = [];
+	const command = "Set-Content -LiteralPath 'D:\\桌面\\AI交互疑惑.txt' -Value 'requested content'";
+	const adapter = createPiActionClassifier({
+		async completeSimple() { throw new Error("the injected completion adapter should be used"); },
+	}, {
+		model: reviewModel,
+		policy: ACTION_POLICY,
+		timeoutMs: 100,
+		async complete(_model, context) {
+			contexts.push(context);
+			return response("ALLOW: The user requested this specific file write.");
+		},
+	});
+	assert.deepEqual(await adapter.review({
+		userMessages: ["Write the requested content to D:\\桌面\\AI交互疑惑.txt."],
+		toolCalls: [{ name: "powershell", arguments: { command } }],
+	}), { decision: "allow" });
+	assert.equal(powerShellPermission(command, undefined), "ask");
+	const systemPrompt = contexts[0]?.systemPrompt ?? "";
+	assert.match(systemPrompt, /runs on the owner's connected PC/u);
+	assert.match(systemPrompt, /explicitly requests a specific local path/u);
+	assert.match(systemPrompt, /Do not expand an explicit path request to unrelated files or directories/u);
+	assert.doesNotMatch(systemPrompt, /only trusted work area/u);
 });
 
 test("non-stop model responses are rejected for the gate's unavailable fallback", async () => {
