@@ -24,13 +24,14 @@ $node = Get-Command "node.exe" -CommandType Application -ErrorAction Stop
 $nodeVersionText = (& $node.Source --version).Trim().TrimStart("v")
 $nodeVersion = [version]$nodeVersionText
 if ($nodeVersion -lt [version]"22.19") { throw "Node.js 22.19 or newer is required; found $nodeVersionText." }
-$packagedPowerShell = Get-AppxPackage -Name "Microsoft.PowerShell" -ErrorAction SilentlyContinue |
-	Sort-Object { [version]$_.Version } -Descending |
-	Select-Object -First 1
+. (Join-Path $PSScriptRoot "Select-PowerShellPath.ps1")
 $powerShellCandidates = @(
 	(Join-Path $env:ProgramFiles "PowerShell\7\pwsh.exe"),
 	(Join-Path $env:LOCALAPPDATA "Programs\PowerShell\7\pwsh.exe")
 )
+$packagedPowerShell = Get-AppxPackage -Name "Microsoft.PowerShell" -ErrorAction SilentlyContinue |
+	Sort-Object { [version]$_.Version } -Descending |
+	Select-Object -First 1
 if ($packagedPowerShell) {
 	$powerShellCandidates += Join-Path $packagedPowerShell.InstallLocation "pwsh.exe"
 }
@@ -39,9 +40,9 @@ $powerShellCandidates += @(
 		Where-Object { $_.Source -and $_.Source -notmatch '(?i)\\WindowsApps\\' } |
 		ForEach-Object Source
 )
-$powerShellPath = $powerShellCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+$powerShellPath = Select-CompanionPowerShellPath -Candidates $powerShellCandidates
 if (-not $powerShellPath) {
-	throw "PowerShell 7 (MSI, ZIP, or Microsoft.PowerShell package) is required before installing the PC companion."
+	throw "PowerShell 7 is installed but its executable could not be found. Installations from the MSI, ZIP, or Microsoft Store package are supported."
 }
 $powerShellVersionText = (& $powerShellPath -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()').Trim()
 $powerShellVersion = [version]$powerShellVersionText

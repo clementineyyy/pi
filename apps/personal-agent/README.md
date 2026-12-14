@@ -138,9 +138,11 @@ system-disk loss still requires a separately retained ECS disk snapshot or an of
 
 ## Windows PC companion
 
-The companion requires Windows, Node.js 22.19 or newer, PowerShell 7, and the same `AGENT_PC_COMPANION_TOKEN`
-configured on the cloud service. The installer stores the selected PowerShell executable's absolute path so the service
-does not depend on its `PATH`. PowerShell commands run as the Windows account used by the companion service. Cloud
+The companion requires Windows, Node.js 22.19 or newer, PowerShell 7 (MSI, ZIP, or Microsoft Store package), and the
+same `AGENT_PC_COMPANION_TOKEN` configured on the cloud service. The installer stores the selected PowerShell
+executable's absolute path so the service does not depend on its `PATH`. For Store installations, reinstall the companion
+service after a PowerShell package update so its stored path points to the current package version. PowerShell commands
+run as the Windows account used by the companion service. Cloud
 approval is the execution gate; the companion never decides whether a command is safe.
 
 On the PC, open **Windows PowerShell 5.1 as Administrator** from the owner's administrator account and install the
