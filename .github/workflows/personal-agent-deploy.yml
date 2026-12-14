@@ -112,6 +112,18 @@ jobs:
           set -Eeuo pipefail
           started=$SECONDS
           cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
+          for attempt in 1 2 3 4; do
+            if docker compose --env-file .env pull credential-proxy; then
+              break
+            fi
+            if [[ "$attempt" == 4 ]]; then
+              echo "Could not pull credential-proxy after 4 attempts; existing services were left running" >&2
+              exit 1
+            fi
+            delay=$((5 * 2 ** (attempt - 1)))
+            echo "credential-proxy image pull failed; retrying in ${delay}s (attempt $((attempt + 1))/4)" >&2
+            sleep "$delay"
+          done
           recover_services() {
             result=$?
             trap - EXIT
