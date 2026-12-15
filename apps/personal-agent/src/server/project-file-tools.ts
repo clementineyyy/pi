@@ -22,7 +22,7 @@ export async function createProjectFileWorkspace(root: string) {
 		env,
 		extension,
 		canAutoAllowProjectFileCall: (call: ToolHookCall) => canAutoAllowProjectFileCall(projectRoot, call),
-		projectFileDenyReason: (call: ToolHookCall) => projectFileDenyReason(projectRoot, call),
+		projectFileDenyReason: (call: ToolHookCall, ownerPcRequested?: boolean) => projectFileDenyReason(projectRoot, call, ownerPcRequested),
 	};
 }
 
@@ -36,11 +36,11 @@ export async function canAutoAllowProjectFileCall(root: string, call: ToolHookCa
 }
 
 /** Returns a hard boundary reason for protected or symbolic-link paths inside the project. */
-export async function projectFileDenyReason(root: string, call: ToolHookCall): Promise<string | undefined> {
+export async function projectFileDenyReason(root: string, call: ToolHookCall, ownerPcRequested = false): Promise<string | undefined> {
 	if (call.name !== "read" && call.name !== "edit" && call.name !== "write") return undefined;
 	const path = call.arguments.path;
 	if (typeof path !== "string") return undefined;
-	if (isOwnerPcPath(path)) return "This is a Windows PC path. Use the powershell tool to access files on the owner's PC; cloud project file tools cannot access it.";
+	if (ownerPcRequested || isOwnerPcPath(path)) return "This request targets the owner's PC. Use the powershell tool for this file operation; cloud project file tools cannot access the PC filesystem.";
 	const target = isAbsolute(path) ? resolve(path) : resolve(root, path);
 	if (!isWithin(root, target)) return undefined;
 	if (isProtectedProjectPath(root, target)) return "This project file path is protected by the application security policy.";

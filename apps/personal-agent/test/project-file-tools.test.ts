@@ -41,7 +41,7 @@ test("cloud file tools block Windows PC paths and leave the cloud workspace unch
 	t.after(() => rm(root, { recursive: true, force: true }));
 	const workspace = await createProjectFileWorkspace(root);
 	const path = "D:\\桌面\\AI交互疑惑.txt";
-	assert.match(await workspace.projectFileDenyReason(toolCall("write", path)) ?? "", /Windows PC path/u);
+	assert.match(await workspace.projectFileDenyReason(toolCall("write", path)) ?? "", /owner's PC/u);
 	let classifierCalled = false;
 	const policy = createSecurityPolicyExtension({
 		permissionMode: () => "auto",

@@ -36,7 +36,7 @@ export type SecurityPolicyOptions = {
 	readonly classifier: ActionClassifier;
 	readonly requestApproval?: (call: ToolHookCall, api: HookApi, context: Context) => Promise<boolean>;
 	readonly capabilityDenyReason?: (call: ToolHookCall) => string | undefined;
-	readonly projectFileDenyReason?: (call: ToolHookCall) => Promise<string | undefined>;
+	readonly projectFileDenyReason?: (call: ToolHookCall, ownerPcRequested?: boolean) => Promise<string | undefined>;
 	readonly projectFileOperationAllowed?: (call: ToolHookCall) => Promise<boolean>;
 	readonly requestClarification?: (call: ToolHookCall, api: HookApi, question: string | undefined, context: Context) => Promise<Awaited<ReturnType<ToolHooks["beforeTool"]>>>;
 	readonly clarificationReplies?: (conversationId: string) => readonly string[];
@@ -60,12 +60,15 @@ export function createSecurityPolicyExtension(options: SecurityPolicyOptions) {
 						await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), `Stopped after ${counts.consecutive} consecutive or ${counts.total} total classifier rejections.`, context);
 						return { block: refusal("The task was stopped after reaching the classifier rejection limit.") };
 					}
-					const projectFileDenied = await options.projectFileDenyReason?.(call);
+					const ownerPcRequested =
+						(call.name === "read" || call.name === "edit" || call.name === "write") &&
+						await latestRequestTargetsOwnerPc(api, context);
+					const projectFileDenied = await options.projectFileDenyReason?.(call, ownerPcRequested);
 					if (projectFileDenied !== undefined) {
 						await api.memo(callMemo(BLOCKED_MEMO, call.id), true, context);
 						await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), projectFileDenied, context);
 						return {
-							block: projectFileDenied.includes("Windows PC path")
+							block: ownerPcRequested || projectFileDenied.includes("owner's PC")
 								? `${projectFileDenied}\nDo not call cloud read, edit, or write for this path. Retry the requested operation with the powershell tool on the owner's PC.`
 								: refusal(projectFileDenied),
 						};
@@ -233,6 +236,28 @@ async function reviewInput(
 	}
 	if (!seenCallIds.has(call.id)) toolCalls.push({ name: call.name, arguments: classifierArguments(call.arguments) });
 	return { userMessages, toolCalls };
+}
+
+async function latestRequestTargetsOwnerPc(api: HookApi, context: Context): Promise<boolean> {
+	let cursor: Cursor | undefined;
+	do {
+		const page = await api.entries({}, ENTRY_PAGE_SIZE, cursor, context);
+		for (const entry of page.items) {
+			const request = personalAgentRequest(entry);
+			if (request !== undefined) return explicitlyTargetsOwnerPc(request);
+			const messages = entry.model ?? [];
+			for (let index = messages.length - 1; index >= 0; index--) {
+				const message = messages[index];
+				if (message?.role === "user") return explicitlyTargetsOwnerPc(userMessageText(message));
+			}
+		}
+		cursor = page.next;
+	} while (cursor !== undefined);
+	return false;
+}
+
+function explicitlyTargetsOwnerPc(request: string): boolean {
+	return /(?:本机|本地(?:PC|电脑|计算机)|PC端|电脑端|(?:在|到|用).{0,8}(?:我(?:的)?\s*)?(?:本地\s*)?(?:PC|电脑|计算机)(?:上|端|里)?|(?:on|in|to)\s+(?:my|this|the owner's)\s+(?:local\s+)?(?:PC|computer|machine))/iu.test(request);
 }
 
 function collectReviewContent(

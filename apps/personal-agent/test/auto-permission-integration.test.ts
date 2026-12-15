@@ -1,6 +1,9 @@
 // Exercises auto permission decisions through the real PC and capability tool extensions.
 
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
@@ -11,6 +14,71 @@ import { createPcCompanionExtension } from "../src/server/pc-companion-tool.ts";
 import { PcCommandBroker } from "../src/server/pc-companion.ts";
 import type { ActionClassifier, ActionReviewInput } from "../src/server/action-classifier.ts";
 import { createSecurityPolicyExtension } from "../src/server/security-policy.ts";
+import { createProjectFileWorkspace } from "../src/server/project-file-tools.ts";
+
+test("an explicit PC request with a relative path blocks cloud write and dispatches through PC", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pi-pc-file-routing-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const workspace = await createProjectFileWorkspace(root);
+	const broker = new PcCommandBroker();
+	const command = "Set-Content -Path 'notes.txt' -Value 'hello world'";
+	const commandWaiter = broker.next(2_000);
+	const pc = createPcCompanionExtension(broker, async () => {}, { permissionMode: () => "auto" });
+	const classifierInputs: ActionReviewInput[] = [];
+	const policy = createSecurityPolicyExtension({
+		permissionMode: () => "auto",
+		projectFileDenyReason: workspace.projectFileDenyReason,
+		projectFileOperationAllowed: workspace.canAutoAllowProjectFileCall,
+		classifier: classifierFor("allow", classifierInputs),
+	});
+	const faux = fauxProvider();
+	faux.setResponses([
+		fauxAssistantMessage(fauxToolCall("write", { path: "notes.txt", content: "hello world" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage(fauxToolCall("powershell", { command }), { stopReason: "toolUse" }),
+		fauxAssistantMessage("I wrote notes.txt on the PC."),
+		fauxAssistantMessage(fauxToolCall("read", { path: "cloud-notes.txt" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage("I wrote cloud-notes.txt in the project."),
+	]);
+	const models = createModels();
+	models.setProvider(faux.provider);
+	const registry = createRegistry();
+	registry.install(workspace.extension);
+	registry.install(pc);
+	registry.install(policy);
+	const harness = await Harness.open(new MemoryStorage(), { models, registry, env: () => workspace.env }, BACKGROUND_CONTEXT);
+	t.after(async () => harness.close(BACKGROUND_CONTEXT));
+	const conversation = await harness.root(BACKGROUND_CONTEXT, {
+		agent: { model: { provider: "faux", modelId: "faux-1" }, extensions: [workspace.extension, pc, policy] },
+	});
+	const first = await conversation.submit({
+		type: "input",
+		content: "在我的 PC 上把 notes.txt 写入 hello world。",
+		requestId: "pc-relative-path",
+		entry: { kind: "personal-agent.user", data: { requestId: "pc-relative-path", request: "在我的 PC 上把 notes.txt 写入 hello world。" } },
+	}, BACKGROUND_CONTEXT);
+	const dispatched = await commandWaiter;
+	assert.equal(dispatched?.kind, "execute");
+	if (dispatched?.kind !== "execute") throw new Error("The PC-directed file operation was not dispatched to the companion.");
+	assert.equal(dispatched.command, command);
+	assert.equal(broker.report(dispatched.commandId, { state: "exited", stdout: "written", stderr: "", exitCode: 0 }), "accepted");
+	assert.equal((await first.wait(BACKGROUND_CONTEXT)).status, "done");
+	assert.deepEqual(await readdir(root), [], "the cloud project must not receive the PC-directed file");
+	assert.equal(classifierInputs.at(-1)?.toolCalls.at(-1)?.name, "powershell");
+
+	await writeFile(join(root, "cloud-notes.txt"), "cloud content\n");
+	const second = await conversation.submit({
+		type: "input",
+		content: "Write cloud-notes.txt in the cloud project.",
+		requestId: "cloud-relative-path",
+		entry: { kind: "personal-agent.user", data: { requestId: "cloud-relative-path", request: "Write cloud-notes.txt in the cloud project." } },
+	}, BACKGROUND_CONTEXT);
+	assert.equal((await second.wait(BACKGROUND_CONTEXT)).status, "done");
+	const history = await conversation.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT);
+	const cloudRead = history.items.flatMap((entry) => entry.model ?? []).find((message) => message.role === "toolResult" && message.toolName === "read");
+	assert.ok(cloudRead?.role === "toolResult", "a later cloud request should still reach the cloud read tool");
+	assert.equal(cloudRead.isError, false);
+	assert.equal(await readFile(join(root, "cloud-notes.txt"), "utf8"), "cloud content\n");
+});
 
 test("auto permission reviews PowerShell against the user's request before PC dispatch", async (t) => {
 	const command = "New-Item -ItemType File -Path report.txt";
