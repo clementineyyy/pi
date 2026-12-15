@@ -22,6 +22,7 @@ test("issue #32: PC execution steps show approval, offline, completion, and surv
 		AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
 		AGENT_MODEL_ID: "execution-progress-model",
 		AGENT_MODEL_API_KEY: "execution-progress-key",
+		AGENT_PERMISSION_MODE: "approval",
 		AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
 		AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 	};
@@ -94,6 +95,7 @@ test("a running PowerShell step follows the final wait_process result", { timeou
 			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
 			AGENT_MODEL_ID: "execution-progress-model",
 			AGENT_MODEL_API_KEY: "execution-progress-key",
+			AGENT_PERMISSION_MODE: "approval",
 			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
 			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 		};
