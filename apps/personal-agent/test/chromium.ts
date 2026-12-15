@@ -187,7 +187,7 @@ async function removeProfileWhenClosed(child: ChildProcess, profile: string): Pr
 		await exited;
 		clearTimeout(timeout);
 	}
-	await rm(profile, { recursive: true, force: true });
+	await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 async function waitFor<T>(read: () => T | undefined | Promise<T | undefined>, timeoutMs: number, description: string): Promise<T> {
