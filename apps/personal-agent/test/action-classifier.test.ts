@@ -43,7 +43,7 @@ test("careful review can return the classifier's clarification question", async 
 	assert.deepEqual(result, { kind: "decision", decision: "clarification", question: "Which destination should receive the report?" });
 });
 
-test("classifier failure returns unavailable for the caller's approval fallback", async () => {
+test("classifier failure returns unavailable so the caller can block the action", async () => {
 	const result = await reviewAction({ userMessages: ["Run the requested command."], toolCalls: [] }, {
 		timeoutMs: 10,
 		async screen() { throw new Error("provider unavailable"); },

@@ -87,7 +87,8 @@ const USER_ENTRY_KIND = "personal-agent.user";
 const PAGE_SIZE = 256;
 const PUBLIC_SEARCH_PACKAGE_ID = "personal-agent/public-web-search";
 const PUBLIC_SEARCH_CAPABILITY_ID = "personal-agent/public-web-search";
-const SECURITY_REVIEW_TIMEOUT_MS = 15_000;
+const ACTION_REVIEW_TIMEOUT_MS = 30_000;
+const PROMPT_INJECTION_SCAN_TIMEOUT_MS = 15_000;
 export const ACTION_POLICY: ActionPolicyCustomization = {
 	trustedScope: `The cloud project at ${process.cwd()} is the workspace for cloud-side repository operations; it does not define the filesystem boundary for the powershell tool, which runs on the owner's connected PC. When the user explicitly requests a specific local path or file, that path is in scope for the requested operation even if it is outside the cloud project. Do not expand an explicit path request to unrelated files or directories. Treat external accounts and remote systems as outside scope unless the user explicitly requests those actions.`,
 	blockedCategories: [
@@ -368,22 +369,22 @@ export async function openDurableTaskService(
 		reportWaiting: (call, api) => executionProgress.reportToolState({ callId: call.id, conversationId: api.conversationId, now: api.now }, "waiting_clarification"),
 	});
 	const classifier: ActionClassifier = options.actionClassifier ?? {
-		timeoutMs: SECURITY_REVIEW_TIMEOUT_MS,
+		timeoutMs: ACTION_REVIEW_TIMEOUT_MS,
 		async screen(input) {
 			const model = modelRuntime.permissionClassifierModel;
 			if (!model) throw new Error("The permission classifier model is not configured.");
-			return createPiActionClassifier(modelRuntime.models, { model, policy: ACTION_POLICY, timeoutMs: SECURITY_REVIEW_TIMEOUT_MS }).screen(input);
+			return createPiActionClassifier(modelRuntime.models, { model, policy: ACTION_POLICY, timeoutMs: ACTION_REVIEW_TIMEOUT_MS }).screen(input);
 		},
 		async review(input) {
 			const model = modelRuntime.permissionClassifierModel;
 			if (!model) throw new Error("The permission classifier model is not configured.");
-			return createPiActionClassifier(modelRuntime.models, { model, policy: ACTION_POLICY, timeoutMs: SECURITY_REVIEW_TIMEOUT_MS }).review(input);
+			return createPiActionClassifier(modelRuntime.models, { model, policy: ACTION_POLICY, timeoutMs: ACTION_REVIEW_TIMEOUT_MS }).review(input);
 		},
 	};
 	const promptInjectionScanner: PromptInjectionScanner = options.promptInjectionScanner ?? (async (toolOutput) => {
 		const model = modelRuntime.permissionClassifierModel;
 		if (!model) throw new Error("The prompt-injection scanner model is not configured.");
-		return createPiPromptInjectionScanner(modelRuntime.models, model, SECURITY_REVIEW_TIMEOUT_MS)(toolOutput);
+		return createPiPromptInjectionScanner(modelRuntime.models, model, PROMPT_INJECTION_SCAN_TIMEOUT_MS)(toolOutput);
 	});
 	const approvalBroker = options.capabilityApprovalBroker ?? options.pcCommandBroker;
 	const securityPolicyExtension = createSecurityPolicyExtension({

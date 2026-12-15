@@ -115,13 +115,10 @@ export function createSecurityPolicyExtension(options: SecurityPolicyOptions) {
 						return { block: refusal(reason) };
 					}
 					if (decision.kind === "unavailable") {
-						const approved = await options.requestApproval?.(call, api, context) ?? false;
-						if (!approved) {
-							await api.memo(callMemo(BLOCKED_MEMO, call.id), true, context);
-							const reason = "Classifier review was unavailable, and the user did not approve this exact action.";
-							await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), reason, context);
-							return { block: refusal(reason) };
-						}
+						await api.memo(callMemo(BLOCKED_MEMO, call.id), true, context);
+						const reason = "Classifier review was unavailable, so this action was not run.";
+						await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), reason, context);
+						return { block: refusal(reason) };
 					}
 					await api.memo(callMemo(AUTO_REVIEWED_MEMO, call.id), true, context);
 				},

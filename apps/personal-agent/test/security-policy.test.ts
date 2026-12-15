@@ -131,24 +131,28 @@ test("a hard capability deny bypasses classifier clarification", async (t) => {
 	assert.equal(actionExecuted, false);
 });
 
-test("classifier unavailability falls back to exact-action approval", async (t) => {
-	let approvedCall: string | undefined;
+test("classifier unavailability blocks without asking for approval", async (t) => {
+	let approvalRequested = false;
+	let toolExecuted = false;
 	const faux = fauxProvider();
 	const models = createModels();
 	models.setProvider(faux.provider);
 	faux.setResponses([
 		fauxAssistantMessage(fauxToolCall("reviewed_action", {}), { stopReason: "toolUse" }),
-		fauxAssistantMessage("Done."),
+		(context) => {
+			assert.match(JSON.stringify(context.messages), /Classifier review was unavailable, so this action was not run/u);
+			return fauxAssistantMessage("I could not check this action, so I stopped without running it.");
+		},
 	]);
 	const tools = defineExtension({
-		name: "approval-fallback-fixture",
+		name: "classifier-unavailable-fixture",
 		tools: [defineTool({
 			name: "reviewed_action",
 			description: "Performs a fixture action.",
 			parameters: obj({}),
-			async execute(_args, api, context) {
-				assert.equal(await api.memo(`personal_agent_auto_reviewed:${api.callId}`, context), true);
-				return { output: [{ type: "text", text: "approved" }] };
+			async execute() {
+				toolExecuted = true;
+				return { output: [{ type: "text", text: "executed" }] };
 			},
 		})],
 	});
@@ -160,7 +164,7 @@ test("classifier unavailability falls back to exact-action approval", async (t) 
 			async review() { return { decision: "allow" }; },
 		},
 		async requestApproval(call) {
-			approvedCall = `${call.name}:${JSON.stringify(call.arguments)}`;
+			approvalRequested = true;
 			return true;
 		},
 	});
@@ -175,10 +179,11 @@ test("classifier unavailability falls back to exact-action approval", async (t) 
 
 	const outcome = await (await conversation.submit({ type: "input", content: "Run the requested action." }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
 	assert.equal(outcome.status, "done", JSON.stringify(outcome));
-	assert.equal(approvedCall, "reviewed_action:{}");
+	assert.equal(approvalRequested, false);
+	assert.equal(toolExecuted, false);
 });
 
-test("invalid classifier output blocks with a format error instead of entering approval fallback", async (t) => {
+test("invalid classifier output blocks with a format error without approval", async (t) => {
 	let approvalRequested = false;
 	let toolExecuted = false;
 	const faux = fauxProvider();
@@ -223,58 +228,6 @@ test("invalid classifier output blocks with a format error instead of entering a
 	const outcome = await (await conversation.submit({ type: "input", content: "Run the requested action." }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
 	assert.equal(outcome.status, "done", JSON.stringify(outcome));
 	assert.equal(approvalRequested, false);
-	assert.equal(toolExecuted, false);
-});
-
-test("rejecting exact-action approval after classifier unavailability prevents execution", async (t) => {
-	let toolExecuted = false;
-	let approvedCall: string | undefined;
-	const faux = fauxProvider();
-	const models = createModels();
-	models.setProvider(faux.provider);
-	faux.setResponses([
-		fauxAssistantMessage(fauxToolCall("reviewed_action", { destination: "unrequested" }), { stopReason: "toolUse" }),
-		(context) => {
-			assert.match(JSON.stringify(context.messages), /user did not approve this exact action/);
-			return fauxAssistantMessage("I will find another way.");
-		},
-	]);
-	const tools = defineExtension({
-		name: "rejected-approval-fallback-fixture",
-		tools: [defineTool({
-			name: "reviewed_action",
-			description: "Performs a fixture side effect.",
-			parameters: obj({ destination: str() }),
-			async execute() {
-				toolExecuted = true;
-				return { output: [{ type: "text", text: "executed" }] };
-			},
-		})],
-	});
-	const policy = createSecurityPolicyExtension({
-		permissionMode: () => "auto",
-		classifier: {
-			timeoutMs: 100,
-			async screen() { throw new Error("classifier unavailable"); },
-			async review() { return { decision: "allow" }; },
-		},
-		async requestApproval(call) {
-			approvedCall = `${call.name}:${JSON.stringify(call.arguments)}`;
-			return false;
-		},
-	});
-	const registry = createRegistry();
-	registry.install(tools);
-	registry.install(policy);
-	const harness = await Harness.open(new MemoryStorage(), { models, registry }, BACKGROUND_CONTEXT);
-	t.after(async () => harness.close(BACKGROUND_CONTEXT));
-	const conversation = await harness.root(BACKGROUND_CONTEXT, {
-		agent: { model: { provider: "faux", modelId: "faux-1" }, extensions: [tools, policy] },
-	});
-
-	const outcome = await (await conversation.submit({ type: "input", content: "Perform the external operation." }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
-	assert.equal(outcome.status, "done", JSON.stringify(outcome));
-	assert.equal(approvedCall, 'reviewed_action:{"destination":"unrequested"}');
 	assert.equal(toolExecuted, false);
 });
 

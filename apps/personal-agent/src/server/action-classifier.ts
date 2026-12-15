@@ -35,7 +35,7 @@ export type ActionClassifier = {
 
 const timeout = Symbol("classifier timeout");
 
-/** Returns a permission decision, a distinct invalid-output result, or unavailable for the approval fallback. */
+/** Returns a permission decision, a distinct invalid-output result, or unavailable when review cannot complete. */
 export async function reviewAction(input: ActionReviewInput, classifier: ActionClassifier): Promise<ActionReviewDecision> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const deadline = new Promise<typeof timeout>((resolve) => {
