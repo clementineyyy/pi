@@ -115,6 +115,21 @@ jobs:
             "$GITHUB_WORKSPACE/" /srv/personal-agent/app/
           echo "seconds=$((SECONDS - started))" >> "$GITHUB_OUTPUT"
 
+      - name: Verify credential proxy configuration
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          envoy_config=/srv/personal-agent/credential-proxy/envoy.yaml
+          if [[ -L "$envoy_config" || ! -f "$envoy_config" ]]; then
+            if [[ -d "$envoy_config" ]]; then
+              echo "Expected a regular Envoy configuration file, but found a directory at $envoy_config." >&2
+            else
+              echo "Missing Envoy configuration file: $envoy_config." >&2
+            fi
+            echo "Create it from apps/personal-agent/deploy/aliyun-ecs/envoy.example.yaml, replace the example hosts and credentials, and retry deployment. See apps/personal-agent/deploy/aliyun-ecs/CI-CD.md." >&2
+            exit 1
+          fi
+
       - name: Build Personal Agent image
         id: build
         shell: bash
@@ -137,6 +152,10 @@ jobs:
           set -Eeuo pipefail
           gzip --decompress --stdout "$RUNNER_TEMP/personal-agent-envoy-image/envoy-image.tar.gz" | docker load
           docker image inspect envoyproxy/envoy:v1.33.4 >/dev/null
+          envoy_config=/srv/personal-agent/credential-proxy/envoy.yaml
+          docker run --rm --pull never --network none \
+            --mount "type=bind,source=$envoy_config,target=/etc/envoy/envoy.yaml,readonly" \
+            envoyproxy/envoy:v1.33.4 envoy --mode validate -c /etc/envoy/envoy.yaml
 
       - name: Restart services and check readiness
         id: restart

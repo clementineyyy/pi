@@ -7,7 +7,10 @@ require opening SSH to GitHub-hosted runner address ranges. The runner connects 
 The workflow checks out the pushed commit, uses the existing local image in a one-time container to set the deployment
 `.env` owner and mode, and verifies the MySQL migration marker before syncing source. This check works even when the
 running Personal Agent container is restarting. The workflow then synchronizes source to `/srv/personal-agent/app`,
-preserves server-only `.env` files and `.personal-agent-data`, and builds the Personal Agent image. Before removing MySQL,
+preserves server-only `.env` files and `.personal-agent-data`, and builds the Personal Agent image. A GitHub-hosted job
+pulls the official Envoy image and passes it to the ECS runner as a workflow artifact, so ECS does not need direct
+Docker Hub access. Before stopping services, the deployment checks that the server-only Envoy config is a regular file.
+Compose then starts from already loaded images without pulling. Before removing MySQL,
 it stops the app and backup loop, creates a fresh JSONL backup,
 and verifies its manifest hashes and exact match with the current session archives. It starts the app without removing
 the MySQL container, checks API readiness, and only then removes the MySQL container, data directory, and image. A failed
@@ -25,6 +28,29 @@ source. Changes to package manifests, the lockfile, shared `packages/` sources, 
 layers and may take longer. The workflow prints BuildKit cache status and records sync, image build, restart/readiness,
 and total job elapsed time in the Actions run summary. The under-one-minute target applies to warm-cache application
 source deployments; it is measured by subsequent GitHub Actions runs and cannot be guaranteed for cache misses.
+
+## One-time Envoy credential configuration
+
+After creating the `pi-deploy` account in step 2 below, create the Envoy config on the ECS. It contains upstream
+credentials and must remain outside the repository. Replace the example hosts and bearer values with the production
+provider settings before starting the service. If an earlier Compose run created a directory at `envoy.yaml`, remove it
+with `sudo rmdir` only when it is empty before running these commands:
+
+```sh
+sudo install -d -o pi-deploy -g pi-deploy -m 700 /srv/personal-agent/credential-proxy
+sudo test ! -e /srv/personal-agent/credential-proxy/envoy.yaml
+sudo install -o 101 -g 101 -m 400 \
+  /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs/envoy.example.yaml \
+  /srv/personal-agent/credential-proxy/envoy.yaml
+sudoedit /srv/personal-agent/credential-proxy/envoy.yaml
+sudo chown 101:101 /srv/personal-agent/credential-proxy/envoy.yaml
+sudo chmod 400 /srv/personal-agent/credential-proxy/envoy.yaml
+```
+
+The pinned Envoy image runs as UID/GID 101. The config file is readable only by that container user and root; the
+workflow validates it as Envoy before stopping the running app.
+
+The deployment detects a missing file or a directory at that path before stopping the app.
 
 ## One-time runner setup
 

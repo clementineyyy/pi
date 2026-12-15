@@ -43,13 +43,13 @@ call may repeat if the process stops before recording its result.
 
 The Compose deployment includes an Envoy credential proxy. Create `/srv/personal-agent/credential-proxy/envoy.yaml`
 from `deploy/aliyun-ecs/envoy.example.yaml`, set its upstream hosts and real bearer values, and restrict it to the
-deployment owner (`chmod 600`). The agent container does not mount this file. Its model endpoint is
+Envoy container user (UID/GID 101, mode `0400`). The agent container does not mount this file. Its model endpoint is
 `http://credential-proxy:10000/model/v1`; pi-ai's required API-key setting is the non-secret
 `credential-proxy-placeholder`, which Envoy overwrites with the real authorization header before forwarding. Configure
 the classifier at `/classifier/v1` in the same way. Unmatched routes fail locally; missing or incorrect service keys
 result in an upstream authentication failure.
 Only endpoints explicitly set to the proxy pass through Envoy. Public search can connect directly without a credential,
-or use `http://credential-proxy:10000/search/` for an authenticated MCP service, with no search token in the agent
+or use `http://credential-proxy:10000/search/<upstream-path>` for an authenticated MCP service, with no search token in the agent
 environment. Other unauthenticated requests retain their direct endpoints. Add another route and upstream cluster to the
 protected Envoy file for each service account that needs
 authentication. Keep its real key only in that file, and give the agent the corresponding internal proxy endpoint and
@@ -106,9 +106,12 @@ git clone <repository-url> /srv/personal-agent/app
 cd /srv/personal-agent/app/apps/personal-agent/deploy/aliyun-ecs
 cp .env.example .env
 chmod 600 .env
-sudo mkdir -p /srv/personal-agent/credential-proxy
-sudo cp envoy.example.yaml /srv/personal-agent/credential-proxy/envoy.yaml
-sudo chmod 600 /srv/personal-agent/credential-proxy/envoy.yaml
+sudo install -d -o pi-deploy -g pi-deploy -m 700 /srv/personal-agent/credential-proxy
+sudo test ! -e /srv/personal-agent/credential-proxy/envoy.yaml
+sudo install -o 101 -g 101 -m 400 envoy.example.yaml /srv/personal-agent/credential-proxy/envoy.yaml
+sudoedit /srv/personal-agent/credential-proxy/envoy.yaml
+sudo chown 101:101 /srv/personal-agent/credential-proxy/envoy.yaml
+sudo chmod 400 /srv/personal-agent/credential-proxy/envoy.yaml
 ```
 
 Edit `.env` with the domain, model provider, Basic Auth credentials, and a random proxy token. Generate the Basic Auth hash with
