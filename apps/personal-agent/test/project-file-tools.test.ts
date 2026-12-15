@@ -1,7 +1,7 @@
 // Verifies the scoped project file tool extension and its path admission boundary.
 
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -36,6 +36,40 @@ test("project file admission accepts in-root files and rejects protected or exte
 	assert.equal(await workspace.canAutoAllowProjectFileCall(toolCall("write", ".git/config")), false);
 });
 
+test("cloud file tools block Windows PC paths and leave the cloud workspace unchanged", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pi-project-tools-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const workspace = await createProjectFileWorkspace(root);
+	const path = "D:\\桌面\\AI交互疑惑.txt";
+	assert.match(await workspace.projectFileDenyReason(toolCall("write", path)) ?? "", /Windows PC path/u);
+	let classifierCalled = false;
+	const policy = createSecurityPolicyExtension({
+		permissionMode: () => "auto",
+		projectFileOperationAllowed: workspace.canAutoAllowProjectFileCall,
+		projectFileDenyReason: workspace.projectFileDenyReason,
+		classifier: { timeoutMs: 100, async screen() { classifierCalled = true; return "review"; }, async review() { return { decision: "allow" }; } },
+	});
+	const registry = createRegistry();
+	registry.install(workspace.extension);
+	registry.install(policy);
+	const faux = fauxProvider();
+	faux.setResponses([
+		fauxAssistantMessage(fauxToolCall("write", { path, content: "hello world" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage("The Windows PC path was blocked by the cloud file boundary."),
+	]);
+	const models = createModels();
+	models.setProvider(faux.provider);
+	const harness = await Harness.open(new MemoryStorage(), { models, registry, env: () => workspace.env }, BACKGROUND_CONTEXT);
+	t.after(async () => harness.close(BACKGROUND_CONTEXT));
+	const conversation = await harness.root(BACKGROUND_CONTEXT, {
+		agent: { model: { provider: "faux", modelId: "faux-1" }, extensions: [workspace.extension, policy] },
+	});
+	const outcome = await (await conversation.submit({ type: "input", content: "Write this on my PC: D:\\桌面\\AI交互疑惑.txt" }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
+	assert.equal(outcome.status, "done", JSON.stringify(outcome));
+	assert.equal(classifierCalled, false);
+	assert.deepEqual(await readdir(root), []);
+});
+
 test("project file tools reject symlink paths at the environment boundary", async (t) => {
 	const parent = await mkdtemp(join(tmpdir(), "pi-project-tools-"));
 	t.after(() => rm(parent, { recursive: true, force: true }));
@@ -64,7 +98,7 @@ test("Harness auto mode directly allows project edits and classifies external ed
 	await writeFile(outside, "outside value\n");
 	for (const scenario of [
 		{ path: "file.txt", classifierDecision: "allow" as const, expectedClassifierCalls: 0, expectedRootContent: "new value\n", expectedOutsideContent: "outside value\n" },
-		{ path: outside, classifierDecision: "block" as const, expectedClassifierCalls: 1, expectedRootContent: "old value\n", expectedOutsideContent: "outside value\n" },
+		{ path: "../outside.txt", classifierDecision: "block" as const, expectedClassifierCalls: 1, expectedRootContent: "old value\n", expectedOutsideContent: "outside value\n" },
 	]) {
 		await writeFile(join(root, "file.txt"), "old value\n");
 		const workspace = await createProjectFileWorkspace(root);

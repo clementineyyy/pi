@@ -60,6 +60,16 @@ export function createSecurityPolicyExtension(options: SecurityPolicyOptions) {
 						await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), `Stopped after ${counts.consecutive} consecutive or ${counts.total} total classifier rejections.`, context);
 						return { block: refusal("The task was stopped after reaching the classifier rejection limit.") };
 					}
+					const projectFileDenied = await options.projectFileDenyReason?.(call);
+					if (projectFileDenied !== undefined) {
+						await api.memo(callMemo(BLOCKED_MEMO, call.id), true, context);
+						await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), projectFileDenied, context);
+						return {
+							block: projectFileDenied.includes("Windows PC path")
+								? `${projectFileDenied}\nDo not call cloud read, edit, or write for this path. Retry the requested operation with the powershell tool on the owner's PC.`
+								: refusal(projectFileDenied),
+						};
+					}
 					if (options.permissionMode() === "approval") {
 						if (call.name !== "edit" && call.name !== "write") return;
 						const approved = await options.requestApproval?.(call, api, context) ?? false;
@@ -69,7 +79,7 @@ export function createSecurityPolicyExtension(options: SecurityPolicyOptions) {
 					await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), reason, context);
 					return { block: refusal(reason) };
 					}
-					const denied = hardDenyReason(call) ?? options.capabilityDenyReason?.(call) ?? await options.projectFileDenyReason?.(call);
+					const denied = hardDenyReason(call) ?? options.capabilityDenyReason?.(call);
 					if (denied !== undefined) {
 						await api.memo(callMemo(BLOCKED_MEMO, call.id), true, context);
 						await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), denied, context);

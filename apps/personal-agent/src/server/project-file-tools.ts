@@ -40,11 +40,16 @@ export async function projectFileDenyReason(root: string, call: ToolHookCall): P
 	if (call.name !== "read" && call.name !== "edit" && call.name !== "write") return undefined;
 	const path = call.arguments.path;
 	if (typeof path !== "string") return undefined;
+	if (isOwnerPcPath(path)) return "This is a Windows PC path. Use the powershell tool to access files on the owner's PC; cloud project file tools cannot access it.";
 	const target = isAbsolute(path) ? resolve(path) : resolve(root, path);
 	if (!isWithin(root, target)) return undefined;
 	if (isProtectedProjectPath(root, target)) return "This project file path is protected by the application security policy.";
 	if (await projectPathHasSymlink(root, target)) return "Project file operations cannot follow symbolic links.";
 	return undefined;
+}
+
+function isOwnerPcPath(path: string): boolean {
+	return /^[A-Za-z]:[\\/]/u.test(path) || path.startsWith("\\\\");
 }
 
 /** Says whether a path names agent-owned data that project tools must never expose or change. */
