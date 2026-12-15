@@ -98,7 +98,6 @@ const pendingProactiveSubmissionKey = "pi.personal-agent.pending-proactive-submi
 let pendingProactiveSubmission = readPendingProactiveSubmission();
 let pendingProactiveRetryTimer;
 let pendingProactiveRetryDelay = 1000;
-let searchEnabled = false;
 let searchServiceReady = false;
 let permissionModeSaveVersion = 0;
 let pendingCapabilityInstallation;
@@ -151,7 +150,6 @@ if (pendingSubmission) requestInput.value = pendingSubmission.request;
 if (pendingProactiveSubmission) {
 	proactiveRequestInput.value = pendingProactiveSubmission.request;
 	proactiveRunAtInput.value = pendingProactiveSubmission.runAt ? localDateTimeInputValue(pendingProactiveSubmission.runAt) : "";
-	document.querySelector("#proactive-mode").value = pendingProactiveSubmission.mode;
 	if (pendingProactiveSubmission.kind === "monitoring") proactiveScheduleKind.value = "monitoring";
 	if (pendingProactiveSubmission.cadence) {
 		proactiveScheduleKind.value = "recurring";
@@ -796,7 +794,6 @@ function setProactiveFormDisabled(disabled) {
 	proactiveRunAtInput.disabled = disabled || monitoring;
 	proactiveRunAtInput.required = !monitoring;
 	proactiveScheduleKind.disabled = disabled;
-	document.querySelector("#proactive-mode").disabled = disabled;
 	proactiveCadenceControls.hidden = monitoring || proactiveScheduleKind.value !== "recurring";
 	proactiveCadenceInterval.disabled = disabled || monitoring || proactiveScheduleKind.value !== "recurring";
 	proactiveCadenceUnit.disabled = disabled || monitoring || proactiveScheduleKind.value !== "recurring";
@@ -1061,12 +1058,6 @@ function renderConversation() {
 		const userMessage = createMessage("user", task.request, "", task.createdAt);
 		conversationContent.append(userMessage.row);
 		const assistantMessage = createMessage("assistant", "");
-		if (task.mode === "research") {
-			const toolUse = document.createElement("div");
-			toolUse.className = "tool-use";
-			toolUse.innerHTML = '<span class="tool-use-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4 4"/></svg></span><span><strong>公开网页搜索</strong><small>已作为能力包调用</small></span>';
-			assistantMessage.body.append(toolUse);
-		}
 		if (task.state === "queued" || task.state === "running") {
 			renderProgressSteps(assistantMessage.body, task);
 			const cancel = document.createElement("button");
@@ -1092,7 +1083,7 @@ function renderConversation() {
 			answer.className = "message-text assistant-answer";
 			answer.append(renderMarkdown(task.summary || "Cooky 没有返回内容。"));
 			assistantMessage.body.append(answer);
-			if (task.mode === "research") renderSources(assistantMessage.body, task.sources, task.id);
+			renderSources(assistantMessage.body, task.sources, task.id);
 		}
 		assistantMessage.footer.prepend(messageTimestamp(task.updatedAt));
 		assistantMessage.body.append(assistantMessage.footer);
@@ -1134,7 +1125,7 @@ function renderProgressSteps(parent, task) {
 			? `已完成 · ${steps.length} 个步骤`
 			: task.state === "failed"
 				? `任务未完成 · ${steps.length} 个步骤`
-				: currentStep?.summary ?? (task.mode === "research" ? "正在搜索并整理结果…" : "Cooky 正在思考…"));
+				: currentStep?.summary ?? "Cooky 正在思考…");
 	if (currentStep?.state === "running" && task.state === "running") {
 		const spinner = document.createElement("span");
 		spinner.className = "spinner";
@@ -1383,20 +1374,6 @@ function sourceUrl(value) {
 		return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
 	} catch {
 		return undefined;
-	}
-}
-
-function setSearchEnabled(enabled) {
-	searchEnabled = enabled;
-	const toggle = document.querySelector("#research-toggle");
-	toggle.setAttribute("aria-pressed", String(enabled));
-	toggle.hidden = !enabled;
-	toggle.classList.toggle("is-enabled", enabled);
-	toggle.querySelector(".plugin-chip-state").textContent = enabled ? "已选择" : "";
-	const pluginEnable = document.querySelector("#plugin-enable");
-	if (pluginEnable) {
-		pluginEnable.setAttribute("aria-pressed", String(enabled));
-		pluginEnable.textContent = enabled ? "已在对话中启用" : "在对话中启用";
 	}
 }
 
@@ -1674,7 +1651,7 @@ async function sendPendingSubmission() {
 		updateTask(task);
 		if (requestInput.value.trim() === submission.request) requestInput.value = "";
 		if (!continuingFromProactiveHistory) connectConversationStream(task.conversationId);
-	formMessage.textContent = task.mode === "research" ? "已发送，Cooky 将调用公开网页搜索插件。" : "已发送给 Cooky。";
+	formMessage.textContent = "已发送给 Cooky。";
 	} catch (error) {
 		setConnection(false, "消息待重试");
 		formMessage.textContent = "消息已保留，服务恢复后会自动重试。";
@@ -2011,13 +1988,6 @@ async function loadCapabilityPackages() {
 				if (update?.updateAvailable) {
 					footer.append(createCapabilityButton(`更新到 ${update.latestCommit.slice(0, 7)}`, () => void updateCapabilityPackage(packageInfo, update)));
 				}
-				if (isPublicSearch) {
-					const toggle = createCapabilityButton(searchEnabled ? "已在对话中启用" : "在对话中启用", () => setSearchEnabled(!searchEnabled));
-					toggle.id = "plugin-enable";
-					toggle.classList.add("plugin-enable");
-					toggle.setAttribute("aria-pressed", String(searchEnabled));
-					footer.append(toggle);
-				}
 				if (packageInfo.settingsPageAvailable) {
 					footer.append(createCapabilityButton("设置", () => void openCapabilitySettings(packageInfo.id, packageInfo.name)));
 				}
@@ -2263,7 +2233,6 @@ async function removeCapabilityPackage(packageId) {
 	try {
 		const result = await readJson(await fetch(`/api/capability-packages/${encodeURIComponent(packageId)}`, { method: "DELETE" }));
 		if (!result.removed) capabilityLoadMessage.textContent = `仍有已安装 package 使用这些共享能力：${result.retainedCapabilityIds.join(", ")}`;
-		if (result.removed && packageId === "personal-agent/public-web-search") setSearchEnabled(false);
 		await loadCapabilityPackages();
 	} catch (error) {
 		capabilityLoadMessage.textContent = error instanceof Error ? error.message : "无法移除该能力包。";
@@ -2312,7 +2281,6 @@ proactiveForm.addEventListener("submit", (event) => {
 	const submission = {
 		requestId: crypto.randomUUID(),
 		request,
-		mode: document.querySelector("#proactive-mode").value,
 		quietPeriodMs: Number(proactiveQuietPeriodInput.value) * 60_000,
 		kind: monitoring ? "monitoring" : "scheduled",
 		...(!monitoring ? { runAt: runAt.toISOString() } : {}),
@@ -2338,7 +2306,6 @@ taskForm.addEventListener("submit", async (event) => {
 	const submission = {
 		requestId: crypto.randomUUID(),
 		request,
-		mode: searchEnabled ? "research" : "chat",
 		...(selectedConversationId ? { conversationId: selectedConversationId } : {}),
 	};
 	if (!persistPendingSubmission(submission)) return;
@@ -2409,15 +2376,9 @@ document.querySelectorAll("[data-proactive-screen]").forEach((button) => button.
 conversationContent.addEventListener("click", (event) => {
 	const button = event.target.closest("[data-prompt]");
 	if (!button) return;
-	if (button.dataset.plugin === "research") setSearchEnabled(true);
 	requestInput.value = button.dataset.prompt;
 	updateCharacterCount();
 	requestInput.focus();
-});
-document.querySelector("#plugin-picker").addEventListener("click", () => {
-	const menu = document.querySelector("#plugin-menu");
-	menu.hidden = !menu.hidden;
-	document.querySelector("#plugin-picker").setAttribute("aria-expanded", String(!menu.hidden));
 });
 document.querySelector("#permission-mode-trigger").addEventListener("click", () => {
 	const menu = document.querySelector("#composer-permission-menu");
@@ -2427,11 +2388,6 @@ document.querySelector("#permission-mode-trigger").addEventListener("click", () 
 document.querySelectorAll("[data-permission-mode]").forEach((option) => option.addEventListener("click", () => {
 	void chooseComposerPermissionMode(option.dataset.permissionMode);
 }));
-document.querySelector("#plugin-menu-search").addEventListener("click", () => {
-	setSearchEnabled(!searchEnabled);
-	document.querySelector("#plugin-menu").hidden = true;
-	document.querySelector("#plugin-picker").setAttribute("aria-expanded", "false");
-});
 document.querySelector("#mobile-menu").addEventListener("click", () => {
 	document.querySelector(".sidebar").classList.add("is-open");
 	document.querySelector("#sidebar-scrim").hidden = false;
@@ -2450,10 +2406,6 @@ function closeProactiveMenu(trigger) {
 	if (popupId) document.getElementById(popupId)?.setAttribute("hidden", "");
 }
 document.addEventListener("click", (event) => {
-	if (!event.target.closest(".composer-tools") && !document.querySelector("#plugin-menu").hidden) {
-		document.querySelector("#plugin-menu").hidden = true;
-		document.querySelector("#plugin-picker").setAttribute("aria-expanded", "false");
-	}
 	if (!event.target.closest(".permission-mode-menu") && !document.querySelector("#composer-permission-menu").hidden) closeComposerPermissionMenu();
 	if (!event.target.closest(".proactive-task-menu")) {
 		for (const trigger of document.querySelectorAll(".proactive-task-menu-trigger[aria-expanded='true']")) {
@@ -2509,10 +2461,6 @@ window.addEventListener("keydown", (event) => {
 		event.preventDefault();
 		newConversation();
 	}
-	if (event.key === "Escape" && !document.querySelector("#plugin-menu").hidden) {
-		document.querySelector("#plugin-menu").hidden = true;
-		document.querySelector("#plugin-picker").setAttribute("aria-expanded", "false");
-	}
 	if (event.key === "Escape" && !document.querySelector("#composer-permission-menu").hidden) {
 		closeComposerPermissionMenu();
 		document.querySelector("#permission-mode-trigger").focus();
@@ -2526,7 +2474,6 @@ window.addEventListener("keydown", (event) => {
 	}
 });
 
-setSearchEnabled(searchEnabled);
 setProactiveRunAtMinimum();
 updateCharacterCount();
 updateUrlState("replace");

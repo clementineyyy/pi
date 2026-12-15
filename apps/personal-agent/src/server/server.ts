@@ -27,7 +27,7 @@ export type PersonalAgentServerOptions = {
 	readonly port?: number;
 	readonly env?: NodeJS.ProcessEnv;
 	readonly taskService?: DurableTaskService;
-	readonly taskServiceOptions?: Pick<DurableTaskServiceOptions, "now" | "schedulerIntervalMs" | "proactiveTimeoutMs" | "capabilityPackages" | "availableCapabilityPackages" | "capabilityPermissionRules" | "capabilityPermissionSettings" | "capabilityPackageFetcher">;
+	readonly taskServiceOptions?: Pick<DurableTaskServiceOptions, "now" | "schedulerIntervalMs" | "proactiveTimeoutMs" | "capabilityPackages" | "availableCapabilityPackages" | "capabilityPermissionRules" | "capabilityPermissionSettings" | "capabilityPackageFetcher" | "actionClassifier">;
 	readonly modelRuntime?: ModelRuntime;
 	readonly authorize?: (request: IncomingMessage) => boolean | Promise<boolean>;
 	readonly pcCommandBroker?: PcCommandBroker;
@@ -586,7 +586,7 @@ async function handleRequest(
 			return writeJson(response, 400, { error: "The execution time must be an ISO date with a timezone." });
 		if (input.kind === "monitoring") {
 			try {
-				return writeJson(response, 202, await tasks.createMonitoring(input.request.trim(), input.mode ?? "chat", input.requestId, input.quietPeriodMs ?? 0, input.fileReferences));
+				return writeJson(response, 202, await tasks.createMonitoring(input.request.trim(), "chat", input.requestId, input.quietPeriodMs ?? 0, input.fileReferences));
 			} catch (error) {
 				const message = errorText(error);
 				return writeJson(response, message.includes("already belongs") ? 409 : 503, { error: message });
@@ -597,7 +597,7 @@ async function handleRequest(
 		try {
 			const task = await tasks.schedule(
 				input.request.trim(),
-				input.mode ?? "chat",
+				"chat",
 				input.requestId,
 				input.runAt!,
 				input.cadence,
@@ -699,7 +699,7 @@ async function handleRequest(
 		if (input.requestId.length === 0 || input.requestId.length > 200)
 			return writeJson(response, 400, { error: "The request id is invalid." });
 		try {
-			const task = await tasks.create(input.request.trim(), input.mode ?? "chat", input.requestId, input.conversationId, input.fileReferences);
+			const task = await tasks.create(input.request.trim(), "chat", input.requestId, input.conversationId, input.fileReferences);
 			return writeJson(response, 202, task);
 		} catch (error) {
 			const message = errorText(error);

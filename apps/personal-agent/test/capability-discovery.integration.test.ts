@@ -21,6 +21,75 @@ import { createStoredZip } from "./fixtures/stored-zip.ts";
 
 const PACKAGE_ID = "fixture/trip-workflow";
 const CAPABILITY_ID = "fixture/reservation-lookup";
+const PUBLIC_SEARCH_CAPABILITY_ID = "personal-agent/public-web-search";
+
+test("a normal task can invoke the installed public search capability", { timeout: 30_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-public-search-capability-"));
+	const calls: string[] = [];
+	const model = createModelEndpoint((callIndex) => {
+		if (callIndex === 0) return { name: "search_capabilities", arguments: { query: "current public information" } };
+		if (callIndex === 1) return { name: "load_capability_instructions", arguments: { capabilityId: PUBLIC_SEARCH_CAPABILITY_ID } };
+		if (callIndex === 2) return {
+			name: "invoke_capability",
+			arguments: { capabilityId: PUBLIC_SEARCH_CAPABILITY_ID, operation: "search", parameters: { query: "today's public news" } },
+		};
+		return undefined;
+	}, calls);
+	await listen(model);
+	const modelAddress = model.address() as AddressInfo;
+	const searchCalls: string[] = [];
+	const search = createPublicSearchEndpoint(searchCalls);
+	await listen(search);
+	const searchAddress = search.address() as AddressInfo;
+	const service = await startPersonalAgentServer({
+		taskServiceOptions: {
+			actionClassifier: { timeoutMs: 1_000, async screen() { return "allow"; }, async review() { return { decision: "allow" }; } },
+		},
+		env: {
+			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+			AGENT_MODEL_ID: "public-search-capability-test-model",
+			AGENT_MODEL_API_KEY: "public-search-capability-test-key",
+			AGENT_SEARCH_MCP_URL: `http://127.0.0.1:${searchAddress.port}/mcp`,
+			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
+		},
+	});
+	t.after(async () => {
+		await service.close();
+		await close(model);
+		await close(search);
+		await rm(directory, { recursive: true, force: true });
+	});
+
+	const created = await postTask(`http://${service.host}:${service.port}`, "public-search-capability-request");
+	const completed = await waitForTask(`http://${service.host}:${service.port}`, created.id);
+	assert.equal(completed.state, "succeeded", completed.failure);
+	assert.deepEqual(searchCalls, ["today's public news"]);
+	assert.ok(calls[1]?.includes("public-web-search"), "the normal task should discover the public search capability");
+});
+
+function createPublicSearchEndpoint(searchCalls: string[]): Server {
+	return createServer(async (request, response) => {
+		if (request.method === "DELETE") return response.writeHead(200).end();
+		if (request.method !== "POST") return response.writeHead(405).end();
+		let body = "";
+		for await (const chunk of request) body += chunk.toString();
+		const message = JSON.parse(body) as { readonly id?: number; readonly method?: string; readonly params?: { readonly name?: string; readonly arguments?: { readonly query?: string } } };
+		if (message.id === undefined) return response.writeHead(202).end();
+		const result = message.method === "initialize"
+			? { protocolVersion: LATEST_PROTOCOL_VERSION, capabilities: { tools: {} }, serverInfo: { name: "public-search-fixture", version: "1.0.0" } }
+			: message.method === "tools/list"
+				? { tools: [{ name: "search", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } }] }
+				: message.method === "tools/call"
+					? (searchCalls.push(message.params?.arguments?.query ?? ""), { content: [{ type: "text", text: "Current public result." }] })
+					: undefined;
+		response.writeHead(200, {
+			"Content-Type": "application/json",
+			...(message.method === "initialize" ? { "mcp-session-id": "public-search-test" } : {}),
+		});
+		response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+	});
+}
 
 test("the task harness discovers and invokes an installed capability by stable ID without exposing package paths", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-capability-discovery-"));
