@@ -219,7 +219,7 @@ async function handleRequest(
 				: writeJson(response, 404, { error: "Approval request is no longer pending." });
 	}
 	if (request.method === "GET" && url.pathname === "/api/clarifications")
-		return writeJson(response, 200, tasks.listPendingClarifications().map(({ conversationId, requestId, callId, taskId, question, createdAt, actionName }) => ({
+		return writeJson(response, 200, (await tasks.listPendingClarifications()).map(({ conversationId, requestId, callId, taskId, question, createdAt, actionName }) => ({
 			conversationId,
 			requestId,
 			callId,

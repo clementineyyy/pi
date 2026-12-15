@@ -2802,11 +2802,14 @@ export class DurableTaskService {
 	}
 
 	/** Lists pending clarification requests using public conversation identifiers. */
-	listPendingClarifications() {
-		return this.clarificationStore.pendingAll().flatMap((item) => {
+	async listPendingClarifications() {
+		const pending = await Promise.all(this.clarificationStore.pendingAll().map(async (item) => {
+			const task = await this.harness.getTask(item.taskId as TaskId, BACKGROUND_CONTEXT);
+			if (!task || task.state.status === "completing" || task.state.status === "terminal") return undefined;
 			const conversationId = this.publicConversationId(item.conversationId);
-			return [{ conversationId, requestId: item.requestId, callId: item.callId, taskId: item.taskId, question: item.question, createdAt: item.createdAt, ...(item.actionName ? { actionName: item.actionName } : {}) }];
-		});
+			return { conversationId, requestId: item.requestId, callId: item.callId, taskId: item.taskId, question: item.question, createdAt: item.createdAt, ...(item.actionName ? { actionName: item.actionName } : {}) };
+		}));
+		return pending.filter((item) => item !== undefined);
 	}
 
 	/** Delivers a clarification reply to its parked task and records the accepted answer. */
