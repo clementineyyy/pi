@@ -3102,7 +3102,8 @@ function instructionsFor(mode: TaskMode, generateTitle = false, searchCapability
 	const titleInstructions = generateTitle
 		? "\n\nFor this first user request only, begin your first response with one metadata line in this exact format: <conversation_title>short title</conversation_title>. Write a concise phrase in the user's language, preserve specific code names and error codes, and do not add facts. Emit this line before any tool call or user-facing answer, then continue the answer normally. The metadata line is hidden from the user."
 		: "";
-	return `${taskInstructions}${titleInstructions}\n\nCurrent date: ${currentDate}. Current date and time: ${currentTime} (${timeZone}). This runtime-provided date and time is authoritative.`;
+	const machineRoutingInstructions = "You run on a cloud server. The powershell tool connects to the user's PC. When the user explicitly asks you to perform an operation on their PC, local computer, or this machine, use powershell even when the requested path is relative. Never use cloud read, edit, or write tools to attempt that PC operation.";
+	return `${taskInstructions}\n\n${machineRoutingInstructions}${titleInstructions}\n\nCurrent date: ${currentDate}. Current date and time: ${currentTime} (${timeZone}). This runtime-provided date and time is authoritative.`;
 }
 
 function textContent(content: string | readonly { readonly type: string; readonly text?: string }[]): string {

@@ -76,6 +76,9 @@ test("sends runtime date and time in chat system instructions", { timeout: 20_00
 	assert.ok(dateTimeContext?.[1]);
 	assert.equal(dateTimeContext[2], timeZone);
 	assert.ok(systemContent.includes("This runtime-provided date and time is authoritative."));
+	assert.ok(systemContent.includes("The powershell tool connects to the user's PC."));
+	assert.ok(systemContent.includes("use powershell even when the requested path is relative."));
+	assert.ok(systemContent.includes("Never use cloud read, edit, or write tools to attempt that PC operation."));
 });
 
 test("research instructions leave the source section to the runtime", { timeout: 20_000 }, async (t) => {
