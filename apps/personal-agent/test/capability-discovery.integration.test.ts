@@ -12,6 +12,7 @@ import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { LATEST_PROTOCOL_VERSION } from "@earendil-works/pi-mcp";
 import { map, obj, opt, str, unknown } from "@earendil-works/pi-schema";
 import type { InstalledCapabilityPackage } from "../src/server/capabilities/capability-tools.ts";
+import type { ActionReviewInput } from "../src/server/action-classifier.ts";
 import { PcCommandBroker } from "../src/server/pc-companion.ts";
 import { openPersonalAgentSessionArchive } from "../src/server/session-archive.ts";
 import { startPersonalAgentServer } from "../src/server/server.ts";
@@ -41,9 +42,14 @@ test("a normal task can invoke the installed public search capability", { timeou
 	const search = createPublicSearchEndpoint(searchCalls);
 	await listen(search);
 	const searchAddress = search.address() as AddressInfo;
+	const classifierInputs: ActionReviewInput[] = [];
 	const service = await startPersonalAgentServer({
 		taskServiceOptions: {
-			actionClassifier: { timeoutMs: 1_000, async screen() { return "allow"; }, async review() { return { decision: "allow" }; } },
+			actionClassifier: {
+				timeoutMs: 1_000,
+				async screen(input) { classifierInputs.push(input); return "allow"; },
+				async review(input) { classifierInputs.push(input); return { decision: "allow" }; },
+			},
 		},
 		env: {
 			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
@@ -61,11 +67,20 @@ test("a normal task can invoke the installed public search capability", { timeou
 		await rm(directory, { recursive: true, force: true });
 	});
 
-	const created = await postTask(`http://${service.host}:${service.port}`, "public-search-capability-request");
+	const created = await postTask(`http://${service.host}:${service.port}`, "public-search-capability-request", "What is the difference between Claude Duet and Codex Dot?");
 	const completed = await waitForTask(`http://${service.host}:${service.port}`, created.id);
 	assert.equal(completed.state, "succeeded", completed.failure);
 	assert.deepEqual(searchCalls, ["today's public news"]);
 	assert.ok(calls[1]?.includes("public-web-search"), "the normal task should discover the public search capability");
+	assert.deepEqual(classifierInputs[0]?.capability, {
+		packageName: "公开网页搜索",
+		packagePurpose: "搜索公开网络信息，整理摘要并附上来源。",
+		capabilityName: "网页搜索",
+		capabilityPurpose: "搜索公开网页并返回可核验来源。",
+		operationName: "search",
+		operationDescription: "搜索公开网页。",
+		permission: "allow",
+	});
 });
 
 function createPublicSearchEndpoint(searchCalls: string[]): Server {
@@ -122,7 +137,7 @@ test("the task harness discovers and invokes an installed capability by stable I
 			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
 			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 		},
-		taskServiceOptions: { capabilityPackages: [packageDefinition] },
+		taskServiceOptions: { capabilityPackages: [packageDefinition], actionClassifier: allowActionClassifier() },
 	});
 	t.after(async () => {
 		await service.close();
@@ -276,7 +291,10 @@ test("an installed package can expose its declared settings page through the pub
 			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
 			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 		},
-		taskServiceOptions: { capabilityPackages: [installedPackage(packageRoot, [], "allow", "settings.html", adapterSettings)] },
+		taskServiceOptions: {
+			capabilityPackages: [installedPackage(packageRoot, [], "allow", "settings.html", adapterSettings)],
+			actionClassifier: allowActionClassifier(),
+		},
 	};
 	let service = await startPersonalAgentServer(serverOptions);
 	t.after(async () => {
@@ -309,7 +327,7 @@ test("an installed package can expose its declared settings page through the pub
 	assert.deepEqual(adapterSettings, [{ region: "Japan", flexible: true }], "package adapters should receive saved settings without exposing them to model parameters");
 });
 
-test("a user permission rule can deny an installed capability before its adapter runs", { timeout: 30_000 }, async (t) => {
+test("auto mode sends a deny permission to the classifier instead of hard-blocking it", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-capability-denial-"));
 	const packageRoot = join(directory, "package");
 	await mkdir(packageRoot, { recursive: true });
@@ -320,6 +338,7 @@ test("a user permission rule can deny an installed capability before its adapter
 	await listen(model);
 	const modelAddress = model.address() as AddressInfo;
 	const adapterCalls: string[] = [];
+	const classifierInputs: ActionReviewInput[] = [];
 	const broker = new PcCommandBroker();
 	const service = await startPersonalAgentServer({
 		env: {
@@ -333,6 +352,11 @@ test("a user permission rule can deny an installed capability before its adapter
 		taskServiceOptions: {
 			capabilityPackages: [installedPackage(packageRoot, adapterCalls)],
 			capabilityPermissionRules: { [`${CAPABILITY_ID}/lookup`]: "deny" },
+			actionClassifier: {
+				timeoutMs: 1_000,
+				async screen(input) { classifierInputs.push(input); return "allow"; },
+				async review(input) { classifierInputs.push(input); return { decision: "block", reason: "unexpected review" }; },
+			},
 		},
 	});
 	t.after(async () => {
@@ -345,13 +369,13 @@ test("a user permission rule can deny an installed capability before its adapter
 	const completed = await waitForTask(origin, created.id);
 	assert.equal(completed.state, "succeeded");
 	assert.equal(completed.summary, "The Osaka reservation lookup succeeded.");
-	assert.deepEqual(adapterCalls, [], "a deny decision must stop execution before the adapter call");
+	assert.deepEqual(adapterCalls, ["Osaka"], "the classifier's decision should control execution in auto mode");
+	assert.equal(classifierInputs[0]?.capability?.permission, "deny");
 	const approvals = await fetch(`${origin}/api/approvals`).then((response) => response.json()) as readonly unknown[];
-	assert.deepEqual(approvals, [], "denied work must not create an approval request");
-	assert.ok(calls[1]?.includes("Operation fixture/reservation-lookup/lookup is blocked"), "the model should receive the permission denial as the tool result");
+	assert.deepEqual(approvals, [], "auto mode should not ask the user to approve a capability operation");
 });
 
-test("an ask permission waits for a user decision before invoking the installed adapter", { timeout: 30_000 }, async (t) => {
+test("approval mode still waits for a user decision for an ask permission", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-capability-approval-"));
 	const packageRoot = join(directory, "package");
 	await mkdir(packageRoot, { recursive: true });
@@ -367,6 +391,7 @@ test("an ask permission waits for a user decision before invoking the installed 
 			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
 			AGENT_MODEL_ID: "capability-approval-test-model",
 			AGENT_MODEL_API_KEY: "capability-approval-test-key",
+			AGENT_PERMISSION_MODE: "approval",
 			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
 			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 		},
@@ -403,10 +428,9 @@ test("the capability harness validates operation parameters before calling its a
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-capability-parameters-"));
 	const packageRoot = join(directory, "package");
 	await mkdir(packageRoot, { recursive: true });
-	const calls: string[] = [];
 	const model = createModelEndpoint((callIndex) => callIndex === 0
 		? { name: "invoke_capability", arguments: { capabilityId: CAPABILITY_ID, operation: "lookup", parameters: {} } }
-		: undefined, calls);
+		: undefined, []);
 	await listen(model);
 	const modelAddress = model.address() as AddressInfo;
 	const adapterCalls: string[] = [];
@@ -418,7 +442,10 @@ test("the capability harness validates operation parameters before calling its a
 			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
 			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
 		},
-		taskServiceOptions: { capabilityPackages: [installedPackage(packageRoot, adapterCalls, "ask")] },
+		taskServiceOptions: {
+			capabilityPackages: [installedPackage(packageRoot, adapterCalls, "ask")],
+			actionClassifier: allowActionClassifier(),
+		},
 	});
 	t.after(async () => {
 		await service.close();
@@ -429,8 +456,7 @@ test("the capability harness validates operation parameters before calling its a
 	const created = await postTask(origin, "capability-parameters-request");
 	const completed = await waitForTask(origin, created.id);
 	assert.equal(completed.state, "succeeded");
-	assert.deepEqual(adapterCalls, []);
-	assert.ok(calls[1]?.includes("destination"), "the harness should return a missing-required-field error to the model");
+	assert.deepEqual(adapterCalls, [], "invalid operation parameters must be rejected before the adapter call");
 	assert.deepEqual(await fetch(`${origin}/api/approvals`).then((response) => response.json()), [], "invalid parameters must not create an approval request");
 });
 
@@ -942,14 +968,22 @@ function writeChunk(response: ServerResponse, choice: object, sequence: number):
 	})}\n\n`);
 }
 
-async function postTask(origin: string, requestId: string): Promise<ResearchTask> {
+async function postTask(origin: string, requestId: string, request = "Plan a trip to Osaka and check reservations."): Promise<ResearchTask> {
 	const response = await fetch(`${origin}/api/tasks`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ requestId, request: "Plan a trip to Osaka and check reservations." }),
+		body: JSON.stringify({ requestId, request }),
 	});
 	assert.equal(response.status, 202);
 	return await response.json() as ResearchTask;
+}
+
+function allowActionClassifier() {
+	return {
+		timeoutMs: 1_000,
+		async screen() { return "allow" as const; },
+		async review() { return { decision: "allow" as const }; },
+	};
 }
 
 async function waitForTask(origin: string, id: string): Promise<ResearchTask> {

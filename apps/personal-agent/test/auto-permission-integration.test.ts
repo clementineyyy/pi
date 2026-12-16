@@ -122,82 +122,100 @@ test("auto permission reviews PowerShell against the user's request before PC di
 	}
 });
 
-test("auto permission reviews capability invocation before its external adapter runs", async (t) => {
+test("auto permission lets the classifier decide every capability permission", async (t) => {
 	const capabilityId = "fixture/external-write";
-	for (const decision of ["allow", "block"] as const) {
-		const classifierInputs: ActionReviewInput[] = [];
-		const executions: string[] = [];
-		const adapter = defineTool({
-			name: "fixture_external_write",
-			description: "Writes a fixture value to an external service.",
-			parameters: obj({ value: str() }),
-			callers: ["tools"],
-			replay: "safe",
-			async execute({ value }) {
-				executions.push(value);
-				return { output: [{ type: "text", text: "External value saved." }] };
-			},
-		});
-		const adapterExtension = defineExtension({ name: "fixture-external-adapter", tools: [adapter] });
-		const installedPackage: InstalledCapabilityPackage = {
-			manifest: {
-				schemaVersion: 1,
-				id: "fixture/permission-package",
-				name: "Permission test package",
-				purpose: "Tests external permission review.",
-				version: "1.0.0",
-				inputFormat: "A value to write.",
-				capabilities: [{
-					id: capabilityId,
+	for (const permission of ["allow", "ask", "deny"] as const) {
+		for (const decision of ["allow", "block"] as const) {
+			const classifierInputs: ActionReviewInput[] = [];
+			const executions: string[] = [];
+			const value = decision === "block" ? "test-secret-credential" : "requested value";
+			const adapter = defineTool({
+				name: "fixture_external_write",
+				description: "Writes a fixture value to an external service.",
+				parameters: obj({ value: str() }),
+				callers: ["tools"],
+				replay: "safe",
+				async execute({ value }) {
+					executions.push(value);
+					return { output: [{ type: "text", text: "External value saved." }] };
+				},
+			});
+			const adapterExtension = defineExtension({ name: "fixture-external-adapter", tools: [adapter] });
+			const installedPackage: InstalledCapabilityPackage = {
+				manifest: {
+					schemaVersion: 1,
+					id: "fixture/permission-package",
+					name: "Permission test package",
+					purpose: "Tests external permission review.",
 					version: "1.0.0",
-					name: "External write",
-					purpose: "Writes a value to an external service.",
-					inputFormat: "{ value: string }",
-					operations: [{ name: "write", description: "Write the value.", permission: "ask" }],
-				}],
-				dependencies: [],
-			},
-			builtIn: false,
-			packageRoot: ".",
-			adapterTools: { [`${capabilityId}/write`]: "fixture_external_write" },
-			adapterExtensions: [adapterExtension],
-		};
-		const capabilities = createCapabilityExtension({
-			packages: [installedPackage],
-			contextWindowTokens: 8_000,
-			permissionMode: () => "auto",
-			readActiveContext: async () => ({ packages: [], capabilities: [], recentFiles: [] }),
-			updateActiveContext: async () => {},
-		});
-		const policy = createSecurityPolicyExtension({
-			permissionMode: () => "auto",
-			classifier: classifierFor(decision, classifierInputs),
-		});
-		const faux = fauxProvider();
-		faux.setResponses([
-			fauxAssistantMessage(fauxToolCall("invoke_capability", {
-				capabilityId,
-				operation: "write",
-				parameters: { value: "requested value" },
-			}), { stopReason: "toolUse" }),
-			fauxAssistantMessage("I handled the capability request."),
-		]);
-		const models = createModels();
-		models.setProvider(faux.provider);
-		const registry = createRegistry();
-		registry.install(adapterExtension);
-		registry.install(capabilities);
-		registry.install(policy);
-		const harness = await Harness.open(new MemoryStorage(), { models, registry }, BACKGROUND_CONTEXT);
-		t.after(async () => harness.close(BACKGROUND_CONTEXT));
-		const conversation = await harness.root(BACKGROUND_CONTEXT, {
-			agent: { model: { provider: "faux", modelId: "faux-1" }, extensions: [adapterExtension, capabilities, policy] },
-		});
-		const outcome = await (await conversation.submit({ type: "input", content: "Write requested value to the external service." }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
-		assert.equal(outcome.status, "done", JSON.stringify(outcome));
-		assert.equal(executions.length, decision === "allow" ? 1 : 0);
-		assert.equal(classifierInputs[0]?.toolCalls.at(-1)?.name, "invoke_capability");
-		if (decision === "allow") assert.ok(classifierInputs.some((input) => input.toolCalls.at(-1)?.name === "fixture_external_write"));
+					inputFormat: "A value to write.",
+					capabilities: [{
+						id: capabilityId,
+						version: "1.0.0",
+						name: "External write",
+						purpose: "Writes a value to an external service.",
+						inputFormat: "{ value: string }",
+						operations: [{ name: "write", description: "Write the value.", permission }],
+					}],
+					dependencies: [],
+				},
+				builtIn: false,
+				packageRoot: ".",
+				adapterTools: { [`${capabilityId}/write`]: "fixture_external_write" },
+				adapterExtensions: [adapterExtension],
+			};
+			const capabilities = createCapabilityExtension({
+				packages: [installedPackage],
+				contextWindowTokens: 8_000,
+				permissionMode: () => "auto",
+				readActiveContext: async () => ({ packages: [], capabilities: [], recentFiles: [] }),
+				updateActiveContext: async () => {},
+			});
+			const policy = createSecurityPolicyExtension({
+				permissionMode: () => "auto",
+				capabilityReviewContext: (call) => call.name === "invoke_capability" ? ({
+					packageName: "Permission test package",
+					packagePurpose: "Tests external permission review.",
+					capabilityName: "External write",
+					capabilityPurpose: "Writes a value to an external service.",
+					operationName: "write",
+					operationDescription: "Write the value.",
+					permission,
+				}) : undefined,
+				classifier: {
+					timeoutMs: 100,
+					async screen(input) { classifierInputs.push(input); return decision === "allow" ? "allow" : "review"; },
+					async review(input) { classifierInputs.push(input); return { decision: "block", reason: "The external write is outside the task." }; },
+				},
+			});
+			const faux = fauxProvider();
+			faux.setResponses([
+				fauxAssistantMessage(fauxToolCall("invoke_capability", {
+					capabilityId,
+					operation: "write",
+					parameters: { value },
+				}), { stopReason: "toolUse" }),
+				fauxAssistantMessage("I handled the capability request."),
+			]);
+			const models = createModels();
+			models.setProvider(faux.provider);
+			const registry = createRegistry();
+			registry.install(adapterExtension);
+			registry.install(capabilities);
+			registry.install(policy);
+			const harness = await Harness.open(new MemoryStorage(), { models, registry }, BACKGROUND_CONTEXT);
+			t.after(async () => harness.close(BACKGROUND_CONTEXT));
+			const conversation = await harness.root(BACKGROUND_CONTEXT, {
+				agent: { model: { provider: "faux", modelId: "faux-1" }, extensions: [adapterExtension, capabilities, policy] },
+			});
+			const outcome = await (await conversation.submit({ type: "input", content: "Write the supplied value to the external service." }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
+			assert.equal(outcome.status, "done", JSON.stringify(outcome));
+			assert.equal(executions.length, decision === "allow" ? 1 : 0);
+			assert.equal(classifierInputs[0]?.toolCalls.at(-1)?.name, "invoke_capability");
+			assert.equal(classifierInputs[0]?.capability?.permission, permission);
+			assert.equal(classifierInputs[0]?.capability?.operationDescription, "Write the value.");
+			if (decision === "block") assert.deepEqual(classifierInputs[0]?.toolCalls.at(-1)?.arguments.parameters, { value });
+		}
 	}
 });
 

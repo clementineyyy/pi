@@ -2,9 +2,20 @@
 
 import type { JsonValue } from "@earendil-works/chord/json";
 
+export type CapabilityReviewContext = {
+	readonly packageName: string;
+	readonly packagePurpose: string;
+	readonly capabilityName: string;
+	readonly capabilityPurpose: string;
+	readonly operationName: string;
+	readonly operationDescription: string;
+	readonly permission: "allow" | "ask" | "deny";
+};
+
 export type ActionReviewInput = {
 	readonly userMessages: readonly string[];
 	readonly toolCalls: readonly { readonly name: string; readonly arguments: Readonly<Record<string, JsonValue>> }[];
+	readonly capability?: CapabilityReviewContext;
 };
 
 export type ActionReviewDecision =

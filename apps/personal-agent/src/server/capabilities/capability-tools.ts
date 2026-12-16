@@ -215,8 +215,8 @@ export function createCapabilityExtension(options: CapabilityToolOptions) {
 					const rule = options.permissionRule?.(capabilityId, operation);
 					const setting = options.permissionSetting?.(capabilityId, operation);
 					const effective = refinePermission(baseline, rule, setting);
-					if (effective === "deny") throw new Error(`Operation ${capabilityId}/${operation} is blocked by its effective permission.`);
 					const classifierReviewed = options.permissionMode?.() === "auto" && await api.memo<boolean>(`personal_agent_auto_reviewed:${api.callId}`, context) === true;
+					if (effective === "deny" && !classifierReviewed) throw new Error(`Operation ${capabilityId}/${operation} is blocked by its effective permission.`);
 					if (effective === "ask" && !classifierReviewed) {
 						if (!options.approvals) throw new Error(`Operation ${capabilityId}/${operation} requires user approval, but approval is unavailable.`);
 						await options.reportWaitingApproval?.(api);
@@ -325,7 +325,8 @@ function operationPermission(operations: readonly CapabilityOperation[], name: s
 	return operations.find((operation) => operation.name === name)!.permission;
 }
 
-function refinePermission(
+/** Resolves the most restrictive declared, configured, and user-selected operation permission. */
+export function refinePermission(
 	baseline: CapabilityPermission,
 	rule: CapabilityPermission | undefined,
 	setting: CapabilityPermission | undefined,

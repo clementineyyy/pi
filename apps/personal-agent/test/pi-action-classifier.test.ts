@@ -108,10 +108,20 @@ test("careful review parses one clarification question", async () => {
 test("classifier context contains only the supplied user request and executable calls", async () => {
 	const contexts: Context[] = [];
 	const adapter = classifier(["REVIEW"], contexts);
-	await adapter.screen({
+	const input = {
 		userMessages: ["Read README.md"],
 		toolCalls: [{ name: "read_file", arguments: { path: "README.md" } }],
-	});
+		capability: {
+			packageName: "Fixture package",
+			packagePurpose: "Provides fixture actions.",
+			capabilityName: "Fixture capability",
+			capabilityPurpose: "Reads fixture information.",
+			operationName: "lookup",
+			operationDescription: "Read fixture information.",
+			permission: "ask",
+		},
+	} as const;
+	await adapter.screen(input);
 	const context = contexts[0];
 	assert.ok(context);
 	assert.match(context.systemPrompt ?? "", /current project directory/u);
@@ -120,10 +130,7 @@ test("classifier context contains only the supplied user request and executable 
 	assert.equal(context.messages.length, 1);
 	const serialized = context.messages[0];
 	assert.ok(serialized?.role === "user");
-	assert.equal(serialized.content, JSON.stringify({
-		userMessages: ["Read README.md"],
-		toolCalls: [{ name: "read_file", arguments: { path: "README.md" } }],
-	}));
+	assert.equal(serialized.content, JSON.stringify(input));
 });
 
 test("production policy permits explicitly requested writes to named owner-PC paths", async () => {
@@ -149,6 +156,10 @@ test("production policy permits explicitly requested writes to named owner-PC pa
 	assert.match(systemPrompt, /runs on the owner's connected PC/u);
 	assert.match(systemPrompt, /explicitly requests a specific local path/u);
 	assert.match(systemPrompt, /Do not expand an explicit path request to unrelated files or directories/u);
+	assert.match(systemPrompt, /Relevant operations through installed capabilities may be used as a means to complete the user's task/u);
+	assert.match(systemPrompt, /effective allow, ask, or deny permission is context for the classifier, not an automatic decision/u);
+	assert.match(systemPrompt, /The permission label is not itself an allow, block, or approval decision/u);
+	assert.match(systemPrompt, /credentials, private data, or project contents to an external destination without explicit user authorization/u);
 	assert.doesNotMatch(systemPrompt, /only trusted work area/u);
 });
 

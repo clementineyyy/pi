@@ -5,7 +5,7 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import type { Message } from "@earendil-works/pi-ai";
 import { defineExtension, hook, ToolTask } from "@earendil-works/pi-durable";
 import type { Cursor, EntryRecord, HookApi, ToolHookCall, ToolHooks } from "@earendil-works/pi-durable";
-import type { ActionClassifier, ActionReviewInput } from "./action-classifier.ts";
+import type { ActionClassifier, ActionReviewInput, CapabilityReviewContext } from "./action-classifier.ts";
 import { reviewAction } from "./action-classifier.ts";
 import type { ExecutionPermissionMode } from "../shared/contracts.ts";
 import { looksLikeSecret, powerShellPermission } from "./pc-companion-tool.ts";
@@ -35,7 +35,7 @@ export type SecurityPolicyOptions = {
 	readonly permissionMode: () => ExecutionPermissionMode;
 	readonly classifier: ActionClassifier;
 	readonly requestApproval?: (call: ToolHookCall, api: HookApi, context: Context) => Promise<boolean>;
-	readonly capabilityDenyReason?: (call: ToolHookCall) => string | undefined;
+	readonly capabilityReviewContext?: (call: ToolHookCall) => CapabilityReviewContext | undefined;
 	readonly projectFileDenyReason?: (call: ToolHookCall, ownerPcRequested?: boolean) => Promise<string | undefined>;
 	readonly projectFileOperationAllowed?: (call: ToolHookCall) => Promise<boolean>;
 	readonly requestClarification?: (call: ToolHookCall, api: HookApi, question: string | undefined, context: Context) => Promise<Awaited<ReturnType<ToolHooks["beforeTool"]>>>;
@@ -82,7 +82,7 @@ export function createSecurityPolicyExtension(options: SecurityPolicyOptions) {
 					await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), reason, context);
 					return { block: refusal(reason) };
 					}
-					const denied = hardDenyReason(call) ?? options.capabilityDenyReason?.(call);
+					const denied = hardDenyReason(call);
 					if (denied !== undefined) {
 						await api.memo(callMemo(BLOCKED_MEMO, call.id), true, context);
 						await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), denied, context);
@@ -96,7 +96,7 @@ export function createSecurityPolicyExtension(options: SecurityPolicyOptions) {
 						await api.memo(callMemo(AUTO_REVIEWED_MEMO, call.id), true, context);
 						return;
 					}
-					const decision = await reviewAction(await reviewInput(api, call, options.clarificationReplies, context), options.classifier);
+					const decision = await reviewAction(await reviewInput(api, call, options.clarificationReplies, options.capabilityReviewContext, context), options.classifier);
 					if (decision.kind === "decision" && decision.decision === "clarification") {
 						return await options.requestClarification?.(call, api, decision.question, context) ?? {
 							block: "The classifier requested clarification, but the question could not be saved. Do not execute this action.",
@@ -217,6 +217,7 @@ async function reviewInput(
 	api: HookApi,
 	call: ToolHookCall,
 	clarificationReplies: SecurityPolicyOptions["clarificationReplies"],
+	capabilityReviewContext: SecurityPolicyOptions["capabilityReviewContext"],
 	context: Context,
 ): Promise<ActionReviewInput> {
 	const userMessages: string[] = [];
@@ -232,7 +233,8 @@ async function reviewInput(
 		if (!userMessages.includes(reply)) userMessages.push(reply);
 	}
 	if (!seenCallIds.has(call.id)) toolCalls.push({ name: call.name, arguments: classifierArguments(call.arguments) });
-	return { userMessages, toolCalls };
+	const capability = capabilityReviewContext?.(call);
+	return { userMessages, toolCalls, ...(capability === undefined ? {} : { capability }) };
 }
 
 async function latestRequestTargetsOwnerPc(api: HookApi, context: Context): Promise<boolean> {

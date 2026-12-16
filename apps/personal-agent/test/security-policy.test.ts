@@ -88,9 +88,10 @@ test("auto review receives only user messages and executable tool calls, then me
 	assert.equal(actionWasReviewed, true);
 });
 
-test("a hard capability deny bypasses classifier clarification", async (t) => {
+test("auto mode sends a capability permission to the classifier and asks only for missing facts", async (t) => {
 	let classifierCalled = false;
 	let actionExecuted = false;
+	const classifierInputs: ActionReviewInput[] = [];
 	const faux = fauxProvider();
 	const models = createModels();
 	models.setProvider(faux.provider);
@@ -109,12 +110,23 @@ test("a hard capability deny bypasses classifier clarification", async (t) => {
 	});
 	const policy = createSecurityPolicyExtension({
 		permissionMode: () => "auto",
-		capabilityDenyReason: (call) => call.arguments.capabilityId === "fixture/private" ? "Operation is denied." : undefined,
-		async requestClarification() { throw new Error("A hard deny must not ask for clarification."); },
+		capabilityReviewContext: (call) => call.arguments.capabilityId === "fixture/private" ? {
+			packageName: "Private operations",
+			packagePurpose: "Provides private operations.",
+			capabilityName: "Publishing",
+			capabilityPurpose: "Publishes selected content.",
+			operationName: "publish",
+			operationDescription: "Publish the selected content.",
+			permission: "deny",
+		} : undefined,
+		async requestClarification(call, _api, question) {
+			if (question !== undefined) assert.equal(call.name, "invoke_capability");
+			return question === undefined ? undefined : { block: "Waiting for a factual clarification." };
+		},
 		classifier: {
 			timeoutMs: 100,
-			async screen() { classifierCalled = true; return "review"; },
-			async review() { return { decision: "clarification", question: "Should I publish?" }; },
+			async screen(input) { classifierCalled = true; classifierInputs.push(input); return "review"; },
+			async review(input) { classifierInputs.push(input); return { decision: "clarification", question: "Which content should I publish?" }; },
 		},
 	});
 	const registry = createRegistry();
@@ -127,8 +139,10 @@ test("a hard capability deny bypasses classifier clarification", async (t) => {
 	});
 	const outcome = await (await conversation.submit({ type: "input", content: "Do not publish this capability." }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
 	assert.equal(outcome.status, "done", JSON.stringify(outcome));
-	assert.equal(classifierCalled, false);
+	assert.equal(classifierCalled, true);
 	assert.equal(actionExecuted, false);
+	assert.equal(classifierInputs[0]?.capability?.permission, "deny");
+	assert.equal(classifierInputs[1]?.capability?.operationDescription, "Publish the selected content.");
 });
 
 test("classifier unavailability blocks without asking for approval", async (t) => {
