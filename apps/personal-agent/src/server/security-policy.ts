@@ -2,7 +2,7 @@
 
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { Message } from "@earendil-works/pi-ai";
+import type { Message, ToolCall } from "@earendil-works/pi-ai";
 import { defineExtension, hook, ToolTask } from "@earendil-works/pi-durable";
 import type { Cursor, EntryRecord, HookApi, ToolHookCall, ToolHooks } from "@earendil-works/pi-durable";
 import type { ActionClassifier, ActionReviewInput, CapabilityReviewContext } from "./action-classifier.ts";
@@ -36,6 +36,8 @@ export type SecurityPolicyOptions = {
 	readonly classifier: ActionClassifier;
 	readonly requestApproval?: (call: ToolHookCall, api: HookApi, context: Context) => Promise<boolean>;
 	readonly capabilityReviewContext?: (call: ToolHookCall) => CapabilityReviewContext | undefined;
+	readonly isCapabilityAdapterTool?: (toolName: string) => boolean;
+	readonly capabilityAdapterMatches?: (parentCall: ToolCall, childToolName: string) => boolean;
 	readonly projectFileDenyReason?: (call: ToolHookCall, ownerPcRequested?: boolean) => Promise<string | undefined>;
 	readonly projectFileOperationAllowed?: (call: ToolHookCall) => Promise<boolean>;
 	readonly requestClarification?: (call: ToolHookCall, api: HookApi, question: string | undefined, context: Context) => Promise<Awaited<ReturnType<ToolHooks["beforeTool"]>>>;
@@ -87,6 +89,11 @@ export function createSecurityPolicyExtension(options: SecurityPolicyOptions) {
 						await api.memo(callMemo(BLOCKED_MEMO, call.id), true, context);
 						await api.memo(callMemo(BLOCK_REASON_MEMO, call.id), denied, context);
 						return { block: refusal(denied) };
+					}
+					if (call.parent && options.isCapabilityAdapterTool?.(call.name) &&
+						await parentCapabilityReviewContext(api, call, options.capabilityReviewContext, options.capabilityAdapterMatches, context) !== undefined) {
+						await api.memo(callMemo(AUTO_REVIEWED_MEMO, call.id), true, context);
+						return;
 					}
 					if (directlyAllowed(call)) {
 						await api.memo(callMemo(AUTO_REVIEWED_MEMO, call.id), true, context);
@@ -235,6 +242,33 @@ async function reviewInput(
 	if (!seenCallIds.has(call.id)) toolCalls.push({ name: call.name, arguments: classifierArguments(call.arguments) });
 	const capability = capabilityReviewContext?.(call);
 	return { userMessages, toolCalls, ...(capability === undefined ? {} : { capability }) };
+}
+
+async function parentCapabilityReviewContext(
+	api: HookApi,
+	call: ToolHookCall,
+	capabilityReviewContext: SecurityPolicyOptions["capabilityReviewContext"],
+	capabilityAdapterMatches: SecurityPolicyOptions["capabilityAdapterMatches"],
+	context: Context,
+): Promise<CapabilityReviewContext | undefined> {
+	if (!call.parent || !capabilityReviewContext || !capabilityAdapterMatches) return undefined;
+	let parentCall: ToolCall | undefined;
+	let cursor: Cursor | undefined;
+	do {
+		const page = await api.entries({ order: "ascending" }, ENTRY_PAGE_SIZE, cursor, context);
+		for (const entry of page.items) {
+			for (const message of entry.model ?? []) {
+				if (message.role !== "assistant") continue;
+				parentCall = message.content.find((item): item is ToolCall => item.type === "toolCall" && item.id === call.parent?.callId);
+				if (parentCall) break;
+			}
+			if (parentCall) break;
+		}
+		if (parentCall) break;
+		cursor = page.next;
+	} while (cursor !== undefined);
+	if (parentCall?.name !== "invoke_capability" || !capabilityAdapterMatches(parentCall, call.name)) return undefined;
+	return capabilityReviewContext(parentCall);
 }
 
 async function latestRequestTargetsOwnerPc(api: HookApi, context: Context): Promise<boolean> {

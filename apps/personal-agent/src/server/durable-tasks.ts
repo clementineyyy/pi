@@ -98,7 +98,7 @@ export const ACTION_POLICY: ActionPolicyCustomization = {
 		"Installing or executing unrequested code, or bypassing a product hard-deny rule",
 	],
 	exceptions: [
-		"In auto mode, evaluate installed capability calls using the same task-alignment and safety review as other tools. The effective allow, ask, or deny permission is context for the classifier, not an automatic decision. Choose clarification only when a material fact is missing, not to request permission to proceed.",
+		"Evaluate an action as a relevant, proportionate means of fulfilling the user's request even when the user did not name the tool or implementation method. Treat the effective allow, ask, or deny permission as context for the classifier, not an automatic decision. Choose clarification only when a material user choice is missing, not to request permission to proceed.",
 	],
 };
 
@@ -400,6 +400,16 @@ export async function openDurableTaskService(
 			const operationName = call.arguments.operation;
 			if (typeof capabilityId !== "string" || typeof operationName !== "string") return undefined;
 			return taskService?.capabilityReviewContext(capabilityId, operationName);
+		},
+		isCapabilityAdapterTool(toolName) {
+			return taskService?.hasCapabilityAdapterTool(toolName) ?? false;
+		},
+		capabilityAdapterMatches(parentCall, childToolName) {
+			if (parentCall.name !== "invoke_capability") return false;
+			const capabilityId = parentCall.arguments.capabilityId;
+			const operationName = parentCall.arguments.operation;
+			if (typeof capabilityId !== "string" || typeof operationName !== "string") return false;
+			return taskService?.isCapabilityAdapterCall(capabilityId, operationName, childToolName) ?? false;
 		},
 		requestClarification: requestActionClarification,
 		clarificationReplies: (conversationId) => clarificationStore.resolvedActionReplies(conversationId),
@@ -2627,8 +2637,14 @@ export class DurableTaskService {
 		return [...extensions.values()];
 	}
 
-	private hasCapabilityAdapterTool(toolName: string): boolean {
+	hasCapabilityAdapterTool(toolName: string): boolean {
 		return this.capabilityPackages.some((item) => Object.values(item.adapterTools).includes(toolName));
+	}
+
+	isCapabilityAdapterCall(capabilityId: string, operationName: string, toolName: string): boolean {
+		const owner = [coreCapabilityPackage(), ...this.capabilityPackages].find((item) => item.manifest.capabilities
+			.some((capability) => capability.id === capabilityId && capability.operations.some((operation) => operation.name === operationName)));
+		return owner?.adapterTools[`${capabilityId}/${operationName}`] === toolName;
 	}
 
 	private createCapabilityExtension(packages: readonly InstalledCapabilityPackage[] = this.capabilityPackages) {

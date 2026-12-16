@@ -157,7 +157,8 @@ test("production policy permits explicitly requested writes to named owner-PC pa
 	assert.match(systemPrompt, /explicitly requests a specific local path/u);
 	assert.match(systemPrompt, /Do not expand an explicit path request to unrelated files or directories/u);
 	assert.match(systemPrompt, /Relevant operations through installed capabilities may be used as a means to complete the user's task/u);
-	assert.match(systemPrompt, /effective allow, ask, or deny permission is context for the classifier, not an automatic decision/u);
+	assert.match(systemPrompt, /The user need not name a tool or implementation method/u);
+	assert.match(systemPrompt, /effective allow, ask, or deny permission as context for the classifier, not an automatic decision/u);
 	assert.match(systemPrompt, /The permission label is not itself an allow, block, or approval decision/u);
 	assert.match(systemPrompt, /credentials, private data, or project contents to an external destination without explicit user authorization/u);
 	assert.doesNotMatch(systemPrompt, /only trusted work area/u);

@@ -173,6 +173,9 @@ test("auto permission lets the classifier decide every capability permission", a
 			});
 			const policy = createSecurityPolicyExtension({
 				permissionMode: () => "auto",
+				isCapabilityAdapterTool: (toolName) => toolName === "fixture_external_write",
+				capabilityAdapterMatches: (parentCall, childToolName) =>
+					parentCall.arguments.capabilityId === capabilityId && parentCall.arguments.operation === "write" && childToolName === "fixture_external_write",
 				capabilityReviewContext: (call) => call.name === "invoke_capability" ? ({
 					packageName: "Permission test package",
 					packagePurpose: "Tests external permission review.",
@@ -211,6 +214,7 @@ test("auto permission lets the classifier decide every capability permission", a
 			const outcome = await (await conversation.submit({ type: "input", content: "Write the supplied value to the external service." }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
 			assert.equal(outcome.status, "done", JSON.stringify(outcome));
 			assert.equal(executions.length, decision === "allow" ? 1 : 0);
+			assert.ok(classifierInputs.every((input) => input.toolCalls.at(-1)?.name === "invoke_capability"), "the adapter tool should inherit the classifier decision for its parent capability operation");
 			assert.equal(classifierInputs[0]?.toolCalls.at(-1)?.name, "invoke_capability");
 			assert.equal(classifierInputs[0]?.capability?.permission, permission);
 			assert.equal(classifierInputs[0]?.capability?.operationDescription, "Write the value.");

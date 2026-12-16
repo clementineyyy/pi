@@ -32,7 +32,7 @@ test("a normal task can invoke the installed public search capability", { timeou
 		if (callIndex === 1) return { name: "load_capability_instructions", arguments: { capabilityId: PUBLIC_SEARCH_CAPABILITY_ID } };
 		if (callIndex === 2) return {
 			name: "invoke_capability",
-			arguments: { capabilityId: PUBLIC_SEARCH_CAPABILITY_ID, operation: "search", parameters: { query: "today's public news" } },
+			arguments: { capabilityId: PUBLIC_SEARCH_CAPABILITY_ID, operation: "search", parameters: { query: "Claude Duet and Codex Dot" } },
 		};
 		return undefined;
 	}, calls);
@@ -70,7 +70,9 @@ test("a normal task can invoke the installed public search capability", { timeou
 	const created = await postTask(`http://${service.host}:${service.port}`, "public-search-capability-request", "What is the difference between Claude Duet and Codex Dot?");
 	const completed = await waitForTask(`http://${service.host}:${service.port}`, created.id);
 	assert.equal(completed.state, "succeeded", completed.failure);
-	assert.deepEqual(searchCalls, ["today's public news"]);
+	assert.deepEqual(searchCalls, ["Claude Duet and Codex Dot"]);
+	assert.equal(classifierInputs.length, 1, "the installed search operation should be reviewed once at its capability boundary");
+	assert.equal(classifierInputs[0]?.toolCalls.at(-1)?.name, "invoke_capability");
 	assert.ok(calls[1]?.includes("public-web-search"), "the normal task should discover the public search capability");
 	assert.deepEqual(classifierInputs[0]?.capability, {
 		packageName: "公开网页搜索",
