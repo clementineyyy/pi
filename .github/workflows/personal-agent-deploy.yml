@@ -1,7 +1,9 @@
 name: Deploy Personal Agent
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
 
 permissions:
@@ -13,7 +15,12 @@ concurrency:
 
 jobs:
   prepare-envoy-image:
-    if: github.repository == 'clementineyyy/pi'
+    if: >-
+      github.repository == 'clementineyyy/pi' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Pull and archive the official Envoy image
@@ -32,7 +39,12 @@ jobs:
           retention-days: 1
 
   deploy:
-    if: github.repository == 'clementineyyy/pi'
+    if: >-
+      github.repository == 'clementineyyy/pi' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success'
     runs-on: [self-hosted, Linux, X64, personal-agent-deploy]
     needs: prepare-envoy-image
     timeout-minutes: 45
@@ -42,7 +54,7 @@ jobs:
         shell: bash
         run: echo "unix=$(date +%s)" >> "$GITHUB_OUTPUT"
 
-      - name: Check out pushed commit
+      - name: Check out CI-verified commit
         id: checkout
         continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,9 +63,10 @@ jobs:
           GIT_CONFIG_KEY_0: http.version
           GIT_CONFIG_VALUE_0: HTTP/1.1
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
 
-      - name: Retry checking out pushed commit
+      - name: Retry checking out CI-verified commit
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         env:
@@ -61,6 +74,7 @@ jobs:
           GIT_CONFIG_KEY_0: http.version
           GIT_CONFIG_VALUE_0: HTTP/1.1
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
 
       - name: Verify MySQL migration marker before source changes
