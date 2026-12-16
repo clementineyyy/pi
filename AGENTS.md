@@ -45,7 +45,7 @@ Binding for Chord v2 (`packages/chord/src/`) and its tests, when writing and whe
 
 ## Commands
 
-- Before connecting from this machine to the Aliyun ECS over SSH, read its current public IP from the [ECS instance console](https://ecs.console.aliyun.com/server/i-bp1bc1ywp5vda60kn0dw/detail?regionId=cn-hangzhou). The public IP changes daily; never reuse an IP from an earlier connection.
+- Before connecting from this machine to the Aliyun ECS over SSH, read its current public IP from the [ECS instance console](https://ecs.console.aliyun.com/server/i-bp1bc1ywp5vda60kn0dw/detail?regionId=cn-hangzhou). The public IP changes daily; never reuse an IP from an earlier connection. If the user explicitly provides today's public IP, use that IP directly without querying the console.
 - When diagnosing or debugging Personal Agent issues, you may connect to the Aliyun ECS from this machine over SSH and read backend/service logs to identify the actual failure cause. Before each connection, follow the current-IP rule above. Limit this access to diagnosis and log reading; do not change production state unless separately authorized.
 - After code changes (not docs): `npm run check` (full output, no tail). Fix all errors, warnings, and infos before committing. Does not run tests.
 - `apps/p2` is outside the root check and the root tests. After p2 changes also run `cd apps/p2 && npm run check`; p2's suite is `cd apps/p2 && npm test` (TUI tests need Node 26, browser tests need `CHROMIUM_BIN`).
