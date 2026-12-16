@@ -85,6 +85,9 @@ let listRefreshing = false;
 const pendingSubmissionKey = "pi.personal-agent.pending-submission";
 let pendingSubmission = readPendingSubmission();
 let pendingSubmissionSending = false;
+// Keep the submission's navigation context across retries so late responses cannot reopen an old conversation.
+let conversationNavigationVersion = 0;
+let pendingSubmissionNavigationVersion = conversationNavigationVersion;
 let pendingRetryTimer;
 let pendingRetryDelay = 1000;
 let proactiveEventStream;
@@ -189,7 +192,10 @@ function updateUrlState(mode) {
 }
 
 function showView(name, historyMode = "push") {
-	if (historyMode !== "restore") conversationSelectionInitialized = true;
+	if (historyMode !== "restore") {
+		conversationSelectionInitialized = true;
+		conversationNavigationVersion++;
+	}
 	activeView = name;
 	for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
 	if (name === "proactive" && proactiveScreen === "detail") proactiveComposerSlot.append(taskComposerDock);
@@ -1404,6 +1410,7 @@ function updateCharacterCount() {
 
 function openConversation(conversationId, historyMode = "push") {
 	conversationSelectionInitialized = true;
+	conversationNavigationVersion++;
 	selectedConversationId = conversationId;
 	showView("chat", "restore");
 	updateUrlState(historyMode);
@@ -1415,6 +1422,7 @@ function openConversation(conversationId, historyMode = "push") {
 
 function newConversation(historyMode = "push") {
 	conversationSelectionInitialized = true;
+	conversationNavigationVersion++;
 	selectedConversationId = null;
 	eventStream?.close();
 	eventStream = undefined;
@@ -1611,6 +1619,7 @@ function persistPendingSubmission(submission) {
 
 function clearPendingSubmission() {
 	pendingSubmission = undefined;
+	pendingSubmissionNavigationVersion = conversationNavigationVersion;
 	clearTimeout(pendingRetryTimer);
 	pendingRetryTimer = undefined;
 	pendingRetryDelay = 1000;
@@ -1639,6 +1648,7 @@ async function sendPendingSubmission() {
 	updateCharacterCount();
 	try {
 		const submission = pendingSubmission;
+		const submissionNavigationVersion = pendingSubmissionNavigationVersion;
 		const response = await fetch("/api/tasks", {
 			method: "POST",
 			headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -1654,18 +1664,21 @@ async function sendPendingSubmission() {
 		if (!response.ok) throw new Error(`服务暂不可用 (${response.status})`);
 		const task = await response.json();
 		if (!isResearchTask(task)) throw new Error("服务未返回有效任务，正在使用相同请求编号重试。");
+		const shouldFollowSubmission = submissionNavigationVersion === conversationNavigationVersion;
 		clearPendingSubmission();
-		conversationSelectionInitialized = true;
-		selectedConversationId = task.conversationId;
-		const continuingFromProactiveHistory = activeView === "proactive" && proactiveScreen === "detail";
-		if (continuingFromProactiveHistory) {
-			proactiveScreen = "home";
-			selectedProactiveTaskId = undefined;
-			openConversation(task.conversationId);
-		} else updateUrlState("push");
+		const continuingFromProactiveHistory = shouldFollowSubmission && activeView === "proactive" && proactiveScreen === "detail";
+		if (shouldFollowSubmission) {
+			conversationSelectionInitialized = true;
+			selectedConversationId = task.conversationId;
+			if (continuingFromProactiveHistory) {
+				proactiveScreen = "home";
+				selectedProactiveTaskId = undefined;
+				openConversation(task.conversationId);
+			} else updateUrlState("push");
+		}
 		updateTask(task);
-		if (requestInput.value.trim() === submission.request) requestInput.value = "";
-		if (!continuingFromProactiveHistory) connectConversationStream(task.conversationId);
+		if (shouldFollowSubmission && requestInput.value.trim() === submission.request) requestInput.value = "";
+		if (shouldFollowSubmission && !continuingFromProactiveHistory) connectConversationStream(task.conversationId);
 	formMessage.textContent = "已发送给 Cooky。";
 	} catch (error) {
 		setConnection(false, "消息待重试");
@@ -2334,6 +2347,7 @@ taskForm.addEventListener("submit", async (event) => {
 	};
 	if (!persistPendingSubmission(submission)) return;
 	pendingSubmission = submission;
+	pendingSubmissionNavigationVersion = conversationNavigationVersion;
 	updateCharacterCount();
 	void sendPendingSubmission();
 });
@@ -2453,6 +2467,7 @@ document.addEventListener("click", (event) => {
 	}
 });
 window.addEventListener("popstate", () => {
+	conversationNavigationVersion++;
 	const query = new URLSearchParams(location.search);
 	conversationSelectionInitialized = true;
 	const nextView = query.get("view");
