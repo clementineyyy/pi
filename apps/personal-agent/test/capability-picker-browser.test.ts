@@ -73,6 +73,7 @@ test(
 		const address = server.address() as AddressInfo;
 		browser = await startChromium(chromium!);
 		await browser.navigate(`http://127.0.0.1:${address.port}/`);
+		await browser.waitFor(`document.readyState === "complete"`);
 		await browser.waitFor(`document.querySelector("#plugin-picker") !== null`);
 		await browser.click("#plugin-picker");
 		await browser.waitFor(`document.querySelector("#plugin-menu")?.hidden === false`);
