@@ -274,7 +274,7 @@ a { color: inherit; }
 
 .message-row { display: grid; grid-template-columns: 31px minmax(0, 1fr); gap: 13px; width: 100%; margin: 21px 0; }
 .message-user { grid-template-columns: minmax(0, 1fr); justify-items: end; margin-top: 14px; }
-.message-user .message-body { max-width: min(83%, 620px); padding: 11px 16px; border-radius: 18px; background: #f3f3f5; }
+.message-user .message-body { max-width: min(83%, 620px); padding: 11px 16px; border-radius: 18px; background: var(--accent-soft); }
 .message-body { min-width: 0; }
 .message-copy-button { display: grid; width: 16px; height: 16px; flex: 0 0 16px; place-items: center; padding: 0; border: 0; background: transparent; color: #777980; cursor: pointer; }
 .message-copy-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.4; }
