@@ -75,6 +75,16 @@ test(
 		await browser.navigate(`http://127.0.0.1:${address.port}/`);
 		await browser.waitFor(`document.readyState === "complete"`);
 		await browser.waitFor(`document.querySelector("#plugin-picker") !== null`);
+		await browser.waitFor(`document.querySelector("#permission-mode-trigger")?.classList.contains("is-auto-mode")`);
+		assert.deepEqual(await browser.evaluate<{ readonly background: string; readonly iconColor: string; readonly textColor: string; readonly boxShadow: string }>(`(() => {
+			const trigger = document.querySelector("#permission-mode-trigger");
+			return {
+				background: getComputedStyle(trigger).backgroundColor,
+				iconColor: getComputedStyle(trigger.querySelector("svg:first-child")).color,
+				textColor: getComputedStyle(document.querySelector("#permission-mode-trigger-label")).color,
+				boxShadow: getComputedStyle(trigger).boxShadow,
+			};
+		})()`), { background: "rgb(255, 255, 255)", iconColor: "rgb(184, 50, 117)", textColor: "rgb(184, 50, 117)", boxShadow: "none" });
 		await browser.click("#plugin-picker");
 		await browser.waitFor(`document.querySelector("#plugin-menu")?.hidden === false`);
 		assert.equal(await browser.evaluate<string>(`document.querySelector("#plugin-picker")?.getAttribute("aria-expanded") ?? ""`), "true");

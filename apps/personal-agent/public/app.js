@@ -1760,6 +1760,7 @@ async function loadConfiguration() {
 }
 
 function updateComposerPermissionMode(mode) {
+	document.querySelector("#permission-mode-trigger").classList.toggle("is-auto-mode", mode === "auto");
 	const triggerLabel = document.querySelector("#permission-mode-trigger-label");
 	triggerLabel.textContent = mode === "auto" ? "Auto mode" : "人工审批";
 	for (const option of document.querySelectorAll("[data-permission-mode]")) {

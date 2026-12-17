@@ -255,6 +255,7 @@ a { color: inherit; }
 .permission-mode-menu { position: relative; }
 .permission-mode-trigger { display: inline-flex; min-height: 38px; align-items: center; gap: 7px; padding: 0 10px; border: 1px solid #e7e7eb; border-radius: 999px; background: #fff; color: #4d4f55; font: inherit; font-size: 11px; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease; }
 .permission-mode-trigger:hover, .permission-mode-trigger[aria-expanded="true"] { border-color: #d9d9de; background: #f7f7f8; }
+.permission-mode-trigger.is-auto-mode > svg:first-child, .permission-mode-trigger.is-auto-mode #permission-mode-trigger-label { color: #b83275; }
 .permission-mode-trigger:disabled { cursor: wait; opacity: .6; }
 .permission-mode-trigger > svg:first-child { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; }
 .permission-mode-trigger .permission-mode-chevron { width: 13px; height: 13px; fill: none; stroke: #85878d; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; }
