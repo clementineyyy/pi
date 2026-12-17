@@ -77,6 +77,12 @@ test("legacy archived capability calls recover usage from successful tool-call r
 		state: "completed",
 		updatedAt: "2026-12-16T08:00:40.000Z",
 	});
+	archive.recordExecutionStep(requestId, {
+		id: "tool:legacy-ordinary-call",
+		summary: "读取本地文件",
+		state: "completed",
+		updatedAt: "2026-12-16T08:00:50.000Z",
+	});
 	archive.appendMigratedMessage({
 		type: "migration.message",
 		eventId: "legacy-capability-call",
@@ -175,6 +181,36 @@ test("legacy archived capability calls recover usage from successful tool-call r
 			timestamp: Date.parse("2026-12-16T08:00:40.000Z"),
 		},
 	});
+	archive.appendMigratedMessage({
+		type: "migration.message",
+		eventId: "legacy-ordinary-call-message",
+		sourceEntryId: "17",
+		messageIndex: 0,
+		message: {
+			role: "assistant",
+			content: [{ type: "toolCall", id: "legacy-ordinary-call", name: "read_file", arguments: { path: "notes.txt" } }],
+			api: "openai-completions",
+			provider: "personal-agent",
+			model: "legacy-test-model",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			stopReason: "toolUse",
+			timestamp: Date.parse("2026-12-16T08:00:45.000Z"),
+		},
+	});
+	archive.appendMigratedMessage({
+		type: "migration.message",
+		eventId: "legacy-ordinary-call-result",
+		sourceEntryId: "18",
+		messageIndex: 0,
+		message: {
+			role: "toolResult",
+			toolCallId: "legacy-ordinary-call",
+			toolName: "read_file",
+			content: [{ type: "text", text: "Notes loaded." }],
+			isError: false,
+			timestamp: Date.parse("2026-12-16T08:00:50.000Z"),
+		},
+	});
 
 	const model = createModelEndpoint(() => undefined, []);
 	await listen(model);
@@ -208,6 +244,8 @@ test("legacy archived capability calls recover usage from successful tool-call r
 		capabilityName: "网页搜索",
 		operationName: "search",
 	}, "legacy direct calls to a package adapter should restore package usage metadata");
+	assert.equal(recovered.steps?.find((step) => step.id === "tool:legacy-ordinary-call")?.capabilityUse, undefined,
+		"ordinary successful tools should not be presented as package usage");
 
 	await service.close();
 	service = await startPersonalAgentServer({ env: {

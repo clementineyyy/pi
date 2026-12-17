@@ -34,6 +34,21 @@ if [ -d apps/p2 ]; then
   done
 fi
 
+# Personal Agent has its own TypeScript and browser-DOM checks outside the root config.
+for file in $STAGED_FILES; do
+  case "$file" in
+    apps/personal-agent/*)
+      echo "Checking apps/personal-agent..."
+      npm --prefix apps/personal-agent run check
+      if [ $? -ne 0 ]; then
+        echo "❌ apps/personal-agent checks failed."
+        exit 1
+      fi
+      break
+      ;;
+  esac
+done
+
 RUN_BROWSER_SMOKE=0
 for file in $STAGED_FILES; do
   case "$file" in

@@ -3,8 +3,12 @@
 import assert from "node:assert/strict";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { openPersonalAgentSessionArchive } from "../src/server/session-archive.ts";
+import { startPersonalAgentServer } from "../src/server/server.ts";
 import type { ResearchTask } from "../src/shared/contracts.ts";
 import { findChromium, startChromium, type ChromiumPage } from "./chromium.ts";
 
@@ -63,11 +67,131 @@ test(
 		});
 		await browser.waitFor("document.querySelector('.assistant-progress-summary')?.textContent.includes('已完成') === true");
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector('.assistant-answer .capability-use-status') === null`), true, "tasks without a successful capability invocation should omit the record");
+		fixture.updateTask({
+			...fixture.task(),
+			steps: fixture.task().steps?.map((step) => step.id === "search-call" ? {
+				...step,
+				capabilityUse: { packageName: "公开网页搜索", capabilityName: "网页搜索", operationName: "search" },
+			} : step),
+			updatedAt: "2026-12-08T00:00:06.000Z",
+		});
 
 		await browser.navigate(`http://127.0.0.1:${address.port}/?conversation=progress-conversation`);
 		await browser.waitFor("document.querySelector('.assistant-progress') !== null");
 		assert.match(await browser.evaluate<string>(`document.querySelector('.assistant-progress-steps')?.textContent ?? ''`), /Get-Date/u);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector('.assistant-progress')?.open ?? true`), false);
+		assert.match(await browser.evaluate<string>(`document.querySelector('.assistant-answer .capability-use-status')?.textContent ?? ''`), /本次回答使用了.*公开网页搜索.*网页搜索.*search/u,
+			"a restored conversation should show capability usage when it first loads from the task API");
+	},
+);
+
+test(
+	"a legacy archived adapter call appears beside the answer after the real service restores it",
+	{ skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 },
+	async (t) => {
+		const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-capability-usage-browser-"));
+		const sessionDir = join(directory, "sessions");
+		const conversationId = "legacy-capability-browser-conversation";
+		const requestId = "legacy-capability-browser-request";
+		const archive = openPersonalAgentSessionArchive({ cwd: process.cwd(), sessionDir, conversationId });
+		archive.append({
+			type: "submission.accepted",
+			eventId: `submission:${requestId}`,
+			requestId,
+			mode: "chat",
+			request: "Search for current information.",
+			submittedAt: "2026-12-16T08:00:00.000Z",
+		});
+		archive.append({
+			type: "task.checkpoint",
+			eventId: `task-checkpoint:${requestId}:succeeded`,
+			taskId: requestId,
+			checkpoint: JSON.stringify({ state: "succeeded", entry: 10, answer: 20 }),
+			createdAt: "2026-12-16T08:01:00.000Z",
+		});
+		archive.append({
+			type: "submission.state",
+			eventId: `submission-state:${requestId}:succeeded`,
+			requestId,
+			state: "succeeded",
+			updatedAt: "2026-12-16T08:01:00.000Z",
+		});
+		archive.append({
+			type: "submission.result",
+			eventId: `submission-result:${requestId}`,
+			requestId,
+			summary: "Search completed.",
+			sources: [],
+			updatedAt: "2026-12-16T08:01:00.000Z",
+		});
+		archive.recordExecutionStep(requestId, {
+			id: "tool:legacy-direct-adapter-call",
+			summary: "搜索网页",
+			state: "completed",
+			updatedAt: "2026-12-16T08:00:40.000Z",
+		});
+		archive.appendMigratedMessage({
+			type: "migration.message",
+			eventId: "legacy-direct-adapter-call-message",
+			sourceEntryId: "11",
+			messageIndex: 0,
+			message: {
+				role: "assistant",
+				content: [{ type: "toolCall", id: "legacy-direct-adapter-call", name: "public_web_search", arguments: { query: "current information" } }],
+				api: "openai-completions",
+				provider: "personal-agent",
+				model: "legacy-test-model",
+				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				stopReason: "toolUse",
+				timestamp: Date.parse("2026-12-16T08:00:10.000Z"),
+			},
+		});
+		archive.appendMigratedMessage({
+			type: "migration.message",
+			eventId: "legacy-direct-adapter-result",
+			sourceEntryId: "12",
+			messageIndex: 0,
+			message: {
+				role: "toolResult",
+				toolCallId: "legacy-direct-adapter-call",
+				toolName: "public_web_search",
+				content: [{ type: "text", text: "Search results returned." }],
+				isError: false,
+				timestamp: Date.parse("2026-12-16T08:00:40.000Z"),
+			},
+		});
+
+		const model = createServer((_request, response) => response.writeHead(404).end());
+		await listen(model);
+		const modelAddress = model.address() as AddressInfo;
+		const service = await startPersonalAgentServer({
+			env: {
+				AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+				AGENT_MODEL_ID: "legacy-capability-browser-test-model",
+				AGENT_MODEL_API_KEY: "legacy-capability-browser-test-key",
+				AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+				AGENT_SESSION_ARCHIVE_DIR: sessionDir,
+			},
+			staticAssets: {
+				"index.html": await readPublicAsset("index.html"),
+				"app.js": await readPublicAsset("app.js"),
+				"style.css": await readPublicAsset("style.css"),
+				"markdown-it.min.js": await readFile(new URL("../../../node_modules/markdown-it/dist/markdown-it.min.js", import.meta.url), "utf8"),
+			},
+		});
+		let browser: ChromiumPage | undefined;
+		t.after(async () => {
+			await browser?.close();
+			await service.close();
+			await close(model);
+			await rm(directory, { recursive: true, force: true });
+		});
+
+		browser = await startChromium(chromium!);
+		await browser.navigate(`http://${service.host}:${service.port}/?conversation=${conversationId}`);
+		await browser.waitFor("document.querySelector('.assistant-answer .capability-use-status') !== null");
+		assert.match(await browser.evaluate<string>(`document.querySelector('.assistant-answer .capability-use-status')?.textContent ?? ''`),
+			/本次回答使用了.*公开网页搜索.*网页搜索.*search/u);
 	},
 );
 
@@ -124,9 +248,15 @@ async function createBrowserFixture(): Promise<BrowserFixture> {
 }
 
 async function sendAsset(response: ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css", contentType: string): Promise<void> {
-	const source = await readFile(fileName === "markdown-it.min.js" ? new URL("../../../node_modules/markdown-it/dist/markdown-it.min.js", import.meta.url) : new URL(`../public/${fileName}`, import.meta.url), "utf8");
+	const source = fileName === "markdown-it.min.js"
+		? await readFile(new URL("../../../node_modules/markdown-it/dist/markdown-it.min.js", import.meta.url), "utf8")
+		: await readPublicAsset(fileName);
 	response.writeHead(200, { "Content-Type": contentType });
 	response.end(fileName === "index.html" ? source.replace(/<link[^>]+fonts\.googleapis\.com[^>]*>/gu, "") : source);
+}
+
+async function readPublicAsset(fileName: "index.html" | "app.js" | "style.css"): Promise<string> {
+	return readFile(new URL(`../public/${fileName}`, import.meta.url), "utf8");
 }
 
 function sendEventStream(response: ServerResponse, event: string, data: unknown): void {
