@@ -76,6 +76,7 @@ test(
 		await browser.waitFor(`document.readyState === "complete"`);
 		await browser.waitFor(`document.querySelector("#plugin-picker") !== null`);
 		await browser.waitFor(`document.querySelector("#permission-mode-trigger")?.classList.contains("is-auto-mode")`);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#composer-permission-status") !== null`), false);
 		assert.deepEqual(await browser.evaluate<{ readonly background: string; readonly iconColor: string; readonly textColor: string; readonly boxShadow: string }>(`(() => {
 			const trigger = document.querySelector("#permission-mode-trigger");
 			return {

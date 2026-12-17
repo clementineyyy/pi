@@ -1769,11 +1769,9 @@ function updateComposerPermissionMode(mode) {
 }
 
 async function persistPermissionMode(mode) {
-	const composerStatus = document.querySelector("#composer-permission-status");
 	const trigger = document.querySelector("#permission-mode-trigger");
 	permissionModeSaveVersion++;
 	trigger.disabled = true;
-	composerStatus.textContent = "正在保存…";
 	try {
 		const result = await readJson(await fetch("/api/permission-mode", {
 			method: "PUT",
@@ -1781,10 +1779,8 @@ async function persistPermissionMode(mode) {
 			body: JSON.stringify({ permissionMode: mode }),
 		}));
 		updateComposerPermissionMode(result.permissionMode);
-		composerStatus.textContent = result.permissionMode === "auto" ? "Auto mode 已启用。" : "人工审批已启用。";
 		return true;
-	} catch (error) {
-		composerStatus.textContent = error instanceof Error ? error.message : "无法保存权限模式。";
+	} catch {
 		void loadConfiguration();
 		return false;
 	} finally {
