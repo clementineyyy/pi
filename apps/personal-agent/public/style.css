@@ -61,6 +61,8 @@ a { color: inherit; }
 .history-item-row { position: relative; min-width: 0; }
 .history-item { display: block; width: 100%; min-width: 0; min-height: 44px; padding: 10px 46px 10px 11px; overflow: hidden; border: 0; border-radius: 8px; background: transparent; color: #414247; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background-color 140ms ease; }
 .history-item:hover, .history-item.is-active, .history-item-row:focus-within .history-item { background: #ececef; }
+#task-list.has-open-conversation-menu .history-item { background: transparent; transition: none; }
+#task-list.has-open-conversation-menu .history-item.is-menu-open { background: #ececef; }
 .history-item-menu { top: 4px; right: 4px; transform: none; }
 .history-item-menu .proactive-task-menu-trigger { width: 34px; min-height: 34px; }
 .history-item-meta { display: none; margin-top: 4px; color: var(--foreground-subtle); font-size: 10px; }

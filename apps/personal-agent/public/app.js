@@ -867,6 +867,7 @@ function conversations() {
 }
 
 function renderHistory() {
+	taskList.classList.remove("has-open-conversation-menu");
 	for (const popup of document.querySelectorAll(".conversation-menu-popup")) popup.remove();
 	taskList.replaceChildren();
 	const items = conversations();
@@ -925,8 +926,15 @@ function createConversationMenu(conversation, title) {
 	document.body.append(popup);
 	trigger.addEventListener("click", (event) => {
 		event.stopPropagation();
+		if (popup.hidden) {
+			for (const openTrigger of document.querySelectorAll(".history-item-menu .proactive-task-menu-trigger[aria-expanded='true']")) {
+				if (openTrigger !== trigger) closeProactiveMenu(openTrigger);
+			}
+		}
 		popup.hidden = !popup.hidden;
 		trigger.setAttribute("aria-expanded", String(!popup.hidden));
+		menu.closest(".history-item-row").querySelector(".history-item").classList.toggle("is-menu-open", !popup.hidden);
+		taskList.classList.toggle("has-open-conversation-menu", !popup.hidden);
 		if (!popup.hidden) positionConversationMenuPopup(trigger, popup);
 	});
 	const rename = document.createElement("button");
@@ -2487,6 +2495,10 @@ function closeProactiveMenu(trigger) {
 	trigger.setAttribute("aria-expanded", "false");
 	const popupId = trigger.getAttribute("aria-controls");
 	if (popupId) document.getElementById(popupId)?.setAttribute("hidden", "");
+	const historyItem = trigger.closest(".history-item-row")?.querySelector(".history-item");
+	if (historyItem) historyItem.classList.remove("is-menu-open");
+	if (!document.querySelector(".history-item-menu .proactive-task-menu-trigger[aria-expanded='true']"))
+		taskList.classList.remove("has-open-conversation-menu");
 }
 document.addEventListener("click", (event) => {
 	if (!event.target.closest(".composer-tools") && !document.querySelector("#plugin-menu").hidden) {
