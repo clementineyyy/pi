@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent/core/session-manager";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { Message } from "@earendil-works/pi-ai";
-import type { ExecutionStep, ProactiveNotification, ProactiveTask, TaskFileReference, TaskMode } from "../shared/contracts.ts";
+import type { CapabilityUse, ExecutionStep, ProactiveNotification, ProactiveTask, TaskFileReference, TaskMode } from "../shared/contracts.ts";
 import type { CapabilityCatalogTruncationRecord } from "./capabilities/prompt-catalog.ts";
 import { isGeneratedCloudFileReference, type GeneratedCloudFileReference } from "./generated-cloud-files.ts";
 import { formatTaskRequestForModel, isTaskFileReferences } from "./task-file-references.ts";
@@ -187,7 +187,8 @@ export class PersonalAgentSessionArchive {
 	/** Records one changed execution step and projects the latest state for every step in the task. */
 	recordExecutionStep(requestId: string, step: ExecutionStep): void {
 		const previous = this.executionSteps(requestId).find((candidate) => candidate.id === step.id);
-		if (previous?.summary === step.summary && previous.state === step.state) return;
+		if (previous?.summary === step.summary && previous.state === step.state &&
+			JSON.stringify(previous.capabilityUse) === JSON.stringify(step.capabilityUse)) return;
 		this.append({
 			type: "execution.step",
 			eventId: `execution-step:${randomUUID()}`,
@@ -446,7 +447,12 @@ function isPersonalAgentSessionEvent(value: unknown): value is PersonalAgentSess
 function isExecutionStep(value: unknown): value is ExecutionStep {
 	return isRecord(value) && typeof value.id === "string" && typeof value.summary === "string" &&
 		(value.state === "running" || value.state === "waiting_approval" || value.state === "waiting_pc" || value.state === "completed" || value.state === "failed") &&
-		typeof value.updatedAt === "string";
+		typeof value.updatedAt === "string" && (value.capabilityUse === undefined || isCapabilityUse(value.capabilityUse));
+}
+
+function isCapabilityUse(value: unknown): value is CapabilityUse {
+	return isRecord(value) && typeof value.packageName === "string" &&
+		typeof value.capabilityName === "string" && typeof value.operationName === "string";
 }
 
 function isTaskMode(value: unknown): value is TaskMode {

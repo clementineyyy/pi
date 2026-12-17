@@ -24,8 +24,206 @@ const PACKAGE_ID = "fixture/trip-workflow";
 const CAPABILITY_ID = "fixture/reservation-lookup";
 const PUBLIC_SEARCH_CAPABILITY_ID = "personal-agent/public-web-search";
 
+test("legacy archived capability calls recover usage from successful tool-call records", { timeout: 30_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-legacy-capability-usage-"));
+	const sessionDir = join(directory, "sessions");
+	const requestId = "legacy-capability-usage-request";
+	const archive = openPersonalAgentSessionArchive({ cwd: process.cwd(), sessionDir, conversationId: "legacy-capability-usage-conversation" });
+	archive.append({
+		type: "submission.accepted",
+		eventId: `submission:${requestId}`,
+		requestId,
+		mode: "chat",
+		request: "Search for current information.",
+		submittedAt: "2026-12-16T08:00:00.000Z",
+	});
+	archive.append({
+		type: "task.checkpoint",
+		eventId: `task-checkpoint:${requestId}:succeeded`,
+		taskId: requestId,
+		checkpoint: JSON.stringify({ state: "succeeded", entry: 10, answer: 20 }),
+		createdAt: "2026-12-16T08:01:00.000Z",
+	});
+	archive.append({
+		type: "submission.state",
+		eventId: `submission-state:${requestId}:succeeded`,
+		requestId,
+		state: "succeeded",
+		updatedAt: "2026-12-16T08:01:00.000Z",
+	});
+	archive.append({
+		type: "submission.result",
+		eventId: `submission-result:${requestId}`,
+		requestId,
+		summary: "Search completed.",
+		sources: [],
+		updatedAt: "2026-12-16T08:01:00.000Z",
+	});
+	archive.recordExecutionStep(requestId, {
+		id: "tool:legacy-capability-call",
+		summary: "调用 invoke_capability",
+		state: "completed",
+		updatedAt: "2026-12-16T08:00:20.000Z",
+	});
+	archive.recordExecutionStep(requestId, {
+		id: "tool:legacy-failed-capability-call",
+		summary: "调用 invoke_capability",
+		state: "failed",
+		updatedAt: "2026-12-16T08:00:30.000Z",
+	});
+	archive.recordExecutionStep(requestId, {
+		id: "tool:legacy-direct-adapter-call",
+		summary: "搜索网页",
+		state: "completed",
+		updatedAt: "2026-12-16T08:00:40.000Z",
+	});
+	archive.appendMigratedMessage({
+		type: "migration.message",
+		eventId: "legacy-capability-call",
+		sourceEntryId: "11",
+		messageIndex: 0,
+		message: {
+			role: "assistant",
+			content: [{ type: "toolCall", id: "legacy-capability-call", name: "invoke_capability", arguments: {
+				capabilityId: PUBLIC_SEARCH_CAPABILITY_ID,
+				operation: "search",
+				parameters: { query: "current information" },
+			} }],
+			api: "openai-completions",
+			provider: "personal-agent",
+			model: "legacy-test-model",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			stopReason: "toolUse",
+			timestamp: Date.parse("2026-12-16T08:00:10.000Z"),
+		},
+	});
+	archive.appendMigratedMessage({
+		type: "migration.message",
+		eventId: "legacy-capability-result",
+		sourceEntryId: "12",
+		messageIndex: 0,
+		message: {
+			role: "toolResult",
+			toolCallId: "legacy-capability-call",
+			toolName: "invoke_capability",
+			content: [{ type: "text", text: "Search results returned." }],
+			isError: false,
+			timestamp: Date.parse("2026-12-16T08:00:20.000Z"),
+		},
+	});
+	archive.appendMigratedMessage({
+		type: "migration.message",
+		eventId: "legacy-failed-capability-call",
+		sourceEntryId: "13",
+		messageIndex: 0,
+		message: {
+			role: "assistant",
+			content: [{ type: "toolCall", id: "legacy-failed-capability-call", name: "invoke_capability", arguments: {
+				capabilityId: PUBLIC_SEARCH_CAPABILITY_ID,
+				operation: "search",
+				parameters: { query: "failed search" },
+			} }],
+			api: "openai-completions",
+			provider: "personal-agent",
+			model: "legacy-test-model",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			stopReason: "toolUse",
+			timestamp: Date.parse("2026-12-16T08:00:25.000Z"),
+		},
+	});
+	archive.appendMigratedMessage({
+		type: "migration.message",
+		eventId: "legacy-failed-capability-result",
+		sourceEntryId: "14",
+		messageIndex: 0,
+		message: {
+			role: "toolResult",
+			toolCallId: "legacy-failed-capability-call",
+			toolName: "invoke_capability",
+			content: [{ type: "text", text: "Operation failed." }],
+			isError: true,
+			timestamp: Date.parse("2026-12-16T08:00:30.000Z"),
+		},
+	});
+	archive.appendMigratedMessage({
+		type: "migration.message",
+		eventId: "legacy-direct-adapter-call-message",
+		sourceEntryId: "15",
+		messageIndex: 0,
+		message: {
+			role: "assistant",
+			content: [{ type: "toolCall", id: "legacy-direct-adapter-call", name: "public_web_search", arguments: { query: "current information" } }],
+			api: "openai-completions",
+			provider: "personal-agent",
+			model: "legacy-test-model",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			stopReason: "toolUse",
+			timestamp: Date.parse("2026-12-16T08:00:35.000Z"),
+		},
+	});
+	archive.appendMigratedMessage({
+		type: "migration.message",
+		eventId: "legacy-direct-adapter-result",
+		sourceEntryId: "16",
+		messageIndex: 0,
+		message: {
+			role: "toolResult",
+			toolCallId: "legacy-direct-adapter-call",
+			toolName: "public_web_search",
+			content: [{ type: "text", text: "Search results returned." }],
+			isError: false,
+			timestamp: Date.parse("2026-12-16T08:00:40.000Z"),
+		},
+	});
+
+	const model = createModelEndpoint(() => undefined, []);
+	await listen(model);
+	const modelAddress = model.address() as AddressInfo;
+	let service = await startPersonalAgentServer({ env: {
+		AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+		AGENT_MODEL_ID: "legacy-capability-usage-test-model",
+		AGENT_MODEL_API_KEY: "legacy-capability-usage-test-key",
+		AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+		AGENT_SESSION_ARCHIVE_DIR: sessionDir,
+	} });
+	t.after(async () => {
+		await service.close();
+		await close(model);
+		await rm(directory, { recursive: true, force: true });
+	});
+	const origin = `http://${service.host}:${service.port}`;
+	const recovered = await fetch(`${origin}/api/tasks/${encodeURIComponent(requestId)}`).then((response) => response.json()) as ResearchTask;
+	assert.deepEqual(recovered.steps?.filter((step) => step.capabilityUse).map((step) => step.capabilityUse), [{
+		packageName: "公开网页搜索",
+		capabilityName: "网页搜索",
+		operationName: "search",
+	}, {
+		packageName: "公开网页搜索",
+		capabilityName: "网页搜索",
+		operationName: "search",
+	}], "the archived successful invocation should restore its package usage metadata");
+	assert.equal(recovered.steps?.find((step) => step.id === "tool:legacy-failed-capability-call")?.capabilityUse, undefined, "failed calls should not be presented as package usage");
+	assert.deepEqual(recovered.steps?.find((step) => step.id === "tool:legacy-direct-adapter-call")?.capabilityUse, {
+		packageName: "公开网页搜索",
+		capabilityName: "网页搜索",
+		operationName: "search",
+	}, "legacy direct calls to a package adapter should restore package usage metadata");
+
+	await service.close();
+	service = await startPersonalAgentServer({ env: {
+		AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+		AGENT_MODEL_ID: "legacy-capability-usage-test-model",
+		AGENT_MODEL_API_KEY: "legacy-capability-usage-test-key",
+		AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
+		AGENT_SESSION_ARCHIVE_DIR: sessionDir,
+	} });
+	const restored = await fetch(`http://${service.host}:${service.port}/api/tasks/${encodeURIComponent(requestId)}`).then((response) => response.json()) as ResearchTask;
+	assert.deepEqual(restored.steps?.filter((step) => step.capabilityUse).map((step) => step.capabilityUse), recovered.steps?.filter((step) => step.capabilityUse).map((step) => step.capabilityUse), "recovered package usage should persist after a service restart");
+});
+
 test("a normal task can invoke the installed public search capability", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-public-search-capability-"));
+	const sessionDir = join(directory, "sessions");
 	const calls: string[] = [];
 	const model = createModelEndpoint((callIndex) => {
 		if (callIndex === 0) return { name: "search_capabilities", arguments: { query: "current public information" } };
@@ -57,7 +255,7 @@ test("a normal task can invoke the installed public search capability", { timeou
 			AGENT_MODEL_API_KEY: "public-search-capability-test-key",
 			AGENT_SEARCH_MCP_URL: `http://127.0.0.1:${searchAddress.port}/mcp`,
 			AGENT_STORAGE_PATH: join(directory, "agent.sqlite"),
-			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
+			AGENT_SESSION_ARCHIVE_DIR: sessionDir,
 		},
 	});
 	t.after(async () => {
@@ -67,10 +265,16 @@ test("a normal task can invoke the installed public search capability", { timeou
 		await rm(directory, { recursive: true, force: true });
 	});
 
-	const created = await postTask(`http://${service.host}:${service.port}`, "public-search-capability-request", "What is the difference between Claude Duet and Codex Dot?");
-	const completed = await waitForTask(`http://${service.host}:${service.port}`, created.id);
+	const origin = `http://${service.host}:${service.port}`;
+	const created = await postTask(origin, "public-search-capability-request", "What is the difference between Claude Duet and Codex Dot?");
+	const completed = await waitForTask(origin, created.id);
 	assert.equal(completed.state, "succeeded", completed.failure);
 	assert.deepEqual(searchCalls, ["Claude Duet and Codex Dot"]);
+	assert.deepEqual(completed.steps?.filter((step) => step.capabilityUse).map((step) => step.capabilityUse), [{
+		packageName: "公开网页搜索",
+		capabilityName: "网页搜索",
+		operationName: "search",
+	}], "the completed task should retain the capability package used to produce its answer");
 	assert.equal(classifierInputs.length, 1, "the installed search operation should be reviewed once at its capability boundary");
 	assert.equal(classifierInputs[0]?.toolCalls.at(-1)?.name, "invoke_capability");
 	assert.ok(calls[1]?.includes("public-web-search"), "the normal task should discover the public search capability");
@@ -83,6 +287,17 @@ test("a normal task can invoke the installed public search capability", { timeou
 		operationDescription: "搜索公开网页。",
 		permission: "allow",
 	});
+	const archive = openPersonalAgentSessionArchive({ cwd: process.cwd(), sessionDir, conversationId: completed.conversationId });
+	const successfulCapabilityStep = archive.executionSteps(created.id).find((step) => step.capabilityUse);
+	assert.ok(successfulCapabilityStep);
+	const { capabilityUse: _capabilityUse, ...legacyStep } = successfulCapabilityStep;
+	archive.recordExecutionStep(created.id, legacyStep);
+	const recovered = await fetch(`${origin}/api/tasks/${encodeURIComponent(created.id)}`).then((response) => response.json()) as ResearchTask;
+	assert.deepEqual(recovered.steps?.filter((step) => step.capabilityUse).map((step) => step.capabilityUse), [{
+		packageName: "公开网页搜索",
+		capabilityName: "网页搜索",
+		operationName: "search",
+	}], "durable task history should restore usage metadata from its archived model transcript");
 });
 
 function createPublicSearchEndpoint(searchCalls: string[]): Server {
@@ -151,6 +366,11 @@ test("the task harness discovers and invokes an installed capability by stable I
 	const completed = await waitForTask(origin, created.id);
 	assert.equal(completed.state, "succeeded");
 	assert.equal(completed.summary, "The Osaka reservation lookup succeeded.");
+	assert.deepEqual(completed.steps?.filter((step) => step.capabilityUse).map((step) => step.capabilityUse), [{
+		packageName: "Trip workflow",
+		capabilityName: "Reservation lookup",
+		operationName: "lookup",
+	}], "the result should identify the installed package, capability, and operation");
 	assert.deepEqual(completed.sources, [
 		{ title: "Reservation source", url: "https://example.com/reservations", snippet: "Available dates" },
 		{ title: "Policy source", url: "https://example.com/policy", snippet: "Reservation policy" },
@@ -169,8 +389,10 @@ test("the task harness discovers and invokes an installed capability by stable I
 	assert.equal(stream.status, 200);
 	const snapshot = await readFirstSnapshot(stream);
 	assert.equal(snapshot.find((task) => task.id === created.id)?.summary, completed.summary, "the SSE snapshot should include the completed result");
+	assert.deepEqual(snapshot.find((task) => task.id === created.id)?.steps?.filter((step) => step.capabilityUse).map((step) => step.capabilityUse), completed.steps?.filter((step) => step.capabilityUse).map((step) => step.capabilityUse), "conversation snapshots should retain capability use metadata");
 	const archiveExport = await fetch(`${origin}/api/export`).then((response) => response.json()) as { readonly files: readonly { readonly content: string }[] };
 	assert.ok(archiveExport.files.some((file) => file.content.includes("capability.context.updated")), "active capability context should be persisted to the session archive");
+	assert.ok(archiveExport.files.some((file) => file.content.includes("Trip workflow") && file.content.includes("Reservation lookup")), "capability use metadata should persist in the session archive");
 });
 
 test("a checkpointed task restores its active capability instructions", { timeout: 30_000 }, async (t) => {
@@ -1046,5 +1268,4 @@ async function close(server: Server): Promise<void> {
 		server.closeAllConnections();
 	});
 }
-
 

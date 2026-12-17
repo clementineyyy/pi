@@ -1088,6 +1088,8 @@ function renderConversation() {
 			renderProgressSteps(assistantMessage.body, task);
 			const answer = document.createElement("div");
 			answer.className = "message-text assistant-answer";
+			const capabilityUsage = renderCapabilityUsage(task);
+			if (capabilityUsage) answer.append(capabilityUsage);
 			answer.append(renderMarkdown(task.summary || "Cooky 没有返回内容。"));
 			assistantMessage.body.append(answer);
 			renderSources(assistantMessage.body, task.sources, task.id);
@@ -1103,6 +1105,38 @@ function renderConversation() {
 	requestAnimationFrame(() => {
 		conversationScroll.scrollTop = conversationScroll.scrollHeight;
 	});
+}
+
+function renderCapabilityUsage(task) {
+	const usesByPackage = new Map();
+	for (const step of task.steps ?? []) {
+		const use = step.capabilityUse;
+		if (!use) continue;
+		const operations = usesByPackage.get(use.packageName) ?? new Set();
+		operations.add(`${use.capabilityName} · ${use.operationName}`);
+		usesByPackage.set(use.packageName, operations);
+	}
+	if (usesByPackage.size === 0) return undefined;
+	const status = document.createElement("div");
+	status.className = "capability-use-status";
+	status.setAttribute("aria-label", "本次回答使用的能力包");
+	const label = document.createElement("span");
+	label.className = "capability-use-label";
+	label.textContent = "本次回答使用了";
+	status.append(label);
+	for (const [packageName, operations] of usesByPackage) {
+		const item = document.createElement("span");
+		item.className = "capability-use-item";
+		const packageBadge = document.createElement("span");
+		packageBadge.className = "capability-use-package";
+		packageBadge.textContent = packageName;
+		const details = document.createElement("span");
+		details.className = "capability-use-details";
+		details.textContent = [...operations].join("、");
+		item.append(packageBadge, details);
+		status.append(item);
+	}
+	return status;
 }
 
 function renderProgressSteps(parent, task) {

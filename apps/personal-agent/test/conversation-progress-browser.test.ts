@@ -38,14 +38,31 @@ test(
 		fixture.updateTask({
 			...fixture.task(),
 			steps: [
-				{ id: "search-call", summary: "搜索网页", state: "completed", updatedAt: "2026-12-08T00:00:02.000Z" },
+				{
+					id: "search-call",
+					summary: "搜索网页",
+					state: "completed",
+					updatedAt: "2026-12-08T00:00:02.000Z",
+					capabilityUse: { packageName: "公开网页搜索", capabilityName: "网页搜索", operationName: "search" },
+				},
 				{ id: "powershell-call", summary: "运行 PowerShell：Get-Date", state: "completed", updatedAt: "2026-12-08T00:00:03.000Z" },
 			],
+			summary: "The weather should remain mild this week.",
 			state: "succeeded",
 			updatedAt: "2026-12-08T00:00:04.000Z",
 		});
 		await browser.waitFor("document.querySelector('.assistant-progress-summary')?.textContent.includes('已完成') === true");
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector('.assistant-progress')?.open ?? false`), true);
+		assert.match(await browser.evaluate<string>(`document.querySelector('.assistant-answer .capability-use-status')?.textContent ?? ''`), /本次回答使用了.*公开网页搜索.*网页搜索.*search/u);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector('.capability-use-status')?.parentElement?.firstElementChild === document.querySelector('.capability-use-status')`), true, "the capability record should lead the final answer");
+
+		fixture.updateTask({
+			...fixture.task(),
+			steps: fixture.task().steps?.map(({ capabilityUse: _capabilityUse, ...step }) => step),
+			updatedAt: "2026-12-08T00:00:05.000Z",
+		});
+		await browser.waitFor("document.querySelector('.assistant-progress-summary')?.textContent.includes('已完成') === true");
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector('.assistant-answer .capability-use-status') === null`), true, "tasks without a successful capability invocation should omit the record");
 
 		await browser.navigate(`http://127.0.0.1:${address.port}/?conversation=progress-conversation`);
 		await browser.waitFor("document.querySelector('.assistant-progress') !== null");

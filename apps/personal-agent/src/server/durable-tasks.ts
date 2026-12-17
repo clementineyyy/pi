@@ -24,6 +24,7 @@ import { resolve } from "node:path";
 import { createProjectFileWorkspace } from "./project-file-tools.ts";
 import type { Message } from "@earendil-works/pi-ai";
 import type {
+	CapabilityUse,
 	ExecutionStep,
 	ProactiveCadence,
 	ProactiveOccurrence,
@@ -116,6 +117,7 @@ type PersonalAgentTaskMetadata = {
 type SubmissionCheckpoint = {
 	readonly state: "queued" | "running" | "succeeded" | "failed";
 	readonly entry?: number;
+	readonly answer?: number;
 };
 
 type ProactiveTaskRecord = {
@@ -1419,6 +1421,69 @@ export class DurableTaskService {
 		this.sessionIndex.upsert(archive.snapshot());
 	}
 
+	private recoverCapabilityUsage(archive: PersonalAgentSessionArchive, requestId: string, messages: readonly Message[]): boolean {
+		const usesByOperation = new Map<string, CapabilityUse>();
+		const usesByAdapterTool = new Map<string, CapabilityUse>();
+		for (const item of [coreCapabilityPackage(), ...this.capabilityPackages]) {
+			for (const capability of item.manifest.capabilities) {
+				for (const operation of capability.operations) {
+					const use = {
+						packageName: item.manifest.name,
+						capabilityName: capability.name,
+						operationName: operation.name,
+					};
+					usesByOperation.set(JSON.stringify([capability.id, operation.name]), use);
+					const adapterTool = item.adapterTools[`${capability.id}/${operation.name}`];
+					if (adapterTool) usesByAdapterTool.set(adapterTool, use);
+				}
+			}
+		}
+		const useByCallId = new Map<string, CapabilityUse>();
+		const toolNameByCallId = new Map<string, string>();
+		const resultByCallId = new Map<string, { readonly toolName: string; readonly timestamp: number }>();
+		for (const message of messages) {
+			// Archived model messages are a trust boundary. Validate the call fields before using them for recovery.
+			if (message.role === "assistant") {
+				if (!Array.isArray(message.content)) continue;
+				for (const content of message.content) {
+					if (!isRecord(content) || content.type !== "toolCall" || typeof content.name !== "string" || typeof content.id !== "string") continue;
+					const use = content.name === "invoke_capability" && isRecord(content.arguments) &&
+						typeof content.arguments.capabilityId === "string" && typeof content.arguments.operation === "string"
+						? usesByOperation.get(JSON.stringify([content.arguments.capabilityId, content.arguments.operation]))
+						: usesByAdapterTool.get(content.name);
+					if (use) useByCallId.set(content.id, use);
+					if (use) toolNameByCallId.set(content.id, content.name);
+				}
+			} else if (message.role === "toolResult" && message.toolName === "invoke_capability" && message.isError === false &&
+				typeof message.toolCallId === "string" && Number.isFinite(message.timestamp)) {
+				resultByCallId.set(message.toolCallId, { toolName: message.toolName, timestamp: message.timestamp });
+			} else if (message.role === "toolResult" && message.isError === false && typeof message.toolCallId === "string" &&
+				Number.isFinite(message.timestamp) && usesByAdapterTool.has(message.toolName)) {
+				resultByCallId.set(message.toolCallId, { toolName: message.toolName, timestamp: message.timestamp });
+			}
+		}
+
+		const steps = archive.executionSteps(requestId);
+		let changed = false;
+		for (const [callId, result] of resultByCallId) {
+			const capabilityUse = useByCallId.get(callId);
+			if (!capabilityUse || toolNameByCallId.get(callId) !== result.toolName) continue;
+			const existing = steps.find((step) => step.id === `tool:${callId}`);
+			if (existing?.capabilityUse?.packageName === capabilityUse.packageName &&
+				existing.capabilityUse.capabilityName === capabilityUse.capabilityName &&
+				existing.capabilityUse.operationName === capabilityUse.operationName) continue;
+			archive.recordExecutionStep(requestId, existing ? { ...existing, capabilityUse } : {
+				id: `tool:${callId}`,
+				summary: "调用 invoke_capability",
+				state: "completed",
+				updatedAt: new Date(result.timestamp).toISOString(),
+				capabilityUse,
+			});
+			changed = true;
+		}
+		return changed;
+	}
+
 	/** Lists configured package manifests without exposing their package roots or adapters. */
 	listCapabilityPackages() {
 		const all = new Map<string, InstalledCapabilityPackage>();
@@ -2657,6 +2722,7 @@ export class DurableTaskService {
 			readPackageSettings: async (packageId) => await this.getCapabilityPackageSettings(packageId) ?? {},
 			...(this.capabilityApprovalBroker ? { approvals: this.capabilityApprovalBroker } : {}),
 			reportWaitingApproval: (api) => this.executionProgress.reportToolState(api, "waiting_approval"),
+			reportCapabilityUse: (api, capabilityUse) => this.executionProgress.reportCapabilityUse(api, capabilityUse),
 			recordTruncation: (conversationId, record) => this.recordCapabilityCatalogTruncation(conversationId, record),
 			readActiveContext: (conversationId) => this.readActiveCapabilityContext(conversationId),
 			updateActiveContext: (conversationId, update) => this.updateActiveCapabilityContext(conversationId, update),
@@ -2956,6 +3022,14 @@ export class DurableTaskService {
 				});
 			}
 		}
+		const requestEntryIndex = entries.findIndex((entry) => isPersonalAgentInput(entry) && requestIdFrom(entry) === requestId);
+		const nextRequestEntryIndex = requestEntryIndex < 0
+			? -1
+			: entries.findIndex((entry, index) => index > requestEntryIndex && isPersonalAgentInput(entry));
+		const requestEntries = requestEntryIndex < 0
+			? entries
+			: entries.slice(requestEntryIndex, nextRequestEntryIndex < 0 ? undefined : nextRequestEntryIndex);
+		this.recoverCapabilityUsage(archive, requestId, requestEntries.flatMap((entry) => entry.model ?? []));
 		archive.append({
 			type: "submission.state",
 			eventId: `submission-state:${requestId}:${state}:${updatedAt}`,
@@ -3000,15 +3074,37 @@ export class DurableTaskService {
 			const accepted = new Map<string, Extract<PersonalAgentSessionEvent, { type: "submission.accepted" }>>();
 			const states = new Map<string, Extract<PersonalAgentSessionEvent, { type: "submission.state" }>>();
 			const results = new Map<string, Extract<PersonalAgentSessionEvent, { type: "submission.result" }>>();
-			for (const event of archive.events()) {
+			const checkpoints = new Map<string, SubmissionCheckpoint>();
+			const events = archive.events();
+			for (const event of events) {
 				if (event.type === "submission.accepted") accepted.set(event.requestId, event);
 				else if (event.type === "submission.state") states.set(event.requestId, event);
 				else if (event.type === "submission.result") results.set(event.requestId, event);
+				else if (event.type === "task.checkpoint") {
+					const checkpoint = submissionCheckpoint(event);
+					if (checkpoint) checkpoints.set(event.taskId, checkpoint);
+				}
 			}
 			for (const [id, submission] of accepted) {
 				const state = states.get(id);
 				const result = results.get(id);
 				const summary = result?.summary ? withoutModelSourcesSection(result.summary, result.sources) : undefined;
+				const checkpoint = checkpoints.get(id);
+				const checkpointStart = checkpoint?.entry;
+				const nextCheckpointStart = checkpointStart === undefined
+					? undefined
+					: [...checkpoints.values()].flatMap((candidate) => candidate.entry !== undefined && candidate.entry > checkpointStart ? [candidate.entry] : [])
+						.reduce<number | undefined>((next, entry) => next === undefined || entry < next ? entry : next, undefined);
+				const checkpointEnd = checkpoint?.answer ?? (nextCheckpointStart === undefined ? Number.POSITIVE_INFINITY : nextCheckpointStart - 1);
+				const messages = events.flatMap((event) => {
+					if (event.type !== "migration.message") return [];
+					const entryId = Number(event.sourceEntryId);
+					return event.requestId === id || (checkpointStart !== undefined && Number.isSafeInteger(entryId) && entryId >= checkpointStart && entryId <= checkpointEnd)
+						? [{ entryId, messageIndex: event.messageIndex, message: event.message }]
+						: [];
+				}).sort((left, right) => left.entryId - right.entryId || left.messageIndex - right.messageIndex);
+				const recoveredUsage = this.recoverCapabilityUsage(archive, id, messages.map((item) => item.message));
+				if (recoveredUsage) this.sessionIndex.upsert(archive.snapshot());
 				tasks.push({
 					id,
 					conversationId: session.conversationId,
@@ -3343,9 +3439,13 @@ function submissionCheckpoint(event: Extract<PersonalAgentSessionEvent, { type: 
 		return undefined;
 	}
 	if (!isRecord(value) || (value.state !== "queued" && value.state !== "running" && value.state !== "succeeded" && value.state !== "failed")) return undefined;
-	if (value.entry === undefined) return { state: value.state };
-	if (typeof value.entry !== "number" || !Number.isSafeInteger(value.entry) || value.entry < 0) return undefined;
-	return { state: value.state, entry: value.entry };
+	if ((value.entry !== undefined && (typeof value.entry !== "number" || !Number.isSafeInteger(value.entry) || value.entry < 0)) ||
+		(value.answer !== undefined && (typeof value.answer !== "number" || !Number.isSafeInteger(value.answer) || value.answer < 0))) return undefined;
+	return {
+		state: value.state,
+		...(typeof value.entry === "number" ? { entry: value.entry } : {}),
+		...(typeof value.answer === "number" ? { answer: value.answer } : {}),
+	};
 }
 
 function archivedSubmissionResult(

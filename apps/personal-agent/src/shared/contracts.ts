@@ -14,6 +14,13 @@ export type ExecutionStep = {
 	readonly summary: string;
 	readonly state: "running" | "waiting_approval" | "waiting_clarification" | "waiting_pc" | "blocked" | "completed" | "failed";
 	readonly updatedAt: string;
+	readonly capabilityUse?: CapabilityUse;
+};
+
+export type CapabilityUse = {
+	readonly packageName: string;
+	readonly capabilityName: string;
+	readonly operationName: string;
 };
 
 export type TaskFileReference = {

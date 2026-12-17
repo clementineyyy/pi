@@ -2,7 +2,7 @@
 
 import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, GenerationTask, hook, ToolTask, type HookApi, type ToolExecutionApi, type ToolHookCall } from "@earendil-works/pi-durable";
-import type { ExecutionStep } from "../shared/contracts.ts";
+import type { CapabilityUse, ExecutionStep } from "../shared/contracts.ts";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 
 const USER_ENTRY_KIND = "personal-agent.user";
@@ -18,7 +18,7 @@ type ActiveRequest = {
 	readonly anchorId: string;
 };
 
-type ToolOwner = { readonly conversationId: string; readonly requestId: string; readonly summary: string; readonly callId: string };
+type ToolOwner = { readonly conversationId: string; readonly requestId: string; readonly summary: string; readonly callId: string; readonly capabilityUse?: CapabilityUse };
 type PcCommandDetails = { readonly state: string; readonly processId?: string; readonly exitCode?: number };
 
 /** Installs hooks that persist model and tool activity as conversation progress steps. */
@@ -52,6 +52,7 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 			summary: boundedSummary(summary || owner.summary),
 			state,
 			updatedAt: new Date(api.now()).toISOString(),
+			...(owner.capabilityUse === undefined ? {} : { capabilityUse: owner.capabilityUse }),
 		});
 	};
 	return {
@@ -136,18 +137,23 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 			],
 		}),
 		reportToolState: (api: Pick<ToolExecutionApi, "callId" | "conversationId" | "now">, state: ToolProgressState, summary?: string) => progress(api, state, summary),
-			requestIdForTool: (api: Pick<ToolExecutionApi, "callId" | "conversationId">) =>
-				requestByCall.get(toolProgressKey(String(api.conversationId), api.callId))?.requestId,
-			reportToolStateForCall: async (call: ToolHookCall, api: HookApi, context: Context, state: ToolProgressState, summary: string) => {
-				const active = await activeRequest(api, context);
-				if (!active) return;
-				await publish(String(api.conversationId), active.requestId, {
-					id: `tool:${call.id}`,
-					summary: boundedSummary(summary || toolSummary(call)),
-					state,
-					updatedAt: new Date(api.now()).toISOString(),
-				});
-			},
+		reportCapabilityUse: (api: Pick<ToolExecutionApi, "callId" | "conversationId">, capabilityUse: CapabilityUse): void => {
+			const key = toolProgressKey(String(api.conversationId), api.callId);
+			const owner = requestByCall.get(key);
+			if (owner) requestByCall.set(key, { ...owner, capabilityUse });
+		},
+		requestIdForTool: (api: Pick<ToolExecutionApi, "callId" | "conversationId">) =>
+			requestByCall.get(toolProgressKey(String(api.conversationId), api.callId))?.requestId,
+		reportToolStateForCall: async (call: ToolHookCall, api: HookApi, context: Context, state: ToolProgressState, summary: string) => {
+			const active = await activeRequest(api, context);
+			if (!active) return;
+			await publish(String(api.conversationId), active.requestId, {
+				id: `tool:${call.id}`,
+				summary: boundedSummary(summary || toolSummary(call)),
+				state,
+				updatedAt: new Date(api.now()).toISOString(),
+			});
+		},
 	};
 }
 

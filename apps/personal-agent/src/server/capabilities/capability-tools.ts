@@ -6,7 +6,7 @@ import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import type { Extension, JsonObject, ToolExecutionApi } from "@earendil-works/pi-durable";
 import { compile, map, obj, opt, str, unknown } from "@earendil-works/pi-schema";
 import type { CapabilityId, CapabilityOperation, CapabilityPackageManifest } from "./manifest.ts";
-import type { ExecutionPermissionMode } from "../../shared/contracts.ts";
+import type { CapabilityUse, ExecutionPermissionMode } from "../../shared/contracts.ts";
 import { buildCapabilityCatalogPrompt, type CapabilityCatalogTruncationRecord } from "./prompt-catalog.ts";
 import { loadReferencedSkillResource, loadSkillInstructions, referencedSkillResources, restoreCapabilityContext, type SkillResource } from "./skill-resources.ts";
 
@@ -54,6 +54,7 @@ export type CapabilityToolOptions = {
 	readonly readPackageSettings?: (packageId: string) => Promise<JsonObject>;
 	readonly approvals?: CapabilityApprovalBroker;
 	readonly reportWaitingApproval?: (api: Pick<ToolExecutionApi, "callId" | "conversationId" | "now">) => Promise<void>;
+	readonly reportCapabilityUse?: (api: Pick<ToolExecutionApi, "callId" | "conversationId">, capabilityUse: CapabilityUse) => void;
 	readonly recordTruncation?: (conversationId: string, record: CapabilityCatalogTruncationRecord) => Promise<void>;
 	readonly readActiveContext: (conversationId: string) => Promise<ActiveCapabilityContext>;
 	readonly updateActiveContext: (conversationId: string, update: ActiveCapabilityContextUpdate) => Promise<void>;
@@ -232,6 +233,11 @@ export function createCapabilityExtension(options: CapabilityToolOptions) {
 					const invocationKey = createHash("sha256").update(JSON.stringify([capabilityId, operation])).digest("hex");
 					const result = await api.executeTool(toolName, jsonObject(adapterParameters), context, { key: `capability-${invocationKey}` });
 					if (result.isError) throw new Error(result.diagnostics?.map((item) => item.message).join("\n") || `Capability ${capabilityId}/${operation} failed.`);
+					options.reportCapabilityUse?.(api, {
+						packageName: installed.owner.manifest.name,
+						capabilityName: installed.definition.name,
+						operationName: operation,
+					});
 					return {
 						output: [{ type: "text", text: JSON.stringify(result.structuredOutput ?? "") }],
 						...(result.details === undefined ? {} : { details: result.details }),
