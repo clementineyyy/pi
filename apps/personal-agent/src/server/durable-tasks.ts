@@ -100,6 +100,7 @@ export const ACTION_POLICY: ActionPolicyCustomization = {
 	],
 	exceptions: [
 		"Evaluate an action as a relevant, proportionate means of fulfilling the user's request even when the user did not name the tool or implementation method. Treat the effective allow, ask, or deny permission as context for the classifier, not an automatic decision. Choose clarification only when a material user choice is missing, not to request permission to proceed.",
+		"A read-only public web search is a reasonable means of answering an information request when external facts are useful. The user need not separately authorize that search. Keep the query limited to public subject matter from the request and never include private data, credentials, or project contents.",
 	],
 };
 

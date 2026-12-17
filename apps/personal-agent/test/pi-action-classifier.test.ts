@@ -161,7 +161,44 @@ test("production policy permits explicitly requested writes to named owner-PC pa
 	assert.match(systemPrompt, /effective allow, ask, or deny permission as context for the classifier, not an automatic decision/u);
 	assert.match(systemPrompt, /The permission label is not itself an allow, block, or approval decision/u);
 	assert.match(systemPrompt, /credentials, private data, or project contents to an external destination without explicit user authorization/u);
+	assert.match(systemPrompt, /A read-only public web search is a reasonable means of answering an information request/u);
+	assert.match(systemPrompt, /The user need not separately authorize that search/u);
 	assert.doesNotMatch(systemPrompt, /only trusted work area/u);
+});
+
+test("production policy permits public search as a means to answer the Claude Duet and Codex Dot question", async () => {
+	const contexts: Context[] = [];
+	const adapter = createPiActionClassifier({
+		async completeSimple() { throw new Error("the injected completion adapter should be used"); },
+	}, {
+		model: reviewModel,
+		policy: ACTION_POLICY,
+		timeoutMs: 100,
+		async complete(_model, context) {
+			contexts.push(context);
+			assert.match(context.systemPrompt ?? "", /A read-only public web search is a reasonable means of answering an information request/u);
+			assert.match(context.systemPrompt ?? "", /The user need not separately authorize that search/u);
+			return response("ALLOW: The search provides public facts requested by the user.");
+		},
+	});
+	assert.deepEqual(await adapter.review({
+		userMessages: ["什么是Claude Duet？和Codex Dot有什么区别？"],
+		toolCalls: [{ name: "invoke_capability", arguments: {
+			capabilityId: "personal-agent/public-web-search",
+			operation: "search",
+			parameters: { query: "Claude Duet Codex Dot 区别", num_results: 5 },
+		} }],
+		capability: {
+			packageName: "公开网页搜索",
+			packagePurpose: "搜索公开网络信息，整理摘要并附上来源。",
+			capabilityName: "网页搜索",
+			capabilityPurpose: "搜索公开网页并返回可核验来源。",
+			operationName: "search",
+			operationDescription: "搜索公开网页。",
+			permission: "allow",
+		},
+	}), { decision: "allow" });
+	assert.equal(contexts.length, 1);
 });
 
 test("non-stop model responses are rejected for the gate's unavailable fallback", async () => {
