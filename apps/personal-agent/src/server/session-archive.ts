@@ -446,7 +446,7 @@ function isPersonalAgentSessionEvent(value: unknown): value is PersonalAgentSess
 
 function isExecutionStep(value: unknown): value is ExecutionStep {
 	return isRecord(value) && typeof value.id === "string" && typeof value.summary === "string" &&
-		(value.state === "running" || value.state === "waiting_approval" || value.state === "waiting_pc" || value.state === "completed" || value.state === "failed") &&
+		(value.state === "running" || value.state === "waiting_approval" || value.state === "waiting_clarification" || value.state === "waiting_pc" || value.state === "blocked" || value.state === "completed" || value.state === "failed") &&
 		typeof value.updatedAt === "string" && (value.capabilityUse === undefined || isCapabilityUse(value.capabilityUse));
 }
 

@@ -199,7 +199,10 @@ export function createCapabilityExtension(options: CapabilityToolOptions) {
 				executionMode: "sequential",
 				async execute({ capabilityId, operation, parameters }, api, context) {
 					const installed = capabilities.get(capabilityId);
-					if (!installed || !installed.definition.operations.some((candidate) => candidate.name === operation)) throw new Error(`Installed capability operation ${capabilityId}/${operation} was not found.`);
+					if (!installed || !installed.definition.operations.some((candidate) => candidate.name === operation)) {
+						api.diagnostic({ severity: "error", code: "capability_operation_invalid", message: "The installed capability operation does not exist." });
+						throw new Error(`Installed capability operation ${capabilityId}/${operation} was not found.`);
+					}
 					const toolName = installed.owner.adapterTools[`${capabilityId}/${operation}`];
 					if (!toolName) throw new Error(`Capability ${capabilityId} has no installed adapter for operation ${operation}.`);
 					const adapter = api.registry.tools().find((entry) => entry.tool.name === toolName)?.tool;
@@ -210,8 +213,10 @@ export function createCapabilityExtension(options: CapabilityToolOptions) {
 					const settings = await options.readPackageSettings?.(installed.owner.manifest.id);
 					const parametersWithSettings = settings ? { ...parameters, settings } : parameters;
 					const adapterParameters = parameterValidator.check(parametersWithSettings) ? parametersWithSettings : parameters;
-					if (!parameterValidator.check(adapterParameters))
+					if (!parameterValidator.check(adapterParameters)) {
+						api.diagnostic({ severity: "error", code: "capability_parameters_invalid", message: "The installed capability parameters do not match the operation schema." });
 						throw new Error(`Parameters for capability ${capabilityId}/${operation} are invalid: ${JSON.stringify(parameterValidator.errors(adapterParameters))}`);
+					}
 					const baseline = operationPermission(installed.definition.operations, operation);
 					const rule = options.permissionRule?.(capabilityId, operation);
 					const setting = options.permissionSetting?.(capabilityId, operation);
@@ -232,7 +237,10 @@ export function createCapabilityExtension(options: CapabilityToolOptions) {
 					}
 					const invocationKey = createHash("sha256").update(JSON.stringify([capabilityId, operation])).digest("hex");
 					const result = await api.executeTool(toolName, jsonObject(adapterParameters), context, { key: `capability-${invocationKey}` });
-					if (result.isError) throw new Error(result.diagnostics?.map((item) => item.message).join("\n") || `Capability ${capabilityId}/${operation} failed.`);
+					if (result.isError) {
+						api.diagnostic({ severity: "error", code: "capability_adapter_failed", message: "The installed capability adapter returned an error." });
+						throw new Error(result.diagnostics?.map((item) => item.message).join("\n") || `Capability ${capabilityId}/${operation} failed.`);
+					}
 					options.reportCapabilityUse?.(api, {
 						packageName: installed.owner.manifest.name,
 						capabilityName: installed.definition.name,

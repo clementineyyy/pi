@@ -3,7 +3,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { defineExtension, GenerationTask, hook, ToolTask, type HookApi, type ToolExecutionApi, type ToolHookCall } from "@earendil-works/pi-durable";
 import type { CapabilityUse, ExecutionStep } from "../shared/contracts.ts";
-import type { EntryRecord } from "@earendil-works/pi-durable";
+import type { EntryRecord, ToolDiagnostic } from "@earendil-works/pi-durable";
 
 const USER_ENTRY_KIND = "personal-agent.user";
 const PAGE_SIZE = 256;
@@ -18,7 +18,15 @@ type ActiveRequest = {
 	readonly anchorId: string;
 };
 
-type ToolOwner = { readonly conversationId: string; readonly requestId: string; readonly summary: string; readonly callId: string; readonly capabilityUse?: CapabilityUse };
+type ToolOwner = {
+	readonly conversationId: string;
+	readonly requestId: string;
+	readonly summary: string;
+	readonly callId: string;
+	readonly state?: ToolProgressState;
+	readonly progressSummary?: string;
+	readonly capabilityUse?: CapabilityUse;
+};
 type PcCommandDetails = { readonly state: string; readonly processId?: string; readonly exitCode?: number };
 
 /** Installs hooks that persist model and tool activity as conversation progress steps. */
@@ -47,9 +55,11 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 		const key = toolProgressKey(String(api.conversationId), api.callId);
 		const owner = requestByCall.get(key);
 		if (!owner) return Promise.resolve();
+		const stepSummary = boundedSummary(summary || owner.summary);
+		requestByCall.set(key, { ...owner, state, progressSummary: stepSummary });
 		return publish(owner.conversationId, owner.requestId, {
 			id: `tool:${api.callId}`,
-			summary: boundedSummary(summary || owner.summary),
+			summary: stepSummary,
 			state,
 			updatedAt: new Date(api.now()).toISOString(),
 			...(owner.capabilityUse === undefined ? {} : { capabilityUse: owner.capabilityUse }),
@@ -113,8 +123,15 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 					afterTool: async (call, result, api) => {
 						const callKey = toolProgressKey(String(api.conversationId), call.id);
 						const pcCommand = pcCommandDetails(result.details);
-						const state = pcCommand?.state === "running" ? "running" : result.isError ? "failed" : "completed";
-						await progress({ callId: call.id, conversationId: api.conversationId, now: api.now }, state, toolSummary(call));
+						const owner = requestByCall.get(callKey);
+						const preserveReportedState = result.isError && (owner?.state === "blocked" || owner?.state === "waiting_clarification");
+						const state = preserveReportedState
+							? owner.state
+							: pcCommand?.state === "running" ? "running" : result.isError ? "failed" : "completed";
+						const summary = preserveReportedState
+							? owner.progressSummary ?? toolSummary(call)
+							: result.isError ? toolFailureSummary(call, result.diagnostics) : toolSummary(call);
+						await progress({ callId: call.id, conversationId: api.conversationId, now: api.now }, state, summary);
 						const originalKey = originalCallByWait.get(callKey);
 						if (originalKey && pcCommand?.state !== "running") {
 							const original = ownerByProcess.get(originalKey);
@@ -147,14 +164,27 @@ export function createExecutionProgressExtension(report: ProgressReporter) {
 		reportToolStateForCall: async (call: ToolHookCall, api: HookApi, context: Context, state: ToolProgressState, summary: string) => {
 			const active = await activeRequest(api, context);
 			if (!active) return;
+			const key = toolProgressKey(String(api.conversationId), call.id);
+			const owner = requestByCall.get(key);
+			const stepSummary = boundedSummary(summary || toolSummary(call));
+			if (owner) requestByCall.set(key, { ...owner, state, progressSummary: stepSummary });
 			await publish(String(api.conversationId), active.requestId, {
 				id: `tool:${call.id}`,
-				summary: boundedSummary(summary || toolSummary(call)),
+				summary: stepSummary,
 				state,
 				updatedAt: new Date(api.now()).toISOString(),
 			});
 		},
 	};
+}
+
+function toolFailureSummary(call: ToolHookCall, diagnostics: readonly ToolDiagnostic[] | undefined): string {
+	if (call.name !== "invoke_capability") return toolSummary(call);
+	const codes = diagnostics?.map((diagnostic) => diagnostic.code) ?? [];
+	if (codes.includes("capability_operation_invalid")) return "能力 operation 无效，未找到已安装操作";
+	if (codes.includes("capability_parameters_invalid")) return "能力参数校验失败";
+	if (codes.includes("capability_adapter_failed")) return "能力 adapter 执行失败";
+	return "能力调用失败";
 }
 
 function pcCommandDetails(details: unknown): PcCommandDetails | undefined {

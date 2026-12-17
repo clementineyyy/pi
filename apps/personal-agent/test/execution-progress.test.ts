@@ -8,8 +8,33 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { startPersonalAgentServer } from "../src/server/server.ts";
+import { openPersonalAgentSessionArchive } from "../src/server/session-archive.ts";
 import { PcCommandBroker } from "../src/server/pc-companion.ts";
 import type { ResearchTask } from "../src/shared/contracts.ts";
+
+test("blocked and clarification execution states survive archive recovery", async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-terminal-progress-"));
+	const sessionDir = join(directory, "sessions");
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const options = { cwd: process.cwd(), sessionDir, conversationId: "terminal-progress-conversation" };
+	const archive = openPersonalAgentSessionArchive(options);
+	archive.append({
+		type: "submission.accepted",
+		eventId: "submission:terminal-progress-request",
+		requestId: "terminal-progress-request",
+		mode: "chat",
+		request: "Check whether blocked progress is retained.",
+		submittedAt: "2026-12-17T00:00:00.000Z",
+	});
+	const steps = [
+		{ id: "tool:blocked-call", summary: "安全策略阻止了能力调用", state: "blocked" as const },
+		{ id: "tool:clarification-call", summary: "等待用户补充收件人", state: "waiting_clarification" as const },
+	].map((step) => ({ ...step, updatedAt: "2026-12-17T00:00:00.000Z" }));
+	for (const step of steps) archive.recordExecutionStep("terminal-progress-request", step);
+
+	const recovered = openPersonalAgentSessionArchive(options).executionSteps("terminal-progress-request");
+	assert.deepEqual(recovered, steps);
+});
 
 test("issue #32: PC execution steps show approval, offline, completion, and survive a service restart", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-progress-"));
