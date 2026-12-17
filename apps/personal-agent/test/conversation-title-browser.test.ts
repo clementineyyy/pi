@@ -73,6 +73,12 @@ test("the sidebar replaces its request fallback with the streamed title and supp
 	await browser.navigate(`http://127.0.0.1:${address.port}/`);
 	await browser.waitFor("document.querySelector('.history-item') !== null");
 	assert.equal(await browser.evaluate<string>("document.querySelector('.history-item').title"), "请帮我排查登录时的 401 错误。");
+	const scrolledPage = await browser.evaluate<number>(`(() => {
+		document.documentElement.style.height = "1600px";
+		window.scrollTo(0, 200);
+		return window.scrollY;
+	})()`);
+	assert.ok(scrolledPage > 0, "the page should scroll before opening the conversation menu");
 	await waitFor(() => conversationEvents !== undefined);
 	task = { ...task, conversationTitle: "排查登录接口的 401 错误" };
 	conversationEvents!.write(`event: task\ndata: ${JSON.stringify(task)}\n\n`);
@@ -106,6 +112,18 @@ test("the sidebar replaces its request fallback with the streamed title and supp
 	assert.equal(conversationScrollTop, initialTopbarTop, "scrolling up through the conversation should leave the topbar in place");
 
 	await browser.click("#task-list .history-item-menu .proactive-task-menu-trigger");
+	const menuPosition = await browser.evaluate<{ readonly triggerTop: number; readonly menuTop: number; readonly triggerRight: number; readonly menuLeft: number }>(`(() => {
+		const trigger = document.querySelector("#task-list .history-item-menu .proactive-task-menu-trigger");
+		const menu = document.querySelector(".conversation-menu-popup");
+		return {
+			triggerTop: trigger.getBoundingClientRect().top,
+			menuTop: menu.getBoundingClientRect().top,
+			triggerRight: trigger.getBoundingClientRect().right,
+			menuLeft: menu.getBoundingClientRect().left,
+		};
+	})()`);
+	assert.ok(Math.abs(menuPosition.menuTop - menuPosition.triggerTop) <= 1, `menu top ${menuPosition.menuTop} should align with trigger top ${menuPosition.triggerTop}`);
+	assert.ok(Math.abs(menuPosition.menuLeft - (menuPosition.triggerRight + 6)) <= 1, `menu left ${menuPosition.menuLeft} should be 6px after trigger right ${menuPosition.triggerRight}`);
 	const menuItems = await browser.evaluate<readonly { readonly label: string; readonly icon: boolean }[]>(
 		"Array.from(document.querySelectorAll('.conversation-menu-popup [role=menuitem]')).map(item => ({ label: item.textContent.trim(), icon: item.querySelector('svg') !== null }))",
 	);
