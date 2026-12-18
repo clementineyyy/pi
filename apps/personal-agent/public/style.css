@@ -463,6 +463,7 @@ a { color: inherit; }
 .proactive-task-tab.is-active { border-bottom-color: var(--accent); color: #a72f70; font-weight: 600; }
 .proactive-task-tab span { display: inline-grid; min-width: 20px; height: 20px; place-items: center; margin-left: 4px; border-radius: 999px; background: #f3f4f6; color: #606168; font-size: 10px; }
 .proactive-schedule-layout { display: grid; grid-template-columns: minmax(0, 1fr) 245px; align-items: start; gap: 22px; }
+.proactive-schedule-layout[hidden], .proactive-history-screen[hidden] { display: none; }
 .proactive-agenda { min-width: 0; }
 .proactive-list-hint { margin: 0 0 17px; color: var(--foreground-muted); font-size: 11px; line-height: 1.6; }
 .proactive-day-group { margin: 0 0 24px; }

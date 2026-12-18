@@ -143,6 +143,8 @@ test(
 		await browser.click("#proactive-history-tab");
 		await browser.waitFor(`new URL(location.href).searchParams.get("proactiveTask") === "history"`);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-tab").getAttribute("aria-selected") === "true"`), true);
+		assert.equal(await browser.evaluate<boolean>(`getComputedStyle(document.querySelector(".proactive-schedule-layout")).display === "none"`), true);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-screen").getBoundingClientRect().top < document.querySelector("#proactive-task-tabs").getBoundingClientRect().bottom + 30`), true);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-occurrence-list")?.textContent.includes(${JSON.stringify(request)}) ?? false`), true);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-occurrence-list")?.textContent.includes(${JSON.stringify(secondRequest)}) ?? false`), false);
 		simulatedNow = Date.parse(secondRunAt) + 1;
