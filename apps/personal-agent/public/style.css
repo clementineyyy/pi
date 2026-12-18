@@ -625,7 +625,7 @@ a { color: inherit; }
 .memories-view { width: min(100% - 56px, 1100px); }
 .memory-categories { display: flex; flex-direction: column; gap: 6px; align-self: start; position: sticky; top: 24px; }
 .memory-categories button { padding: 10px 12px; border: 0; border-radius: 9px; color: var(--muted, #667085); background: transparent; text-align: left; cursor: pointer; }
-.memory-categories button.is-active { color: var(--ink, #20252b); background: var(--surface, #fff); box-shadow: 0 1px 4px #17212b12; }
+.memory-categories button.is-active { color: #a72f70; background: var(--accent-soft, #fff0f7); box-shadow: none; }
 .memory-timeline-wrap { min-width: 0; }
 .memory-day-heading { margin: 20px 0 4px; color: var(--muted, #667085); font-size: 13px; font-weight: 600; }
 .memory-entry { display: grid; gap: 8px; padding: 18px 0; }

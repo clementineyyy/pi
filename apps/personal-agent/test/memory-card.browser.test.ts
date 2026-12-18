@@ -86,6 +86,8 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-categories')?.textContent ?? ''"), "全部偏好个人信息工作规则");
 	await browser.click("#memory-categories button:nth-of-type(2)");
 	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-list')?.textContent ?? ''"), "这个分类下还没有记忆。");
+	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-categories button.is-active')?.textContent ?? ''"), "偏好");
+	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#memory-categories button.is-active').length"), 1);
 	await browser.click("#new-memory");
 	assert.equal(await browser.evaluate<boolean>(`document.querySelector("#memory-create-dialog").matches(":modal")`), true);
 	assert.equal(await browser.evaluate<boolean>(`getComputedStyle(document.querySelector("#memory-create-dialog"), "::backdrop").backgroundColor === "rgba(25, 25, 35, 0.35)"`), true);

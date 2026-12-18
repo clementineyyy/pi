@@ -2922,7 +2922,11 @@ const memories = await response.json();
 		button.type = "button";
 		button.textContent = label;
 		button.classList.toggle("is-active", selectedMemoryCategory === category);
-		button.addEventListener("click", () => { selectedMemoryCategory = category; renderMemoryTimeline(); });
+		button.addEventListener("click", () => {
+			selectedMemoryCategory = category;
+			for (const categoryButton of memoryCategories.querySelectorAll("button")) categoryButton.classList.toggle("is-active", categoryButton === button);
+			renderMemoryTimeline();
+		});
 		memoryCategories.append(button);
 	}
 	if (memories.length === 0 && selectedMemoryCategory === "all") {
