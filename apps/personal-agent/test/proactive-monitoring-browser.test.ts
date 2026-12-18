@@ -52,9 +52,9 @@ test(
 		const origin = `http://${service.host}:${service.port}`;
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
-		await browser.waitFor(`document.querySelector("#proactive-task-list .proactive-action-card") !== null`);
+		await browser.waitFor(`document.querySelector("#proactive-open-create") !== null`);
 		await browser.click('[data-view="proactive"]');
-		await browser.click("#proactive-task-list .proactive-action-card:first-child");
+		await browser.click("#proactive-open-create");
 		const request = "Watch the creator feed for new uploads.";
 		await browser.evaluate(`(() => {
 			const kind = document.querySelector("#proactive-schedule-kind");
@@ -72,8 +72,9 @@ test(
 		const tasks = await fetch(`${origin}/api/proactive-tasks`).then((response) => response.json()) as ProactiveTask[];
 		const task = tasks.find((item) => item.kind === "monitoring");
 		assert.ok(task);
-		await browser.evaluate(`(() => [...document.querySelectorAll("#proactive-task-list .proactive-action-card")]
+		await browser.evaluate(`(() => [...document.querySelectorAll("#proactive-task-list .proactive-agenda-event")]
 			.find((button) => button.textContent.includes(${JSON.stringify(request)})).click())()`);
+		await browser.click("#proactive-task-open-chat");
 		await browser.waitFor(`document.querySelector("#proactive-detail-screen:not([hidden])") !== null`);
 		const response = await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(task.id)}/events`, {
 			method: "POST",
@@ -151,9 +152,9 @@ test(
 		const origin = `http://${service.host}:${service.port}`;
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
-		await browser.waitFor(`document.querySelector("#proactive-task-list .proactive-action-card") !== null`);
+		await browser.waitFor(`document.querySelector("#proactive-open-create") !== null`);
 		await browser.click('[data-view="proactive"]');
-		await browser.click("#proactive-task-list .proactive-action-card:first-child");
+		await browser.click("#proactive-open-create");
 		const request = "Check my recurring priorities.";
 		const firstRunAt = Date.now() + 10 * 60_000;
 		const localDateTime = await browser.evaluate<string>(`(() => {

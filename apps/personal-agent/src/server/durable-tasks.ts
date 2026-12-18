@@ -29,11 +29,14 @@ import type {
 	ProactiveCadence,
 	ProactiveOccurrence,
 	ProactiveTask,
+	ProactiveTaskHistoryEntry,
+	ProactiveTaskSettings,
 	ProactiveTaskState,
 	ResearchTask,
 	TaskFileReference,
 	TaskMode,
 	TaskSource,
+	UpdateProactiveTaskRequest,
 } from "../shared/contracts.ts";
 import type { ModelRuntime } from "./model.ts";
 import {
@@ -191,6 +194,7 @@ type ProactiveOccurrenceRecord = {
 	summary: string;
 	sources: TaskSource[];
 	failure: string;
+	settings?: ProactiveTaskSettings;
 };
 
 type DeletedConversationRecord = { deleted: boolean };
@@ -921,6 +925,79 @@ export class DurableTaskService {
 			.filter((value): value is ProactiveOccurrenceRecord => value !== undefined && value.taskId === id)
 			.sort((left, right) => left.completedAt.localeCompare(right.completedAt))
 			.map(publicProactiveOccurrence);
+	}
+
+	/** Lists successful proactive executions across tasks, newest first. */
+	async listProactiveHistory(): Promise<readonly ProactiveTaskHistoryEntry[]> {
+		const tasks = await this.readProactiveTasks();
+		const tasksById = new Map(tasks.map((task) => [task.id, task]));
+		const records = await scanPages((cursor: Cursor | undefined) =>
+			this.storage.scanDocuments(
+				{ scope: { kind: "session" }, at: "current", kind: "personal-agent.proactive-occurrence" },
+				PAGE_SIZE,
+				cursor,
+				BACKGROUND_CONTEXT,
+			),
+		);
+		const occurrences = await Promise.all(records.flatMap((record) => record.key ? [this.readProactiveOccurrence(record.key)] : []));
+		return occurrences
+			.filter((occurrence): occurrence is ProactiveOccurrenceRecord => occurrence !== undefined && occurrence.state === "succeeded" && tasksById.has(occurrence.taskId))
+			.map((occurrence) => ({
+				taskId: occurrence.taskId,
+				task: publicProactiveTask(tasksById.get(occurrence.taskId)!),
+				occurrence: publicProactiveOccurrence(occurrence),
+			}))
+			.sort((left, right) => right.occurrence.completedAt.localeCompare(left.occurrence.completedAt));
+	}
+
+	/** Replaces an inactive task's saved settings and immediately applies its next schedule. */
+	async updateProactiveTask(id: string, input: UpdateProactiveTaskRequest): Promise<ProactiveTask | undefined> {
+		const task = await this.readProactiveTask(id);
+		if (!task || task.state === "deleted") return undefined;
+		if (this.activeProactiveTasks.has(id) || task.currentOccurrenceRequestId || task.currentOccurrenceStartedAt || task.state === "queued" || task.state === "running")
+			throw new Error("This task is currently running. Wait for the current execution to finish before editing it.");
+		if (task.kind === "monitoring") {
+			const updated = {
+				...task,
+				request: input.request.trim(),
+				quietPeriodMs: input.quietPeriodMs ?? task.quietPeriodMs,
+				state: task.state === "succeeded" || task.state === "failed" || task.state === "cancelled" ? "scheduled" as const : task.state,
+				needsAttention: false,
+				failure: "",
+				updatedAt: new Date(this.now()).toISOString(),
+			};
+			await this.writeProactiveTask(updated);
+			return publicProactiveTask(updated);
+		}
+		if (!input.runAt) throw new Error("A scheduled task needs an execution time.");
+		const cadence = input.cadence === null ? undefined : input.cadence ?? task.cadence;
+		const runAt = input.runAt;
+		const updated: ProactiveTaskRecord = {
+			...task,
+			request: input.request.trim(),
+			runAt,
+			initialRunAt: runAt,
+			...(cadence ? { cadence } : { cadence: undefined }),
+			timeZone: input.timeZone ?? task.timeZone,
+			state: task.state === "paused" ? "paused" : "scheduled",
+			pausedUntil: task.state === "paused" ? task.pausedUntil : "",
+			currentOccurrenceRequestId: "",
+			currentOccurrenceStartedAt: "",
+			currentOccurrenceDeadlineAt: "",
+			currentOccurrenceId: "",
+			currentOccurrenceCancelled: false,
+			currentOccurrenceHistorySuppressed: false,
+			lastConsumedOccurrenceRequestId: "",
+			occurrenceSequence: task.occurrenceSequence + 1,
+			retryCount: 0,
+			needsAttention: false,
+			failure: "",
+			quietPeriodMs: input.quietPeriodMs ?? task.quietPeriodMs,
+			updatedAt: new Date(this.now()).toISOString(),
+		};
+		await this.writeProactiveTask(updated);
+		if (updated.state === "scheduled" && Date.parse(updated.runAt) <= this.now()) void this.processProactiveTasks();
+		return publicProactiveTask(updated);
 	}
 
 	/** Lists the durable proactive task definitions in creation order. */
@@ -2379,6 +2456,7 @@ export class DurableTaskService {
 			summary: outcome.summary ?? "",
 			sources: [...outcome.sources],
 			failure: outcome.failure ?? "",
+			settings: proactiveTaskSettings(task),
 		};
 		const updated: ProactiveTaskRecord = {
 			...latest,
@@ -2523,6 +2601,7 @@ export class DurableTaskService {
 			summary: outcome.summary ?? "",
 			sources: [...outcome.sources],
 			failure: outcome.failure ?? "",
+			settings: proactiveTaskSettings(task),
 		};
 		const recurring = latest.cadence !== undefined && outcome.state === "succeeded";
 		const nextRunAt = recurring ? nextFutureOccurrence(latest, this.now()) : latest.runAt;
@@ -3371,6 +3450,18 @@ function publicProactiveOccurrence(occurrence: ProactiveOccurrenceRecord): Proac
 		...(occurrence.summary ? { summary: occurrence.summary } : {}),
 		sources: occurrence.sources,
 		...(occurrence.failure ? { failure: occurrence.failure } : {}),
+		...(occurrence.settings ? { settings: occurrence.settings } : {}),
+	};
+}
+
+function proactiveTaskSettings(task: ProactiveTaskRecord): ProactiveTaskSettings {
+	return {
+		request: task.request,
+		kind: task.kind,
+		...(task.kind === "scheduled" ? { runAt: task.runAt, timeZone: task.timeZone } : {}),
+		...(task.cadence ? { cadence: task.cadence } : {}),
+		quietPeriodMs: task.quietPeriodMs,
+		fileReferences: [...task.fileReferences],
 	};
 }
 

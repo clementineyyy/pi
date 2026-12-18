@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { timingSafeEqual } from "node:crypto";
-import type { CreateProactiveTaskRequest, CreateTaskRequest, ProactiveTask, ProactiveSourceEventRequest, ResearchTask, RuntimeConfiguration } from "../shared/contracts.ts";
+import type { CreateProactiveTaskRequest, CreateTaskRequest, ProactiveTask, ProactiveSourceEventRequest, ResearchTask, RuntimeConfiguration, UpdateProactiveTaskRequest } from "../shared/contracts.ts";
 import { createModelRuntime, publicEndpoint, type ModelRuntime } from "./model.ts";
 import { readMcpSearchConfiguration } from "./search.ts";
 import { DurableTaskService, openDurableTaskService, type DurableTaskServiceOptions } from "./durable-tasks.ts";
@@ -605,6 +605,8 @@ async function handleRequest(
 	}
 	if (request.method === "GET" && url.pathname === "/api/proactive-tasks")
 		return writeJson(response, 200, await tasks.listProactiveTasks());
+	if (request.method === "GET" && url.pathname === "/api/proactive-tasks/history")
+		return writeJson(response, 200, await tasks.listProactiveHistory());
 	if (request.method === "POST" && url.pathname === "/api/proactive-tasks") {
 		let input: unknown;
 		try {
@@ -687,6 +689,22 @@ async function handleRequest(
 	}
 	const proactiveTaskPath = /^\/api\/proactive-tasks\/([^/]+)$/u.exec(url.pathname);
 	const proactiveActionPath = /^\/api\/proactive-tasks\/([^/]+)\/(pause|resume|cancel)$/u.exec(url.pathname);
+	if (request.method === "PATCH" && proactiveTaskPath) {
+		let id: string;
+		try { id = decodeURIComponent(proactiveTaskPath[1]!); } catch { return writeJson(response, 400, { error: "Invalid task id." }); }
+		let input: unknown;
+		try { input = await readRequest(request); } catch (error) { return writeJson(response, 400, { error: errorText(error) }); }
+		if (!isUpdateProactiveTaskRequest(input)) return writeJson(response, 400, { error: "Provide a task request and valid schedule settings." });
+		if (input.request.trim().length === 0 || input.request.trim().length > 4_000) return writeJson(response, 400, { error: "Task requests must contain 1 to 4,000 characters." });
+		if (input.runAt !== undefined && !isIsoDateTime(input.runAt)) return writeJson(response, 400, { error: "The execution time must be an ISO date with a timezone." });
+		if (input.timeZone !== undefined && !isIanaTimeZone(input.timeZone)) return writeJson(response, 400, { error: "The time zone must be a valid IANA time zone." });
+		try {
+			const updated = await tasks.updateProactiveTask(id, input);
+			return updated ? writeJson(response, 200, updated) : writeJson(response, 404, { error: "Task not found." });
+		} catch (error) {
+			return writeJson(response, errorText(error).includes("currently running") ? 409 : 400, { error: errorText(error) });
+		}
+	}
 	if ((request.method === "POST" && proactiveActionPath) || (request.method === "DELETE" && proactiveTaskPath)) {
 		let id: string;
 		try {
@@ -1032,6 +1050,15 @@ function isProactiveSourceEventRequest(value: unknown): value is ProactiveSource
 		"eventId" in value && typeof value.eventId === "string" && value.eventId.trim().length > 0 && value.eventId.length <= 500 &&
 		"content" in value && typeof value.content === "string" && value.content.length > 0 && value.content.length <= 16_000
 	);
+}
+
+function isUpdateProactiveTaskRequest(value: unknown): value is UpdateProactiveTaskRequest {
+	return value !== null && typeof value === "object" &&
+		"request" in value && typeof value.request === "string" &&
+		(!("runAt" in value) || typeof value.runAt === "string") &&
+		(!("cadence" in value) || value.cadence === null || isProactiveCadence(value.cadence)) &&
+		(!("timeZone" in value) || typeof value.timeZone === "string") &&
+		(!("quietPeriodMs" in value) || (typeof value.quietPeriodMs === "number" && Number.isSafeInteger(value.quietPeriodMs) && value.quietPeriodMs >= 0 && value.quietPeriodMs <= 2_592_000_000));
 }
 
 function isProactiveCadence(value: unknown): value is NonNullable<CreateProactiveTaskRequest["cadence"]> {

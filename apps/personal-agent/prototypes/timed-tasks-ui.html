@@ -1,0 +1,193 @@
+<!doctype html>
+<!-- Three timed-task page layouts, switchable with ?variant=A|B|C. -->
+<html lang="zh-CN">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="robots" content="noindex, nofollow" />
+		<title>定时任务页面原型 · Cooky</title>
+		<link rel="stylesheet" href="/style.css" />
+		<style>
+			.prototype-page { width: min(100% - 56px, 1000px); margin: 0 auto; padding: 42px 0 92px; }
+			.prototype-page .eyebrow { margin: 24px 0 7px; color: #85878d; font-size: 10px; font-weight: 700; letter-spacing: 1.1px; }
+			.prototype-title-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+			.prototype-title-row h1 { margin: 0; color: #2b2c30; font-size: 27px; font-weight: 600; letter-spacing: -.5px; }
+			.prototype-description { margin: 8px 0 0; color: #73757b; font-size: 13px; line-height: 1.65; }
+			.prototype-actions { display: flex; gap: 8px; flex: 0 0 auto; }
+			.prototype-actions button, .task-more, .filter-button, .calendar-day, .tab-button { min-height: 40px; padding: 0 13px; border: 1px solid var(--border); border-radius: 9px; background: #fff; color: #4e5056; cursor: pointer; }
+			.prototype-actions .proactive-submit { border-color: var(--accent); background: var(--accent); color: #fff; }
+			.prototype-caption { margin: 20px 0; padding: 10px 13px; border: 1px solid #eee2e8; border-radius: 9px; background: #fffafd; color: #6f5b68; font-size: 12px; }
+			.prototype-caption strong { margin-right: 8px; color: #b83275; }
+			.variant-root { min-height: 420px; }
+			/* A keeps a conventional task list as the central object. */
+			.a-overview { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+			.a-overview span { display: inline-flex; min-height: 34px; align-items: center; gap: 7px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: #fff; color: #64666d; font-size: 11px; }
+			.a-overview b { color: #303136; font-size: 12px; }
+			.a-section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 22px 0 10px; }
+			.a-section-head h2, .b-day-heading, .c-section-heading { margin: 0; font-size: 15px; font-weight: 600; }
+			.a-section-head span { color: var(--foreground-muted); font-size: 11px; }
+			.a-task-list { display: grid; gap: 10px; }
+			.a-task { display: grid; grid-template-columns: 112px minmax(0,1fr) auto; align-items: center; gap: 16px; padding: 17px; border: 1px solid var(--border); border-radius: 13px; background: #fff; }
+			.a-time { display: grid; gap: 4px; padding-right: 14px; border-right: 1px solid var(--border); }
+			.a-time strong { font-size: 13px; font-weight: 600; }
+			.a-time small, .a-task-copy p { margin: 0; color: var(--foreground-muted); font-size: 11px; line-height: 1.5; }
+			.a-task-copy { min-width: 0; }
+			.a-task-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 5px; font-size: 13px; font-weight: 600; }
+			.task-kind, .task-status { display: inline-flex; min-height: 23px; align-items: center; padding: 0 8px; border-radius: 999px; background: #f3f4f6; color: #64666d; font-size: 10px; font-weight: 500; }
+			.task-status.is-running { background: #eaf6f1; color: #25775e; }
+			.task-status.is-paused { background: #fff5e8; color: #a26521; }
+			.task-more { width: 36px; min-height: 36px; padding: 0; font-size: 18px; }
+			/* B gives the next execution date and sequence the strongest hierarchy. */
+			.b-layout { display: grid; grid-template-columns: minmax(0,1fr) 250px; gap: 22px; align-items: start; }
+			.b-agenda { min-width: 0; }
+			.b-day-group { margin-bottom: 24px; }
+			.b-day-heading { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; color: #45464b; }
+			.b-day-heading small { color: var(--foreground-muted); font-size: 11px; font-weight: 400; }
+			.b-timeline { display: grid; gap: 9px; padding-left: 15px; border-left: 1px solid #e8dce3; }
+			.b-event { position: relative; display: grid; grid-template-columns: 62px minmax(0,1fr); gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 11px; background: #fff; }
+			.b-event::before { position: absolute; top: 18px; left: -20px; width: 8px; height: 8px; border: 2px solid var(--accent); border-radius: 50%; background: #fff; content: ""; }
+			.b-event time { padding-top: 2px; color: #56585f; font-size: 11px; font-weight: 600; }
+			.b-event strong { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 600; }
+			.b-event p { margin: 0; color: var(--foreground-muted); font-size: 11px; line-height: 1.5; }
+			.b-aside { position: sticky; top: 20px; padding: 17px; border: 1px solid var(--border); border-radius: 13px; background: #fafafb; }
+			.b-aside h2 { margin: 0 0 12px; font-size: 13px; }
+			.b-aside-row { display: flex; justify-content: space-between; gap: 8px; padding: 9px 0; border-top: 1px solid var(--border); color: #64666d; font-size: 11px; }
+			.b-aside-row b { color: #303136; font-weight: 500; }
+			.b-view-tabs { display: flex; gap: 8px; margin: 0 0 16px; border-bottom: 1px solid var(--border); }
+			.b-view-tab { min-height: 42px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #696b72; font-size: 12px; cursor: pointer; }
+			.b-view-tab.is-active { border-bottom-color: var(--accent); color: #a72f70; font-weight: 600; }
+			.b-section-note { margin: 0 0 15px; color: var(--foreground-muted); font-size: 11px; line-height: 1.55; }
+			.b-event { cursor: pointer; text-align: left; font: inherit; }
+			button.b-event { width: 100%; }
+			.b-event:hover { border-color: #e6b8ce; background: #fffafd; }
+			.b-event:focus-visible, .b-view-tab:focus-visible, .prototype-actions button:focus-visible, .task-editor button:focus-visible, .task-editor input:focus-visible, .task-editor select:focus-visible, .task-editor textarea:focus-visible { outline: 3px solid #cf4c91; outline-offset: 2px; }
+			.b-event-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 7px; }
+			.b-event-meta small { color: var(--foreground-muted); font-size: 10px; }
+			.b-record-result { margin-top: 7px !important; }
+			.task-editor { width: min(560px, calc(100vw - 32px)); max-height: min(88vh, 760px); padding: 0; border: 1px solid var(--border); border-radius: 16px; background: #fff; color: #303136; box-shadow: 0 24px 80px #15131a35; }
+			.task-editor::backdrop { background: #17131a75; backdrop-filter: blur(2px); }
+			.task-editor form { padding: 22px; overflow-y: auto; }
+			.editor-heading { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; margin-bottom: 18px; }
+			.editor-heading h2 { margin: 0; font-size: 18px; }
+			.editor-heading p { margin: 6px 0 0; color: var(--foreground-muted); font-size: 11px; line-height: 1.5; }
+			.editor-close { width: 36px; min-height: 36px; border: 1px solid var(--border); border-radius: 9px; background: white; cursor: pointer; }
+			.editor-fields { display: grid; gap: 13px; }
+			.editor-field { display: grid; gap: 6px; color: #45464b; font-size: 11px; font-weight: 600; }
+			.editor-field input, .editor-field select, .editor-field textarea { width: 100%; min-height: 42px; padding: 9px 11px; border: 1px solid #dedee3; border-radius: 9px; background: #fff; color: #303136; font: inherit; font-size: 12px; font-weight: 400; }
+			.editor-field textarea { min-height: 92px; resize: vertical; line-height: 1.5; }
+			.editor-effect { margin: 15px 0 0; padding: 10px 12px; border-radius: 9px; background: #fff5fa; color: #77566a; font-size: 11px; line-height: 1.5; }
+			.editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+			.editor-actions button { min-height: 40px; padding: 0 14px; border: 1px solid var(--border); border-radius: 9px; background: #fff; color: #4e5056; cursor: pointer; }
+			.editor-actions .proactive-submit { border-color: var(--accent); background: var(--accent); color: white; }
+			/* C treats tasks as an operations dashboard, with summary and status views. */
+			.c-stats { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 11px; margin: 0 0 23px; }
+			.c-stat { padding: 15px 16px; border: 1px solid var(--border); border-radius: 12px; background: #fff; }
+			.c-stat span { display: block; margin-bottom: 7px; color: var(--foreground-muted); font-size: 11px; }
+			.c-stat strong { font-size: 23px; font-weight: 600; }
+			.c-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+			.c-tabs { display: flex; gap: 4px; }
+			.c-tabs .tab-button { min-height: 34px; padding: 0 11px; border-color: transparent; background: transparent; color: #65676d; font-size: 11px; }
+			.c-tabs .tab-button.is-active { border-color: #efc0d6; background: #fff3f8; color: #a72f70; font-weight: 600; }
+			.c-list { overflow: hidden; border: 1px solid var(--border); border-radius: 13px; background: #fff; }
+			.c-row { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(100px,.8fr) 92px; align-items: center; gap: 12px; min-height: 70px; padding: 12px 16px; border-top: 1px solid #f0eff1; }
+			.c-row:first-child { border-top: 0; }
+			.c-row-head { min-height: 40px; background: #fafafb; color: #85878d; font-size: 10px; font-weight: 600; }
+			.c-row strong { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 600; }
+			.c-row small, .c-row time { color: var(--foreground-muted); font-size: 10px; }
+			.prototype-switcher { position: fixed; z-index: 15; bottom: 16px; left: calc(50% + 132px); display: flex; min-height: 48px; align-items: center; gap: 10px; padding: 5px 9px; border: 1px solid #30313a; border-radius: 999px; background: #25262d; box-shadow: 0 8px 28px #0003; color: #fff; transform: translateX(-50%); }
+			.prototype-switcher button { width: 36px; height: 36px; border: 0; border-radius: 50%; background: #393a43; color: #fff; font-size: 20px; cursor: pointer; }
+			.prototype-switcher span { min-width: 175px; color: #fff; font-size: 11px; text-align: center; }
+			.prototype-switcher small { display: block; margin-top: 2px; color: #c4c5cc; font-size: 10px; }
+			@media (max-width: 980px) { .prototype-switcher { left: calc(50% + 33px); } .b-layout { grid-template-columns: minmax(0,1fr); } .b-aside { position: static; } }
+			@media (max-width: 720px) { .prototype-page { width: min(100% - 32px, 900px); padding-top: 26px; } .prototype-title-row { align-items: flex-start; flex-direction: column; } .prototype-actions { width: 100%; } .a-task { grid-template-columns: 1fr auto; gap: 10px; } .a-time { grid-column: 1 / -1; grid-template-columns: auto 1fr; align-items: baseline; border-right: 0; } .a-task-copy { grid-column: 1; } .a-task .task-more { grid-column: 2; grid-row: 2; } .c-stats { gap: 6px; } .c-stat { padding: 12px 10px; } .c-toolbar { align-items: flex-start; flex-direction: column; } .c-row { grid-template-columns: minmax(0,1.3fr) minmax(88px,.8fr); } .c-row > :last-child { display: none; } .prototype-switcher { left: 50%; bottom: 10px; } }
+			@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
+		</style>
+	</head>
+	<body>
+		<div class="app-shell">
+			<aside class="sidebar" aria-label="个人助理导航">
+				<div class="sidebar-top">
+					<a class="brand" href="/" aria-label="Cooky 首页"><img class="brand-mark" src="/pi-logo.jpg" alt="" /><span class="brand-copy"><strong>Cooky</strong><span>PERSONAL AGENT</span></span></a>
+					<button class="new-chat-button" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg><span>新对话</span><kbd>Ctrl K</kbd></button>
+					<nav class="sidebar-nav" aria-label="主导航">
+						<button class="nav-item is-active" type="button"><img class="nav-custom-icon" src="/schedule.svg" alt="" aria-hidden="true"/><span>定时任务</span></button>
+						<button class="nav-item" type="button"><img class="nav-custom-icon" src="/plugins.svg" alt="" aria-hidden="true"/><span>能力包</span></button>
+						<button class="nav-item" type="button"><img class="nav-custom-icon" src="/memory-suggestion.svg" alt="" aria-hidden="true"/><span>长期记忆</span></button>
+					</nav>
+				</div>
+				<section class="history-section" aria-label="最近对话"><div class="history-heading"><h2>最近对话</h2><button class="icon-button" type="button" aria-label="刷新"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.4 8A6.5 6.5 0 0 0 5 5.3L3.5 7M3.5 7V3.8M3.5 7h3.2M3.6 12A6.5 6.5 0 0 0 15 14.7l1.5-1.7M16.5 13v3.2M16.5 13h-3.2"/></svg></button></div><div class="history-list"><button class="history-item" type="button">搜索个人 AI agent 重要进展</button><button class="history-item" type="button">本周三件重要事件梳理</button><button class="history-item" type="button">整理最近的工作计划</button></div></section>
+				<div class="sidebar-bottom"><button class="account-button" type="button"><span class="account-avatar" aria-hidden="true">P</span><span class="account-copy"><strong>个人工作区</strong><small>账号与设置</small></span></button></div>
+			</aside>
+			<main class="main-content" id="main-content"><section class="view secondary-view prototype-page" aria-labelledby="page-title">
+				<header class="secondary-header"><p class="eyebrow">SCHEDULE</p><div class="prototype-title-row"><h1 id="page-title">定时任务</h1><div class="prototype-actions"><button type="button" class="quiet-action" data-history>任务执行记录</button><button type="button" class="proactive-submit" data-add>添加定时任务</button></div></div><p class="prototype-description">安排一次提醒、重复计划或持续监控。</p></header>
+				<p class="prototype-caption"><strong>交互原型</strong>页面只展示示例任务，按钮不会创建或修改真实任务。</p>
+				<div id="variant-root" class="variant-root"></div>
+			</section></main>
+		</div>
+		<nav class="prototype-switcher" aria-label="切换原型方案"><button id="previous" type="button" aria-label="上一个方案">‹</button><span id="variant-label"></span><button id="next" type="button" aria-label="下一个方案">›</button></nav>
+		<dialog class="task-editor" id="task-editor" aria-labelledby="editor-title"><form id="task-editor-form"><div id="task-editor-content"></div></form></dialog>
+		<script>
+			const variants = ["A", "B", "C"];
+			const names = { A: "任务清单 · 分类管理", B: "执行时间线 · 日程优先", C: "任务控制台 · 状态总览" };
+			const root = document.querySelector("#variant-root");
+			const tasks = [
+				{ title: "工作日早间 AI 与产品动态", type: "重复任务", cadence: "每个工作日 · 08:30", next: "今天 08:30", scope: "AI 产品、模型发布与行业动态", note: "整理前一日重要动态，附上来源与简要摘要。", state: "运行中", status: "running" },
+				{ title: "监控 pi 仓库的 CI 结果", type: "持续监控", cadence: "每 15 分钟检查", next: "今天 09:15", scope: "GitHub 仓库 clementineyyy/pi 的 CI 检查", note: "发现新的失败检查时整理失败步骤和日志链接。", state: "监控中", status: "running" },
+				{ title: "每周整理项目进度", type: "重复任务", cadence: "每周一 · 10:00", next: "明天 10:00", scope: "本周代码变更、待办和待决策事项", note: "汇总本周变更、待办和需要决策的事项。", state: "已暂停", status: "paused" },
+				{ title: "整理今天的会议纪要", type: "单次提醒", cadence: "已完成 · 昨天 18:20", next: "昨天 18:20", scope: "当前会话中的会议内容", note: "根据会话内容归纳决定事项与后续行动。", state: "已完成", status: "done" },
+			];
+			const taskMenu = '<button class="task-more" type="button" aria-label="更多选项">···</button>';
+			function taskCard(task) { return `<article class="a-task"><div class="a-time"><strong>${task.next}</strong><small>${task.cadence}</small></div><div class="a-task-copy"><div class="a-task-title">${task.title}<span class="task-kind">${task.type}</span><span class="task-status is-${task.status}">${task.state}</span></div><p>${task.note}</p></div>${taskMenu}</article>`; }
+			function variantA() { return `<div class="a-overview"><span><b>2</b> 个运行中</span><span><b>1</b> 个已暂停</span><span><b>1</b> 个近期完成</span></div><div class="a-section-head"><h2>全部任务</h2><span>按下一次执行时间排列</span></div><div class="a-task-list">${tasks.map(taskCard).join("")}</div>`; }
+			const records = [
+				{ task: 0, completed: "今天 08:31", result: "整理了 6 条 AI 与产品动态，包含来源链接和摘要。" },
+				{ task: 1, completed: "今天 08:15", result: "检查完成，CI 全部通过，没有发现新的失败检查。" },
+				{ task: 3, completed: "昨天 18:20", result: "归纳 3 项决定和 4 条后续行动。" },
+				{ task: 1, completed: "昨天 18:00", result: "发现 1 项失败检查，并附上日志与失败步骤。" },
+				{ task: 0, completed: "昨天 08:32", result: "整理了 5 条动态，标记 2 条与当前项目相关。" },
+				{ task: 0, completed: "昨天 08:30", result: "整理了 7 条 AI 与产品动态，包含来源链接和摘要。" },
+				{ task: 1, completed: "12 月 16 日 12:45", result: "检查完成，未发现新的 CI 失败。" },
+			];
+			let bView = "tasks";
+			let selectedTaskIndex = 0;
+			function bTaskEvent(task, index) { return `<button class="b-event" type="button" data-task="${index}" aria-label="查看并编辑${task.title}"><time>${task.next.replace("今天 ", "").replace("明天 ", "")}</time><div><strong>${task.title}</strong><p>${task.note}</p><div class="b-event-meta"><span class="task-kind">${task.type}</span><span class="task-status is-${task.status}">${task.state}</span><small>${task.cadence}</small></div></div></button>`; }
+			function bRecordEvent(record) { const task = tasks[record.task]; return `<button class="b-event" type="button" data-task="${record.task}" aria-label="查看${task.title}的任务设置和执行记录"><time>${record.completed}</time><div><strong>${task.title}</strong><p class="b-record-result">${record.result}</p><div class="b-event-meta"><span class="task-status is-running">已完成</span><small>点击查看任务设置</small></div></div></button>`; }
+			function variantB() {
+				const taskView = bView === "tasks";
+				const content = taskView
+					? `<p class="b-section-note">每个设置中的任务只显示一次。重复计划会作为一个任务展示，按下一次执行时间排列。</p><div class="b-day-group"><h2 class="b-day-heading">今天 <small>12 月 18 日 · 星期五</small></h2><div class="b-timeline">${tasks.slice(0, 2).map(bTaskEvent).join("")}</div></div><div class="b-day-group"><h2 class="b-day-heading">之后 <small>尚未完成</small></h2><div class="b-timeline">${bTaskEvent(tasks[2], 2)}</div></div>`
+					: `<p class="b-section-note">所有已完成的执行记录按完成时间从新到旧排列，向下滚动可查看更早的记录。</p><div class="b-day-group"><h2 class="b-day-heading">执行记录 <small>${records.length} 条 · 最新优先</small></h2><div class="b-timeline">${records.map(bRecordEvent).join("")}</div></div>`;
+				return `<div class="b-view-tabs" role="tablist" aria-label="定时任务内容"><button class="b-view-tab ${taskView ? "is-active" : ""}" type="button" role="tab" aria-selected="${taskView}" data-b-view="tasks">未完成任务 · 3</button><button class="b-view-tab ${!taskView ? "is-active" : ""}" type="button" role="tab" aria-selected="${!taskView}" data-b-view="history">任务执行记录 · ${records.length}</button></div><div class="b-layout"><section class="b-agenda">${content}</section><aside class="b-aside"><h2>任务概况</h2><div class="b-aside-row"><span>未完成任务</span><b>3 个</b></div><div class="b-aside-row"><span>重复计划</span><b>2 个</b></div><div class="b-aside-row"><span>持续监控</span><b>1 个</b></div><div class="b-aside-row"><span>已完成记录</span><b>${records.length} 条</b></div></aside></div>`;
+			}
+			function renderTaskEditor() {
+				const task = tasks[selectedTaskIndex];
+					document.querySelector("#task-editor-content").innerHTML = `<div class="editor-heading"><div><h2 id="editor-title">${task.title}</h2><p>查看或修改这个任务保存时的设置。</p></div><button class="editor-close" type="button" data-editor-close aria-label="关闭">×</button></div><div class="editor-fields"><label class="editor-field">任务名称<input name="title" value="${task.title}" required /></label><label class="editor-field">任务类型<select name="type"><option ${task.type === "重复任务" ? "selected" : ""}>重复任务</option><option ${task.type === "持续监控" ? "selected" : ""}>持续监控</option><option ${task.type === "单次提醒" ? "selected" : ""}>单次提醒</option></select></label><label class="editor-field">执行时间或频率<input name="cadence" value="${task.cadence}" required /></label><label class="editor-field">监控或提醒范围<input name="scope" value="${task.scope}" required /></label><label class="editor-field">任务指令<textarea name="note" required>${task.note}</textarea></label></div><p class="editor-effect">保存后立即按新设置生效。定时任务列表和后续执行记录会使用更新后的信息。</p><div class="editor-actions"><button type="button" data-editor-close>取消</button><button class="proactive-submit" type="button" data-editor-save>保存并立即生效</button></div>`;
+			}
+			function openTaskEditor(index) { selectedTaskIndex = index; renderTaskEditor(); document.querySelector("#task-editor").showModal(); }
+			function variantC() { return `<div class="c-stats"><article class="c-stat"><span>运行中</span><strong>2</strong></article><article class="c-stat"><span>待执行</span><strong>3</strong></article><article class="c-stat"><span>本周完成</span><strong>4</strong></article></div><div class="c-toolbar"><div class="c-tabs"><button class="tab-button is-active" type="button">全部任务 · 4</button><button class="tab-button" type="button">运行中 · 2</button><button class="tab-button" type="button">已暂停 · 1</button></div><button type="button" class="filter-button">筛选</button></div><div class="c-list"><div class="c-row c-row-head"><span>任务名称</span><span>下次执行</span><span>状态</span></div>${tasks.map((task) => `<article class="c-row"><span><strong>${task.title}</strong><small>${task.type} · ${task.cadence}</small></span><time>${task.next}</time><span class="task-status is-${task.status}">${task.state}</span></article>`).join("")}</div>`; }
+			function currentVariant() { const value = new URLSearchParams(location.search).get("variant")?.toUpperCase(); return variants.includes(value) ? value : "A"; }
+			function render() { const variant = currentVariant(); root.innerHTML = variant === "A" ? variantA() : variant === "B" ? variantB() : variantC(); document.querySelector("#variant-label").innerHTML = `方案 ${variant}<small>${names[variant]}</small>`; }
+			function setVariant(value) { const url = new URL(location.href); url.searchParams.set("variant", value); history.replaceState(null, "", url); render(); }
+			function moveVariant(offset) { setVariant(variants[(variants.indexOf(currentVariant()) + offset + variants.length) % variants.length]); }
+			document.querySelector("#previous").addEventListener("click", () => moveVariant(-1));
+			document.querySelector("#next").addEventListener("click", () => moveVariant(1));
+			document.querySelector("[data-history]").addEventListener("click", () => { bView = "history"; setVariant("B"); });
+			root.addEventListener("click", (event) => {
+				const viewButton = event.target.closest("[data-b-view]");
+				if (viewButton) { bView = viewButton.dataset.bView; render(); return; }
+				const taskButton = event.target.closest("[data-task]");
+				if (taskButton) openTaskEditor(Number(taskButton.dataset.task));
+			});
+			document.querySelector("#task-editor").addEventListener("click", (event) => {
+				if (event.target.closest("[data-editor-close]")) { document.querySelector("#task-editor").close(); return; }
+				if (!event.target.closest("[data-editor-save]")) return;
+				const form = new FormData(document.querySelector("#task-editor-form"));
+					tasks[selectedTaskIndex] = { ...tasks[selectedTaskIndex], title: String(form.get("title")), type: String(form.get("type")), cadence: String(form.get("cadence")), scope: String(form.get("scope")), note: String(form.get("note")) };
+				document.querySelector("#task-editor").close();
+				render();
+			});
+			document.addEventListener("keydown", (event) => { if (["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName) || event.target.isContentEditable) return; if (event.key === "ArrowLeft") moveVariant(-1); if (event.key === "ArrowRight") moveVariant(1); });
+			render();
+		</script>
+	</body>
+</html>

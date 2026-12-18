@@ -65,7 +65,7 @@ test(
 		const origin = `http://${service.host}:${service.port}`;
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
-		await browser.waitFor(`document.querySelector("#proactive-task-list .proactive-action-card") !== null`);
+		await browser.waitFor(`document.querySelector("#proactive-open-create") !== null`);
 		await browser.click('[data-view="proactive"]');
 
 		const request = "Check my daily priorities and summarize the result.";
@@ -74,7 +74,7 @@ test(
 			const date = new Date(${firstExecutionAt});
 			return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 		})()`);
-		await browser.click("#proactive-task-list .proactive-action-card:first-child");
+		await browser.click("#proactive-open-create");
 		await browser.evaluate(`(() => {
 			const scheduleKind = document.querySelector("#proactive-schedule-kind");
 			scheduleKind.value = "recurring";
@@ -99,8 +99,9 @@ test(
 			const tasks = await fetch(`${origin}/api/proactive-tasks`).then((response) => response.json()) as ProactiveTask[];
 			return tasks.find((task) => task.request === request);
 		});
-		await browser.evaluate(`(() => [...document.querySelectorAll("#proactive-task-list .proactive-action-card")]
+		await browser.evaluate(`(() => [...document.querySelectorAll("#proactive-task-list .proactive-agenda-event")]
 			.find((button) => button.textContent.includes(${JSON.stringify(request)})).click())()`);
+		await browser.click("#proactive-task-open-chat");
 		await browser.waitFor(`document.querySelector("#proactive-detail-screen:not([hidden])") !== null`);
 	const scheduledRunAt = scheduled.runAt;
 		assert.ok(scheduledRunAt);
@@ -145,6 +146,13 @@ test(
 		const afterSecondRunAt = afterSecond.runAt;
 		assert.ok(afterSecondRunAt);
 		assert.ok(Date.parse(afterSecondRunAt) > simulatedNow, "the recurring task should retain a future next occurrence");
+		const allHistoryResponse = await fetch(`${origin}/api/proactive-tasks/history`);
+		assert.equal(allHistoryResponse.status, 200);
+		const allHistory = await allHistoryResponse.json() as readonly { readonly taskId: string; readonly occurrence: { readonly completedAt: string; readonly settings?: { readonly request: string } } }[];
+		assert.equal(allHistory.length, 2, "the combined execution log should include both recurring occurrences");
+		assert.equal(allHistory[0]?.taskId, scheduled.id);
+		assert.equal(allHistory[0]?.occurrence.settings?.request, request, "execution history should retain the task settings used for that run");
+		assert.ok(Date.parse(allHistory[0]!.occurrence.completedAt) >= Date.parse(allHistory[1]!.occurrence.completedAt), "the combined execution log should be newest first");
 		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Recurring occurrence 2 completed.")`);
 		const historyText = await browser.evaluate<string>(`[...document.querySelectorAll(".proactive-history-messages .message-row")].map((item) => item.textContent).join("\\n")`);
 		assert.match(historyText, /Recurring occurrence 1 completed\./u);
@@ -152,10 +160,11 @@ test(
 		assert.equal(model.callCount(), 2, "two due times should produce exactly two model calls");
 		await browser.click('[data-view="proactive"]');
 		await browser.evaluate(`(() => {
-			const button = [...document.querySelectorAll("#proactive-task-list .proactive-action-card")]
+			const button = [...document.querySelectorAll("#proactive-task-list .proactive-agenda-event")]
 				.find((item) => item.getAttribute("aria-label")?.startsWith(${JSON.stringify(request)}));
 			button.click();
 		})()`);
+		await browser.click("#proactive-task-open-chat");
 		await browser.waitFor(`document.querySelector(".proactive-chat-screen:not([hidden])") !== null`);
 		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Recurring occurrence 2 completed.")`);
 	},

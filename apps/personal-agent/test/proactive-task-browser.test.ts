@@ -68,11 +68,11 @@ test(
 		assert.equal(proactiveResponse.status, 200, await proactiveResponse.text());
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
-		await browser.waitFor(`document.querySelector("#proactive-task-list .proactive-action-card") !== null`);
+		await browser.waitFor(`document.querySelector("#proactive-open-create") !== null`);
 		await browser.click('[data-view="proactive"]');
 		await browser.waitFor(`new URL(location.href).searchParams.get("view") === "proactive"`);
 		assert.equal(
-			await browser.evaluate<boolean>(`[...document.querySelectorAll("#proactive-task-list button")].some((button) => button.textContent.includes("添加定时任务"))`),
+			await browser.evaluate<boolean>(`document.querySelector("#proactive-open-create") !== null`),
 			true,
 		);
 
@@ -82,7 +82,7 @@ test(
 			const date = new Date(${executionAt});
 			return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 		})()`);
-		await browser.click("#proactive-task-list .proactive-action-card:first-child");
+		await browser.click("#proactive-open-create");
 		await browser.waitFor(`new URL(location.href).searchParams.get("proactiveTask") === "create"`);
 		await browser.evaluate(`(() => {
 			const request = document.querySelector("#proactive-request");
@@ -96,10 +96,10 @@ test(
 		await browser.waitFor(`document.querySelector("#proactive-home-screen:not([hidden])") !== null`);
 		await browser.waitFor(`new URL(location.href).searchParams.has("proactiveTask") === false`);
 		await browser.waitFor(`!document.querySelector("#task-list")?.textContent.includes("正在加载")`);
-		assert.equal(await browser.evaluate<boolean>(`[...document.querySelectorAll("#proactive-task-list .proactive-action-card")].some((button) => button.textContent.includes(${JSON.stringify(request)}))`), true);
+		assert.equal(await browser.evaluate<boolean>(`[...document.querySelectorAll("#proactive-task-list .proactive-agenda-event")].some((button) => button.textContent.includes(${JSON.stringify(request)}))`), true);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#task-list")?.textContent.includes(${JSON.stringify(request)}) ?? false`), false);
 		assert.equal(await browser.evaluate<boolean>(`(() => {
-			const card = [...document.querySelectorAll("#proactive-task-list .proactive-action-card")]
+			const card = [...document.querySelectorAll("#proactive-task-list .proactive-agenda-event")]
 				.find((button) => button.textContent.includes(${JSON.stringify(request)}));
 			const cardBounds = card.getBoundingClientRect();
 			const menuBounds = card.parentElement.querySelector(".proactive-task-menu-trigger").getBoundingClientRect();
@@ -108,8 +108,9 @@ test(
 		const tasks = await fetch(`${origin}/api/proactive-tasks`).then((response) => response.json()) as ProactiveTask[];
 		const task = tasks.find((item) => item.request === request);
 		assert.ok(task);
-		await browser.evaluate(`(() => [...document.querySelectorAll("#proactive-task-list .proactive-action-card")]
+		await browser.evaluate(`(() => [...document.querySelectorAll("#proactive-task-list .proactive-agenda-event")]
 			.find((button) => button.textContent.includes(${JSON.stringify(request)})).click())()`);
+		await browser.click("#proactive-task-open-chat");
 		await browser.waitFor(`document.querySelector("#proactive-detail-screen:not([hidden])") !== null`);
 
 		// Advance the injected clock after the UI has accepted and displayed the future local time.
@@ -133,24 +134,37 @@ test(
 		await browser.waitFor(`document.querySelector("#proactive-home-screen:not([hidden])") !== null`);
 		await browser.waitFor(`document.querySelector("#proactive-task-list")?.textContent.includes(${JSON.stringify(secondRequest)})`);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-task-list")?.textContent.includes(${JSON.stringify(request)}) ?? false`), false);
-		await browser.click("#proactive-task-list .proactive-action-card:nth-child(2)");
+		await browser.click("#proactive-open-history");
 		await browser.waitFor(`new URL(location.href).searchParams.get("proactiveTask") === "history"`);
-		assert.equal(await browser.evaluate<boolean>(`(() => {
-			const banner = document.querySelector("#proactive-view .topbar").getBoundingClientRect();
-			const history = document.querySelector("#proactive-history-screen").getBoundingClientRect();
-			return history.top >= banner.bottom && history.top - banner.bottom < 130;
-		})()`), true);
-		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-task-list")?.textContent.includes(${JSON.stringify(request)}) ?? false`), true);
-		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-task-list")?.textContent.includes(${JSON.stringify(secondRequest)}) ?? false`), false);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-screen:not([hidden]) #proactive-history-title")?.textContent === "任务执行记录"`), true);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-occurrence-list")?.textContent.includes(${JSON.stringify(request)}) ?? false`), true);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-occurrence-list")?.textContent.includes(${JSON.stringify(secondRequest)}) ?? false`), false);
 		simulatedNow = Date.parse(secondRunAt) + 1;
 		await waitForTaskState(origin, secondTask.id, "succeeded");
-		await browser.waitFor(`document.querySelector("#proactive-history-task-list")?.textContent.includes(${JSON.stringify(secondRequest)})`);
+		await browser.waitFor(`document.querySelector("#proactive-history-occurrence-list")?.textContent.includes(${JSON.stringify(secondRequest)})`);
 		assert.deepEqual(
-			await browser.evaluate<string[]>(`[...document.querySelectorAll("#proactive-history-task-list [data-proactive-task-id]")].map((item) => item.dataset.proactiveTaskId)`),
+			await browser.evaluate<string[]>(`[...document.querySelectorAll("#proactive-history-occurrence-list [data-proactive-task-id]")].map((item) => item.dataset.proactiveTaskId)`),
 			[secondTask.id, task.id],
-			"completed tasks should appear newest first",
+			"completed occurrences should appear newest first",
 		);
-		await browser.click(`#proactive-history-task-list [data-proactive-task-id="${secondTask.id}"]`);
+		await browser.click(`#proactive-history-occurrence-list [data-proactive-task-id="${secondTask.id}"]`);
+		await browser.waitFor(`document.querySelector("#proactive-task-editor[open]") !== null`);
+		const editedRequest = "An updated completed scheduled task.";
+		await browser.evaluate(`(() => {
+			const request = document.querySelector("#proactive-edit-request");
+			request.value = ${JSON.stringify(editedRequest)};
+			request.dispatchEvent(new Event("input", { bubbles: true }));
+			const runAt = document.querySelector("#proactive-edit-run-at");
+			const date = new Date(Date.now() + 60 * 60_000);
+			runAt.value = new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+			runAt.dispatchEvent(new Event("input", { bubbles: true }));
+		})()`);
+		await browser.click("#proactive-task-editor-save");
+		await browser.waitFor(`document.querySelector("#proactive-task-editor[open]") === null`);
+		const editedTask = await fetch(`${origin}/api/proactive-tasks/${encodeURIComponent(secondTask.id)}`).then((response) => response.json()) as ProactiveTask;
+		assert.equal(editedTask.request, editedRequest, "editing from a completed occurrence should update the task definition");
+		await browser.click(`#proactive-history-occurrence-list [data-proactive-task-id="${secondTask.id}"]`);
+		await browser.click("#proactive-task-open-chat");
 		await browser.waitFor(`document.querySelector(".proactive-history-messages")?.textContent.includes("Scheduled work completed.")`);
 
 		// Regression for issue #2: deleting a recent conversation removes every turn and leaves no stale route.

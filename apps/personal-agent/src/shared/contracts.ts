@@ -133,6 +133,31 @@ export type ProactiveOccurrence = {
 	readonly summary?: string;
 	readonly sources: readonly TaskSource[];
 	readonly failure?: string;
+	readonly settings?: ProactiveTaskSettings;
+};
+
+export type ProactiveTaskSettings = {
+	readonly request: string;
+	readonly kind: ProactiveTaskKind;
+	readonly runAt?: string;
+	readonly cadence?: ProactiveCadence;
+	readonly timeZone?: string;
+	readonly quietPeriodMs: number;
+	readonly fileReferences: TaskFileReference[];
+};
+
+export type ProactiveTaskHistoryEntry = {
+	readonly taskId: string;
+	readonly task: ProactiveTask;
+	readonly occurrence: ProactiveOccurrence;
+};
+
+export type UpdateProactiveTaskRequest = {
+	readonly request: string;
+	readonly runAt?: string;
+	readonly cadence?: ProactiveCadence | null;
+	readonly timeZone?: string;
+	readonly quietPeriodMs?: number;
 };
 
 export type ApiError = {

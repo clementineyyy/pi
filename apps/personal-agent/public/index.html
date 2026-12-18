@@ -105,16 +105,15 @@
 					<div class="proactive-page-scroll">
 						<div class="proactive-page-content">
 							<div id="proactive-home-screen" class="proactive-home-screen">
-								<div class="welcome-symbol" aria-hidden="true"><img src="/pi-logo.jpg" alt="" /></div>
-								<h1 id="proactive-title">定时任务</h1>
-								<p class="proactive-page-subtitle">安排一次提醒、重复计划或持续监控。</p>
-								<div id="proactive-task-list" class="suggestion-grid proactive-task-list" aria-label="定时任务操作" aria-live="polite"><p class="proactive-empty">正在加载…</p></div>
+								<header class="proactive-home-header"><div><p class="proactive-eyebrow">SCHEDULE</p><h1 id="proactive-title">定时任务</h1><p class="proactive-page-subtitle">查看和管理你安排的提醒、重复计划与持续监控。</p></div><div class="proactive-home-actions"><button id="proactive-open-history" class="proactive-history-button" type="button">任务执行记录</button><button id="proactive-open-create" class="proactive-submit" type="button">添加定时任务</button></div></header>
+								<div class="proactive-task-tabs" role="tablist" aria-label="定时任务视图"><button id="proactive-active-tab" class="proactive-task-tab is-active" type="button" role="tab" aria-selected="true">未完成任务 <span id="proactive-active-count">0</span></button></div>
+								<div class="proactive-schedule-layout"><section class="proactive-agenda" aria-label="未完成任务"><p class="proactive-list-hint">重复计划按单个任务展示，点击任务可查看或修改设置。</p><div id="proactive-task-list" class="proactive-task-list" aria-live="polite"><p class="proactive-empty">正在加载…</p></div></section><aside class="proactive-summary" aria-labelledby="proactive-summary-title"><h2 id="proactive-summary-title">任务概况</h2><div class="proactive-summary-row"><span>未完成任务</span><strong id="proactive-summary-active">0 个</strong></div><div class="proactive-summary-row"><span>重复计划</span><strong id="proactive-summary-recurring">0 个</strong></div><div class="proactive-summary-row"><span>持续监控</span><strong id="proactive-summary-monitoring">0 个</strong></div><div class="proactive-summary-row"><span>已完成记录</span><strong id="proactive-summary-history">0 条</strong></div></aside></div>
 								<p id="proactive-load-message" class="proactive-form-message" role="status" aria-live="polite"></p>
 							</div>
 							<section id="proactive-history-screen" class="proactive-subview proactive-history-screen" aria-labelledby="proactive-history-title" hidden>
 								<button class="back-to-chat proactive-back" type="button" data-proactive-screen="home">返回定时任务</button>
-								<header class="proactive-subview-header"><p class="eyebrow">HISTORY</p><h1 id="proactive-history-title">任务执行记录</h1><p>查看所有已安排任务的问答记录。</p></header>
-								<div id="proactive-history-task-list" class="suggestion-grid proactive-task-list" aria-label="全部定时任务" aria-live="polite"></div>
+								<header class="proactive-subview-header"><p class="eyebrow">HISTORY</p><h1 id="proactive-history-title">任务执行记录</h1><p>按完成时间从新到旧排列，向下滚动可查看更早的执行结果。</p></header>
+								<div id="proactive-history-occurrence-list" class="proactive-history-occurrence-list" aria-label="已完成任务记录" aria-live="polite"><p class="proactive-empty">正在加载执行记录…</p></div>
 							</section>
 							<section id="proactive-create-screen" class="proactive-subview" aria-labelledby="proactive-create-title" hidden>
 								<button class="back-to-chat proactive-back" type="button" data-proactive-screen="home">返回定时任务</button>
@@ -144,6 +143,17 @@
 						</div>
 						<div id="proactive-composer-slot"></div>
 					</section>
+					<dialog id="proactive-task-editor" class="proactive-task-editor" aria-labelledby="proactive-task-editor-title">
+						<form id="proactive-task-editor-form" class="proactive-task-editor-form">
+							<div class="proactive-editor-heading"><div><p class="eyebrow">TASK SETTINGS</p><h2 id="proactive-task-editor-title">定时任务设置</h2><p id="proactive-task-editor-kind" class="proactive-editor-kind"></p></div><button id="proactive-task-editor-close" class="icon-button" type="button" aria-label="关闭任务设置"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div>
+							<label class="proactive-editor-field" for="proactive-edit-request">任务内容<textarea id="proactive-edit-request" name="request" rows="4" maxlength="4000" required></textarea></label>
+							<div id="proactive-edit-schedule-fields"><div class="proactive-form-row"><div class="proactive-field"><label for="proactive-edit-run-at">执行时间</label><input id="proactive-edit-run-at" name="runAt" type="datetime-local" required /></div><div class="proactive-field"><label for="proactive-edit-schedule-kind">任务计划</label><select id="proactive-edit-schedule-kind" name="scheduleKind"><option value="once">仅一次</option><option value="recurring">重复执行</option></select></div></div><div id="proactive-edit-cadence-controls" class="proactive-cadence-row" hidden><div class="proactive-field"><label for="proactive-edit-cadence-interval">每隔</label><input id="proactive-edit-cadence-interval" name="cadenceInterval" type="number" min="1" value="1" /></div><div class="proactive-field"><label for="proactive-edit-cadence-unit">时间单位</label><select id="proactive-edit-cadence-unit" name="cadenceUnit"><option value="hours">小时</option><option value="days">天</option><option value="weeks">周</option><option value="months">月</option><option value="years">年</option></select></div></div><p id="proactive-edit-time-zone" class="proactive-editor-hint"></p></div>
+							<div class="proactive-field proactive-quiet-period"><label for="proactive-edit-quiet-period">静默时合并通知（分钟，0 表示立即）</label><input id="proactive-edit-quiet-period" name="quietPeriodMinutes" type="number" min="0" max="43200" value="0" /></div>
+							<div id="proactive-edit-file-references" class="proactive-editor-hint" hidden></div>
+							<p id="proactive-task-editor-message" class="proactive-form-message" role="status" aria-live="polite"></p>
+							<div class="proactive-editor-footer"><button id="proactive-task-open-chat" class="proactive-history-button" type="button">查看任务问答</button><div><button id="proactive-task-editor-cancel" class="proactive-history-button" type="button">取消</button><button id="proactive-task-editor-save" class="proactive-submit" type="submit">保存设置</button></div></div>
+						</form>
+					</dialog>
 				</section>
 
 				<section id="plugins-view" class="view secondary-view" aria-labelledby="plugins-title" hidden>

@@ -25,7 +25,7 @@ const proactiveCadenceUnit = document.querySelector("#proactive-cadence-unit");
 const proactiveCadenceHelp = document.querySelector("#proactive-cadence-help");
 const proactiveQuietPeriodInput = document.querySelector("#proactive-quiet-period");
 const proactiveTaskList = document.querySelector("#proactive-task-list");
-const proactiveHistoryTaskList = document.querySelector("#proactive-history-task-list");
+const proactiveHistoryOccurrenceList = document.querySelector("#proactive-history-occurrence-list");
 const proactiveTaskDetail = document.querySelector("#proactive-task-detail");
 const proactiveComposerSlot = document.querySelector("#proactive-composer-slot");
 const taskComposerDock = document.querySelector(".chat-view .composer-dock");
@@ -33,6 +33,17 @@ const proactiveNavCount = document.querySelector("#proactive-nav-count");
 const proactiveLoadMessage = document.querySelector("#proactive-load-message");
 const proactiveFormMessage = document.querySelector("#proactive-form-message");
 const proactiveSubmitButton = document.querySelector("#proactive-submit");
+const proactiveTaskEditor = document.querySelector("#proactive-task-editor");
+const proactiveTaskEditorForm = document.querySelector("#proactive-task-editor-form");
+const proactiveTaskEditorMessage = document.querySelector("#proactive-task-editor-message");
+const proactiveEditRequest = document.querySelector("#proactive-edit-request");
+const proactiveEditScheduleFields = document.querySelector("#proactive-edit-schedule-fields");
+const proactiveEditRunAt = document.querySelector("#proactive-edit-run-at");
+const proactiveEditScheduleKind = document.querySelector("#proactive-edit-schedule-kind");
+const proactiveEditCadenceControls = document.querySelector("#proactive-edit-cadence-controls");
+const proactiveEditCadenceInterval = document.querySelector("#proactive-edit-cadence-interval");
+const proactiveEditCadenceUnit = document.querySelector("#proactive-edit-cadence-unit");
+const proactiveEditQuietPeriod = document.querySelector("#proactive-edit-quiet-period");
 const capabilityPackageList = document.querySelector("#capability-package-list");
 const capabilityLoadMessage = document.querySelector("#capability-load-message");
 const capabilityImportDialog = document.querySelector("#capability-import-dialog");
@@ -66,6 +77,10 @@ const views = {
 
 let tasks = [];
 let proactiveTasks = [];
+let proactiveHistoryEntries = [];
+let proactiveHistoryRefreshing = false;
+let selectedProactiveEditorTaskId;
+let selectedProactiveEditorSettings;
 let pendingApprovals = [];
 let pendingClarifications = [];
 let editingConnectionKind = "model";
@@ -227,6 +242,7 @@ function navigateProactive(screen, taskId) {
 		selectedConversationId = task?.conversationId ?? null;
 	} else selectedConversationId = null;
 	if (screen === "create") setProactiveRunAtMinimum();
+	if (screen === "history") void loadProactiveHistoryEntries();
 	renderProactiveTasks();
 	showView("proactive");
 }
@@ -291,34 +307,31 @@ function renderMarkdown(content) {
 
 function renderProactiveTasks() {
 	proactiveTaskList.replaceChildren();
-	proactiveHistoryTaskList.replaceChildren();
 	const allTasks = proactiveTasks.filter((task) => task.state !== "deleted")
 		.sort((left, right) => (left.runAt ?? left.createdAt).localeCompare(right.runAt ?? right.createdAt));
 	const activeTasks = allTasks.filter(isActiveProactiveTask);
-	const completedTasks = allTasks.filter((task) => task.state === "succeeded")
-		.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 	proactiveNavCount.textContent = activeTasks.length ? String(activeTasks.length) : "";
 	proactiveNavCount.hidden = activeTasks.length === 0;
-	const create = document.createElement("button");
-	create.type = "button";
-	create.className = "suggestion-card proactive-action-card";
-	create.innerHTML = '<span class="suggestion-icon icon-plan" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg></span><span><strong>添加定时任务</strong><small>安排一次执行、重复计划或持续监控</small></span>';
-	create.addEventListener("click", () => navigateProactive("create"));
-	proactiveTaskList.append(create);
-	const historyButton = document.createElement("button");
-	historyButton.type = "button";
-	historyButton.className = "suggestion-card proactive-action-card";
-	historyButton.innerHTML = '<span class="suggestion-icon icon-think" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M4 3h12v14H4zM7 7h6M7 10h6M7 13h4"/></svg></span><span><strong>任务执行记录</strong><small>查看所有定时任务的问答历史</small></span>';
-	historyButton.addEventListener("click", () => navigateProactive("history"));
-	proactiveTaskList.append(historyButton);
-	for (const task of activeTasks) proactiveTaskList.append(createProactiveTaskEntry(task));
-	if (completedTasks.length === 0) {
+	document.querySelector("#proactive-active-count").textContent = String(activeTasks.length);
+	document.querySelector("#proactive-summary-active").textContent = `${activeTasks.length} 个`;
+	document.querySelector("#proactive-summary-recurring").textContent = `${activeTasks.filter((task) => task.cadence !== undefined).length} 个`;
+	document.querySelector("#proactive-summary-monitoring").textContent = `${activeTasks.filter((task) => task.kind === "monitoring").length} 个`;
+	document.querySelector("#proactive-summary-history").textContent = `${proactiveHistoryEntries.length} 条`;
+	if (activeTasks.length === 0) {
 		const empty = document.createElement("p");
 		empty.className = "proactive-empty proactive-history-empty";
-		empty.textContent = "还没有已完成的定时任务。";
-		proactiveHistoryTaskList.append(empty);
+		empty.textContent = "目前没有未完成的任务。可以添加一次提醒、重复计划或持续监控。";
+		proactiveTaskList.append(empty);
 	} else {
-		for (const task of completedTasks) proactiveHistoryTaskList.append(createProactiveTaskEntry(task));
+		const today = new Date();
+		const todayTasks = activeTasks.filter((task) => !task.runAt || new Date(task.runAt).toDateString() === today.toDateString());
+		const laterTasks = activeTasks.filter((task) => task.runAt && new Date(task.runAt).toDateString() !== today.toDateString());
+		if (todayTasks.length > 0) appendProactiveTaskGroup(proactiveTaskList, "今天", todayTasks);
+		if (laterTasks.length > 0) appendProactiveTaskGroup(proactiveTaskList, "之后", laterTasks);
+	}
+	if (proactiveScreen === "history") {
+		renderProactiveHistoryEntries();
+		if (!proactiveHistoryRefreshing) void loadProactiveHistoryEntries();
 	}
 	const home = document.querySelector("#proactive-home-screen");
 	const pageScroll = document.querySelector(".proactive-page-scroll");
@@ -345,6 +358,76 @@ function renderProactiveTasks() {
 	void loadProactiveHistory(task, proactiveTaskDetail);
 }
 
+function appendProactiveTaskGroup(container, label, groupTasks) {
+	const group = document.createElement("section");
+	group.className = "proactive-day-group";
+	const heading = document.createElement("h2");
+	heading.className = "proactive-day-heading";
+	heading.textContent = label;
+	const timeline = document.createElement("div");
+	timeline.className = "proactive-task-timeline";
+	for (const task of groupTasks) timeline.append(createProactiveTaskEntry(task));
+	group.append(heading, timeline);
+	container.append(group);
+}
+
+function renderProactiveHistoryEntries() {
+	proactiveHistoryOccurrenceList.replaceChildren();
+	if (proactiveHistoryRefreshing && proactiveHistoryEntries.length === 0) {
+		const loading = document.createElement("p");
+		loading.className = "proactive-empty";
+		loading.textContent = "正在加载执行记录…";
+		proactiveHistoryOccurrenceList.append(loading);
+		return;
+	}
+	if (proactiveHistoryEntries.length === 0) {
+		const empty = document.createElement("p");
+		empty.className = "proactive-empty";
+		empty.textContent = "还没有已完成的任务记录。";
+		proactiveHistoryOccurrenceList.append(empty);
+		return;
+	}
+	let currentDate = "";
+	for (const entry of proactiveHistoryEntries) {
+		const completedAt = entry.occurrence.completedAt;
+		const day = new Date(completedAt).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" });
+		if (day !== currentDate) {
+			currentDate = day;
+			const heading = document.createElement("h2");
+			heading.className = "proactive-day-heading proactive-history-day-heading";
+			heading.textContent = day;
+			proactiveHistoryOccurrenceList.append(heading);
+		}
+		proactiveHistoryOccurrenceList.append(createProactiveHistoryEntry(entry));
+	}
+}
+
+function createProactiveHistoryEntry(entry) {
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = "proactive-history-entry";
+	button.dataset.proactiveTaskId = entry.taskId;
+	button.setAttribute("aria-label", `${entry.task.request}，完成于 ${localDateTimeLabel(entry.occurrence.completedAt)}，查看任务设置`);
+	const time = document.createElement("time");
+	time.dateTime = entry.occurrence.completedAt;
+	time.textContent = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" }).format(new Date(entry.occurrence.completedAt));
+	const content = document.createElement("span");
+	content.className = "proactive-history-entry-copy";
+	const title = document.createElement("strong");
+	title.textContent = entry.task.request;
+	const result = document.createElement("span");
+	result.textContent = entry.occurrence.summary || "任务已完成。点击查看任务设置。";
+	const badge = document.createElement("small");
+	badge.textContent = entry.task.kind === "monitoring" ? "持续监控" : entry.task.cadence ? "重复任务" : "单次任务";
+	content.append(title, result, badge);
+	button.append(time, content);
+	button.addEventListener("click", () => {
+		const task = proactiveTasks.find((item) => item.id === entry.taskId) ?? entry.task;
+		openProactiveTaskEditor(task, entry.occurrence.settings ?? task);
+	});
+	return button;
+}
+
 function isActiveProactiveTask(task) {
 	if (task.state === "cancelled") return false;
 	return task.state !== "succeeded" || task.needsAttention === true || task.kind === "monitoring" || task.cadence !== undefined;
@@ -353,29 +436,31 @@ function isActiveProactiveTask(task) {
 function createProactiveTaskEntry(task) {
 	const button = document.createElement("button");
 	button.type = "button";
-	button.className = "suggestion-card proactive-action-card";
+	button.className = "proactive-agenda-event";
 	button.dataset.proactiveTaskId = task.id;
-	button.setAttribute("aria-label", `${task.request}，${task.needsAttention ? "需要处理" : proactiveStateLabels[task.state]}，查看运行记录`);
+	button.setAttribute("aria-label", `${task.request}，${task.needsAttention ? "需要处理" : proactiveStateLabels[task.state]}，查看或编辑设置`);
 	button.title = task.request;
-	if (proactiveScreen === "detail" && selectedProactiveTaskId === task.id) {
-		button.classList.add("is-selected");
-		button.setAttribute("aria-current", "page");
-	}
-	const icon = document.createElement("span");
-	icon.className = `suggestion-icon ${task.kind === "monitoring" ? "icon-search" : "icon-plan"}`;
-	icon.setAttribute("aria-hidden", "true");
-	icon.innerHTML = task.kind === "monitoring"
-		? '<svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m12.5 12.5 4 4"/></svg>'
-		: '<svg viewBox="0 0 20 20"><path d="M5 3h10v14H5zM8 7h4M8 10h4M8 13h2"/></svg>';
+	const time = document.createElement("time");
+	if (task.runAt) {
+		time.dateTime = task.runAt;
+		time.textContent = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" }).format(new Date(task.runAt));
+	} else time.textContent = "监控中";
 	const copy = document.createElement("span");
-	copy.className = "proactive-action-copy";
+	copy.className = "proactive-agenda-copy";
 	const title = document.createElement("strong");
 	title.textContent = task.request;
-	const description = document.createElement("small");
-	description.textContent = `${task.needsAttention ? "需要处理" : proactiveStateLabels[task.state]} · ${task.kind === "monitoring" ? "持续监控" : task.cadence ? `每 ${task.cadence.interval} ${cadenceUnitLabels[task.cadence.unit]}` : localDateTimeLabel(task.runAt)}`;
-	copy.append(title, description);
-	button.append(icon, copy);
-	button.addEventListener("click", () => navigateProactive("detail", task.id));
+	const meta = document.createElement("span");
+	meta.className = "proactive-agenda-meta";
+	const type = document.createElement("span");
+	type.className = "proactive-task-kind";
+	type.textContent = task.kind === "monitoring" ? "持续监控" : task.cadence ? `${task.cadence.interval} ${cadenceUnitLabels[task.cadence.unit]}` : "单次提醒";
+	const status = document.createElement("span");
+	status.className = `proactive-task-status is-${task.state}`;
+	status.textContent = task.needsAttention ? "需要处理" : proactiveStateLabels[task.state];
+	meta.append(type, status);
+	copy.append(title, meta);
+	button.append(time, copy);
+	button.addEventListener("click", () => openProactiveTaskEditor(task));
 	const entry = document.createElement("div");
 	entry.className = "proactive-task-entry";
 	const cardRow = document.createElement("div");
@@ -391,6 +476,73 @@ function createProactiveTaskEntry(task) {
 		entry.append(status);
 	}
 	return entry;
+}
+
+function openProactiveTaskEditor(task, settings = task) {
+	selectedProactiveEditorTaskId = task.id;
+	selectedProactiveEditorSettings = settings;
+	document.querySelector("#proactive-task-editor-title").textContent = settings.request.length > 48 ? `${settings.request.slice(0, 48)}…` : settings.request;
+	document.querySelector("#proactive-task-editor-kind").textContent = settings.kind === "monitoring"
+		? "持续监控 · 修改后用于后续监控事件"
+		: settings.cadence ? `重复任务 · 每 ${settings.cadence.interval} ${cadenceUnitLabels[settings.cadence.unit]}` : "单次提醒 · 修改后将重新安排执行";
+	proactiveEditRequest.value = settings.request;
+	proactiveEditQuietPeriod.value = String(Math.floor((settings.quietPeriodMs ?? 0) / 60_000));
+	const isMonitoring = settings.kind === "monitoring";
+	proactiveEditScheduleFields.hidden = isMonitoring;
+	proactiveEditRunAt.disabled = isMonitoring;
+	proactiveEditScheduleKind.disabled = isMonitoring;
+	proactiveEditRunAt.required = !isMonitoring;
+	if (!isMonitoring) {
+		proactiveEditRunAt.value = localDateTimeInputValue(settings.runAt ?? new Date().toISOString());
+		proactiveEditRunAt.min = localDateTimeInputValue(new Date(Date.now() - 60_000).toISOString());
+		proactiveEditScheduleKind.value = settings.cadence ? "recurring" : "once";
+		proactiveEditCadenceInterval.value = String(settings.cadence?.interval ?? 1);
+		proactiveEditCadenceUnit.value = settings.cadence?.unit ?? "days";
+		setProactiveEditCadenceVisibility();
+		document.querySelector("#proactive-edit-time-zone").textContent = `使用时区 ${settings.timeZone ?? localTimeZone()}`;
+	}
+	const fileReferences = document.querySelector("#proactive-edit-file-references");
+	fileReferences.hidden = !settings.fileReferences?.length;
+	fileReferences.textContent = settings.fileReferences?.length
+		? `关联文件：${settings.fileReferences.map((reference) => reference.cloudPath ?? reference.pcPath ?? "未知路径").join("、")}`
+		: "";
+	document.querySelector("#proactive-task-open-chat").hidden = !task.conversationId;
+	proactiveTaskEditorMessage.textContent = "";
+	document.querySelector("#proactive-task-editor-save").disabled = false;
+	proactiveTaskEditor.showModal();
+}
+
+function setProactiveEditCadenceVisibility() {
+	const recurring = proactiveEditScheduleKind.value === "recurring";
+	proactiveEditCadenceControls.hidden = !recurring;
+	proactiveEditCadenceInterval.disabled = !recurring;
+	proactiveEditCadenceUnit.disabled = !recurring;
+}
+
+async function loadProactiveHistoryEntries() {
+	if (proactiveHistoryRefreshing) return;
+	proactiveHistoryRefreshing = true;
+	renderProactiveHistoryEntries();
+	try {
+		const entries = await readJson(await fetch("/api/proactive-tasks/history", { headers: { Accept: "application/json" } }));
+		if (!Array.isArray(entries) || !entries.every(isProactiveTaskHistoryEntry)) throw new Error("服务返回的执行记录格式无效。");
+		proactiveHistoryEntries = entries;
+	} catch (error) {
+		proactiveHistoryOccurrenceList.replaceChildren();
+		const message = document.createElement("p");
+		message.className = "proactive-empty proactive-history-error";
+		message.setAttribute("role", "alert");
+		message.textContent = error instanceof Error ? `无法加载任务执行记录：${error.message}` : "无法加载任务执行记录。";
+		proactiveHistoryOccurrenceList.append(message);
+	} finally {
+		proactiveHistoryRefreshing = false;
+		document.querySelector("#proactive-summary-history").textContent = `${proactiveHistoryEntries.length} 条`;
+		renderProactiveHistoryEntries();
+	}
+}
+
+function isProactiveTaskHistoryEntry(value) {
+	return value !== null && typeof value === "object" && typeof value.taskId === "string" && isProactiveTask(value.task) && isProactiveOccurrence(value.occurrence);
 }
 
 function createProactiveTaskMenu(task) {
@@ -586,6 +738,7 @@ function isProactiveOccurrence(value) {
 		(value.needsAttention === undefined || typeof value.needsAttention === "boolean") &&
 		(value.quietPeriodMs === undefined || (Number.isSafeInteger(value.quietPeriodMs) && value.quietPeriodMs >= 0)) &&
 		(value.pendingNotificationCount === undefined || (Number.isSafeInteger(value.pendingNotificationCount) && value.pendingNotificationCount >= 0)) &&
+		(value.settings === undefined || isProactiveTaskSettings(value.settings)) &&
 		(value.notifications === undefined || (Array.isArray(value.notifications) && value.notifications.every((notification) =>
 			notification !== null && typeof notification === "object" && typeof notification.id === "string" &&
 			typeof notification.createdAt === "string" && typeof notification.summary === "string" &&
@@ -594,6 +747,21 @@ function isProactiveOccurrence(value) {
 			source !== null && typeof source === "object" &&
 			typeof source.title === "string" && typeof source.url === "string" && typeof source.snippet === "string") &&
 		(value.conversationId === undefined || typeof value.conversationId === "string");
+}
+
+function isProactiveTaskSettings(value) {
+	return value !== null && typeof value === "object" && typeof value.request === "string" &&
+		(value.kind === "scheduled" || value.kind === "monitoring") &&
+		(value.runAt === undefined || typeof value.runAt === "string") &&
+		(value.timeZone === undefined || typeof value.timeZone === "string") &&
+		(value.quietPeriodMs === undefined || (Number.isSafeInteger(value.quietPeriodMs) && value.quietPeriodMs >= 0)) &&
+		(value.fileReferences === undefined || (Array.isArray(value.fileReferences) && value.fileReferences.every((reference) =>
+			reference !== null && typeof reference === "object" &&
+			(reference.cloudPath === undefined || typeof reference.cloudPath === "string") &&
+			(reference.pcPath === undefined || typeof reference.pcPath === "string")))) &&
+		(value.cadence === undefined || (value.cadence !== null && typeof value.cadence === "object" &&
+			Number.isSafeInteger(value.cadence.interval) && value.cadence.interval > 0 &&
+			["hours", "days", "weeks", "months", "years"].includes(value.cadence.unit)));
 }
 
 function renderProactiveHistory(content, history, task) {
@@ -2373,6 +2541,60 @@ proactiveForm.addEventListener("submit", (event) => {
 	void sendProactiveSubmission();
 });
 
+document.querySelector("#proactive-open-history").addEventListener("click", () => navigateProactive("history"));
+document.querySelector("#proactive-open-create").addEventListener("click", () => navigateProactive("create"));
+proactiveEditScheduleKind.addEventListener("change", setProactiveEditCadenceVisibility);
+document.querySelector("#proactive-task-editor-close").addEventListener("click", () => proactiveTaskEditor.close());
+document.querySelector("#proactive-task-editor-cancel").addEventListener("click", () => proactiveTaskEditor.close());
+document.querySelector("#proactive-task-open-chat").addEventListener("click", () => {
+	const task = proactiveTasks.find((item) => item.id === selectedProactiveEditorTaskId);
+	if (!task) return;
+	proactiveTaskEditor.close();
+	navigateProactive("detail", task.id);
+});
+proactiveTaskEditorForm.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	if (!proactiveTaskEditorForm.reportValidity()) return;
+	const task = proactiveTasks.find((item) => item.id === selectedProactiveEditorTaskId);
+	if (!task) {
+		proactiveTaskEditorMessage.textContent = "任务已不存在，请刷新任务列表。";
+		return;
+	}
+	const request = proactiveEditRequest.value.trim();
+	if (!request) return proactiveEditRequest.focus();
+	const settings = selectedProactiveEditorSettings ?? task;
+	const input = {
+		request,
+		quietPeriodMs: Number(proactiveEditQuietPeriod.value) * 60_000,
+		...(task.kind !== "monitoring" ? {
+			runAt: new Date(proactiveEditRunAt.value).toISOString(),
+			cadence: proactiveEditScheduleKind.value === "recurring"
+				? { interval: Number(proactiveEditCadenceInterval.value), unit: proactiveEditCadenceUnit.value }
+				: null,
+			timeZone: settings.timeZone ?? localTimeZone(),
+		} : {}),
+	};
+	const saveButton = document.querySelector("#proactive-task-editor-save");
+	saveButton.disabled = true;
+	proactiveTaskEditorMessage.textContent = "正在保存任务设置…";
+	try {
+		const updated = await readJson(await fetch(`/api/proactive-tasks/${encodeURIComponent(task.id)}`, {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify(input),
+		}));
+		if (!isProactiveTask(updated)) throw new Error("服务未返回更新后的任务设置。");
+		updateProactiveTask(updated);
+		proactiveTaskEditor.close();
+		selectedProactiveEditorSettings = undefined;
+		void loadProactiveHistoryEntries();
+	} catch (error) {
+		proactiveTaskEditorMessage.textContent = error instanceof Error ? error.message : "无法保存任务设置。";
+	} finally {
+		saveButton.disabled = false;
+	}
+});
+
 proactiveScheduleKind.addEventListener("change", () => setProactiveFormDisabled(pendingProactiveSubmission !== undefined));
 proactiveRunAtInput.addEventListener("input", () => proactiveRunAtInput.setCustomValidity(""));
 
@@ -2591,6 +2813,7 @@ renderProactiveTasks();
 showView(activeView, "restore");
 void loadTasks();
 void loadProactiveTasks();
+void loadProactiveHistoryEntries();
 connectProactiveTaskStream();
 void loadApprovals();
 setInterval(() => void loadApprovals(), 2000);
