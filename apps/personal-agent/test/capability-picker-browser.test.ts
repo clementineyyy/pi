@@ -112,6 +112,10 @@ test(
 		assert.equal(await browser.evaluate<number>(`document.querySelectorAll("#plugins-view .back-to-chat").length`), 0);
 		await browser.click("#add-capability-package");
 		await browser.waitFor(`document.querySelector("#capability-import-dialog")?.open === true`);
+		await browser.click("#capability-import-market-tab");
+		await browser.waitFor(`document.querySelector("#capability-import-message")?.textContent !== "正在读取能力包市场…"`);
+		assert.equal(await browser.evaluate<boolean>(`(() => { const message = document.querySelector("#capability-import-message").getBoundingClientRect(); const actions = document.querySelector(".capability-import-footer").getBoundingClientRect(); return message.bottom <= actions.top; })()`), true);
+		await browser.click("#capability-import-local-tab");
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#close-capability-import") === null`), true);
 		assert.equal(await browser.evaluate<boolean>(`(() => { const cancel = document.querySelector("#cancel-capability-import").getBoundingClientRect(); const check = document.querySelector("#preflight-capability-upload").getBoundingClientRect(); return cancel.right <= check.left && check.right <= document.querySelector("#capability-import-dialog").getBoundingClientRect().right; })()`), true);
 		await browser.evaluate(`document.querySelector("#capability-import-dialog").dispatchEvent(new MouseEvent("click", { bubbles: true }))`);
