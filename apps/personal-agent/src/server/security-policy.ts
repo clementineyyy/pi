@@ -26,9 +26,15 @@ const DIRECT_READ_ONLY_TOOLS = new Set([
 	"load_package_instructions",
 	"load_capability_instructions",
 	"load_skill_resource",
+	"read_memory",
+	"list_memory_categories",
+	"read_memory_index",
+	"read_user_statements",
 	"wait_process",
 	"ask_user",
 ]);
+// These tools only queue user-confirmed memory changes. The confirmation card remains the persistence gate.
+const CONFIRMATION_QUEUE_TOOLS = new Set(["propose_memory", "propose_memory_change"]);
 
 /** Supplies classifier, permission-mode, and exact-action approval behavior to the Harness policy hook. */
 export type SecurityPolicyOptions = {
@@ -346,7 +352,7 @@ function hardDenyReason(call: ToolHookCall): string | undefined {
 }
 
 function directlyAllowed(call: ToolHookCall): boolean {
-	if (DIRECT_READ_ONLY_TOOLS.has(call.name)) return true;
+	if (DIRECT_READ_ONLY_TOOLS.has(call.name) || CONFIRMATION_QUEUE_TOOLS.has(call.name)) return true;
 	if (call.name !== "powershell") return false;
 	const command = call.arguments.command;
 	const cwd = call.arguments.cwd;

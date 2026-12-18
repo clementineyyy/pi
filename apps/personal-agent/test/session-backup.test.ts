@@ -10,7 +10,11 @@ test("daily session backups contain JSONL and deletion records, exclude SQLite, 
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-backup-"));
 	const sessionDir = join(directory, "sessions");
 	const backupDir = join(directory, "backups");
+	const memoryDir = join(directory, "memory");
 	await mkdir(sessionDir, { recursive: true });
+	await mkdir(join(memoryDir, "preferences"), { recursive: true });
+	await writeFile(join(memoryDir, "preferences", "index.md"), "# preferences\n\n- [answer-style.md](./answer-style.md)\n");
+	await writeFile(join(memoryDir, "preferences", "answer-style.md"), "# answer-style\n\nUse concise answers.\n");
 	await writeFile(join(sessionDir, "personal-agent-one.jsonl"), "{\"type\":\"session\"}\n");
 	await writeFile(join(sessionDir, "deleted-proactive-tasks.jsonl"), "{\"taskId\":\"older-delete\",\"conversationId\":\"old-conversation\",\"deletedAt\":\"2026-10-01T00:00:00.000Z\"}\n");
 	await writeFile(join(sessionDir, "legacy-mysql-migration.jsonl.complete"), "{\"format\":\"pi-personal-agent-mysql-migration-v1\",\"completedAt\":\"2026-12-01T00:00:00.000Z\"}\n");
@@ -25,11 +29,16 @@ test("daily session backups contain JSONL and deletion records, exclude SQLite, 
 	assert.ok(secondFiles.includes(join("sessions", "personal-agent-one.jsonl")));
 	assert.ok(secondFiles.includes("deleted-proactive-tasks.jsonl"));
 	assert.ok(secondFiles.includes(join("metadata", "legacy-mysql-migration.jsonl.complete")));
+	assert.ok(secondFiles.includes(join("memory", "preferences", "answer-style.md")));
+	assert.ok(secondFiles.includes(join("memory", "preferences", "index.md")));
 	assert.ok(!secondFiles.includes("session-index.sqlite"));
 	const verification = await verifySessionArchiveBackup({ sessionDir, backupDir });
 	assert.equal(verification.path, second.path);
 	assert.equal(verification.sessionCount, 1);
+	await writeFile(join(memoryDir, "preferences", "newer-memory.md"), "# newer-memory\n\nAdded after this snapshot.\n");
 	await restoreSessionArchiveBackup({ backupPath: first.path, backupDir, sessionDir });
+	assert.match(await readFile(join(memoryDir, "preferences", "answer-style.md"), "utf8"), /Use concise answers/u);
+	await assert.rejects(() => stat(join(memoryDir, "preferences", "newer-memory.md")), { code: "ENOENT" });
 	const restoredLedger = await readFile(join(sessionDir, "deleted-proactive-tasks.jsonl"), "utf8");
 	assert.match(restoredLedger, /new-delete/u, "a pre-delete backup must keep the later live tombstone");
 	assert.match(await readFile(join(sessionDir, "legacy-mysql-migration.jsonl.complete"), "utf8"), /pi-personal-agent-mysql-migration-v1/u);

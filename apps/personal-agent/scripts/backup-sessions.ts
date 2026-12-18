@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { appendFile, copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 const DELETION_LEDGER = "deleted-proactive-tasks.jsonl";
 const CURRENT_DELETION_LEDGER = "deleted-proactive-tasks-current.jsonl";
@@ -24,6 +24,7 @@ type BackupFile = {
 
 export type BackupSessionArchivesOptions = {
 	readonly sessionDir: string;
+	readonly memoryDir?: string;
 	readonly backupDir: string;
 	readonly now?: () => number;
 };
@@ -64,6 +65,14 @@ export async function backupSessionArchives(options: BackupSessionArchivesOption
 			const metadata = await copyStableFile(sourcePath, destination);
 			files.push({ path: relativePath.replaceAll("\\", "/"), sourcePath, size: metadata.size, sha256: await sha256(destination) });
 		}
+		const memoryDir = resolve(options.memoryDir ?? join(resolve(options.sessionDir), "..", "memory"));
+		for (const sourcePath of await memoryFiles(memoryDir)) {
+			const relativePath = `memory/${sourcePath.slice(memoryDir.length + 1).replaceAll("\\", "/")}`;
+			const destination = join(temporaryPath, relativePath);
+			await mkdir(dirname(destination), { recursive: true });
+			const metadata = await copyStableFile(sourcePath, destination);
+			files.push({ path: relativePath, sourcePath, size: metadata.size, sha256: await sha256(destination) });
+		}
 		const ledgerPath = join(temporaryPath, DELETION_LEDGER);
 		await copyStableFile(canonicalLedgerPath, ledgerPath);
 		files.push({ path: DELETION_LEDGER, sourcePath: canonicalLedgerPath, size: (await stat(ledgerPath)).size, sha256: await sha256(ledgerPath) });
@@ -83,6 +92,7 @@ export async function verifySessionArchiveBackup(options: BackupSessionArchivesO
 	const sessionDir = resolve(options.sessionDir);
 	const backupDir = resolve(options.backupDir);
 	const markerPath = join(sessionDir, MYSQL_MIGRATION_MARKER);
+	const memoryDir = resolve(options.memoryDir ?? join(sessionDir, "..", "memory"));
 	let markerContents: string;
 	try {
 		markerContents = await readFile(markerPath, "utf8");
@@ -167,6 +177,15 @@ export async function verifySessionArchiveBackup(options: BackupSessionArchivesO
 			throw new Error(`The latest backup does not contain deletion record ${record.taskId}.`);
 		}
 	}
+	const currentMemoryFiles = await memoryFiles(memoryDir);
+	const currentMemoryPaths = currentMemoryFiles.map((sourcePath) => `memory/${sourcePath.slice(memoryDir.length + 1).replaceAll("\\", "/")}`).sort();
+	const backedUpMemoryPaths = manifest.files.filter((file) => file.path.startsWith("memory/")).map((file) => file.path).sort();
+	if (JSON.stringify(currentMemoryPaths) !== JSON.stringify(backedUpMemoryPaths)) throw new Error("The latest backup does not contain the same memory file set as the current memory directory.");
+	for (const sourcePath of currentMemoryFiles) {
+		const relativePath = `memory/${sourcePath.slice(memoryDir.length + 1).replaceAll("\\", "/")}`;
+		const backupFile = manifestFiles.get(relativePath);
+		if (backupFile === undefined || await sha256(sourcePath) !== backupFile.sha256) throw new Error(`The latest backup does not contain the current memory file: ${relativePath}`);
+	}
 
 	return {
 		path: backupPath,
@@ -181,6 +200,7 @@ export async function restoreSessionArchiveBackup(options: {
 	readonly backupPath: string;
 	readonly backupDir: string;
 	readonly sessionDir: string;
+	readonly memoryDir?: string;
 }): Promise<void> {
 	const backupPath = resolve(options.backupPath);
 	const backupDir = resolve(options.backupDir);
@@ -231,12 +251,48 @@ export async function restoreSessionArchiveBackup(options: {
 	} finally {
 		await rm(stagingDirectory, { recursive: true, force: true });
 	}
+	const memoryDir = resolve(options.memoryDir ?? join(sessionDir, "..", "memory"));
+	const backupMemoryFiles = manifest.files.filter((item) => item.path.startsWith("memory/"));
+	for (const file of backupMemoryFiles) {
+		const relativePath = file.path.slice("memory/".length);
+		if (relativePath.startsWith("/") || relativePath.split("/").includes("..") || relativePath.includes("\\")) throw new Error(`The memory backup contains an invalid file path: ${file.path}`);
+	}
+	await mkdir(memoryDir, { recursive: true });
+	const stagingMemoryDirectory = join(memoryDir, `.restore-${randomUUID()}`);
+	await mkdir(stagingMemoryDirectory, { recursive: true });
+	try {
+		for (const file of backupMemoryFiles) {
+			const destination = join(stagingMemoryDirectory, ...file.path.slice("memory/".length).split("/"));
+			await mkdir(dirname(destination), { recursive: true });
+			await copyFile(join(backupPath, file.path), destination);
+		}
+		for (const entry of await readdir(memoryDir, { withFileTypes: true })) {
+			if (entry.name !== basename(stagingMemoryDirectory)) await rm(join(memoryDir, entry.name), { recursive: true, force: true });
+		}
+		for (const entry of await readdir(stagingMemoryDirectory, { withFileTypes: true })) await rename(join(stagingMemoryDirectory, entry.name), join(memoryDir, entry.name));
+	} finally {
+		await rm(stagingMemoryDirectory, { recursive: true, force: true });
+	}
 }
 
 async function sourceFiles(sessionDir: string): Promise<readonly string[]> {
 	const entries = await readdir(sessionDir, { withFileTypes: true });
 	const files = entries.filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl") && entry.name !== DELETION_LEDGER).map((entry) => join(sessionDir, entry.name));
 	if (await fileExists(join(sessionDir, MYSQL_MIGRATION_MARKER))) files.push(join(sessionDir, MYSQL_MIGRATION_MARKER));
+	return files.sort((left, right) => left.localeCompare(right));
+}
+
+async function memoryFiles(memoryDir: string): Promise<readonly string[]> {
+	const entries = await readdir(memoryDir, { withFileTypes: true }).catch((error: unknown) => {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
+	});
+	const files: string[] = [];
+	for (const entry of entries) {
+		const path = join(memoryDir, entry.name);
+		if (entry.isFile() && (entry.name.endsWith(".md") || entry.name === "pending.json")) files.push(path);
+		else if (entry.isDirectory()) files.push(...await memoryFiles(path));
+	}
 	return files.sort((left, right) => left.localeCompare(right));
 }
 
@@ -341,15 +397,16 @@ function timestampFromBackupName(name: string): number | undefined {
 
 async function main(): Promise<void> {
 	const sessionDir = resolve(process.env.AGENT_SESSION_ARCHIVE_DIR ?? ".personal-agent-data/sessions");
+	const memoryDir = resolve(process.env.AGENT_MEMORY_DIR ?? join(sessionDir, "..", "memory"));
 	const backupDir = resolve(process.env.AGENT_SESSION_BACKUP_DIR ?? join(sessionDir, "..", "backups"));
 	if (process.argv[2] === "--restore" && process.argv[3] !== undefined) {
-		await restoreSessionArchiveBackup({ backupPath: process.argv[3], backupDir, sessionDir });
+		await restoreSessionArchiveBackup({ backupPath: process.argv[3], backupDir, sessionDir, memoryDir });
 		process.stdout.write(`Restored session backup ${process.argv[3]}.\n`);
 	} else if (process.argv[2] === "--verify") {
-		const verification = await verifySessionArchiveBackup({ sessionDir, backupDir });
+		const verification = await verifySessionArchiveBackup({ sessionDir, backupDir, memoryDir });
 		process.stdout.write(`Verified ${verification.sessionCount} JSONL session archives against ${verification.path}.\n`);
 	} else {
-		const backup = await backupSessionArchives({ sessionDir, backupDir });
+		const backup = await backupSessionArchives({ sessionDir, backupDir, memoryDir });
 		process.stdout.write(`Created session backup ${backup.path} with ${backup.files.length} files.\n`);
 	}
 }

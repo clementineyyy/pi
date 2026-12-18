@@ -27,7 +27,7 @@ export type PersonalAgentServerOptions = {
 	readonly port?: number;
 	readonly env?: NodeJS.ProcessEnv;
 	readonly taskService?: DurableTaskService;
-	readonly taskServiceOptions?: Pick<DurableTaskServiceOptions, "now" | "schedulerIntervalMs" | "proactiveTimeoutMs" | "capabilityPackages" | "availableCapabilityPackages" | "capabilityPermissionRules" | "capabilityPermissionSettings" | "capabilityPackageFetcher" | "actionClassifier">;
+	readonly taskServiceOptions?: Pick<DurableTaskServiceOptions, "now" | "schedulerIntervalMs" | "proactiveTimeoutMs" | "capabilityPackages" | "availableCapabilityPackages" | "capabilityPermissionRules" | "capabilityPermissionSettings" | "capabilityPackageFetcher" | "actionClassifier" | "memoryDir">;
 	readonly modelRuntime?: ModelRuntime;
 	readonly authorize?: (request: IncomingMessage) => boolean | Promise<boolean>;
 	readonly pcCommandBroker?: PcCommandBroker;
@@ -65,6 +65,7 @@ export async function startPersonalAgentServer(
 		{
 			...(env.AGENT_STORAGE_PATH ? { storagePath: env.AGENT_STORAGE_PATH } : {}),
 			...(env.AGENT_SESSION_ARCHIVE_DIR ? { sessionArchiveDir: env.AGENT_SESSION_ARCHIVE_DIR } : {}),
+			...(env.AGENT_MEMORY_DIR ? { memoryDir: env.AGENT_MEMORY_DIR } : {}),
 			...(env.AGENT_CLOUD_OUTPUT_DIR ? { generatedCloudFilesDir: env.AGENT_CLOUD_OUTPUT_DIR } : {}),
 			...(pcCommandBroker ? { pcCommandBroker } : {}),
 			...options.taskServiceOptions,
@@ -191,6 +192,42 @@ async function handleRequest(
 		return writeJson(response, 404, { error: "Not found." });
 	}
 	if (!(await authorize(request))) return writeJson(response, 401, { error: "Sign in to use this personal agent." });
+	if (request.method === "GET" && url.pathname === "/api/memories") return writeJson(response, 200, await tasks.listMemories());
+	if (request.method === "POST" && url.pathname === "/api/memories") {
+		let input: unknown;
+		try { input = await readRequest(request); } catch (error) { return writeJson(response, 400, { error: errorText(error) }); }
+		if (!isMemoryCreate(input)) return writeJson(response, 400, { error: "Provide a category and memory content." });
+		return writeJson(response, 201, await tasks.createMemory(input));
+	}
+	if (request.method === "GET" && url.pathname === "/api/memory-proposals") return writeJson(response, 200, await tasks.pendingMemoryProposals());
+	const memoryProposalPath = /^\/api\/memory-proposals\/([^/]+)$/u.exec(url.pathname);
+	if (memoryProposalPath && request.method === "POST") {
+		let id: string;
+		try { id = decodeURIComponent(memoryProposalPath[1]!); } catch { return writeJson(response, 400, { error: "Invalid memory proposal id." }); }
+		let input: unknown;
+		try { input = await readRequest(request); } catch (error) { return writeJson(response, 400, { error: errorText(error) }); }
+		if (!isMemoryDecision(input)) return writeJson(response, 400, { error: "Choose save or reject and provide an optional clarification." });
+		const changed = input.decision === "save"
+			? await tasks.confirmMemoryProposal(id, input.clarification ?? "")
+			: await tasks.rejectMemoryProposal(id);
+		return changed ? writeJson(response, 200, { changed: true }) : writeJson(response, 404, { error: "Memory proposal is no longer pending." });
+	}
+	if (request.method === "DELETE" && url.pathname === "/api/memories") {
+		await tasks.clearMemories();
+		return writeJson(response, 200, { changed: true });
+	}
+	const memoryPath = /^\/api\/memories\/([^/]+)$/u.exec(url.pathname);
+	if (memoryPath) {
+		let id: string;
+		try { id = decodeURIComponent(memoryPath[1]!); } catch { return writeJson(response, 400, { error: "Invalid memory id." }); }
+		if (request.method === "DELETE") return await tasks.deleteMemory(id) ? writeJson(response, 200, { changed: true }) : writeJson(response, 404, { error: "Memory not found." });
+		if (request.method === "PUT") {
+			let input: unknown;
+			try { input = await readRequest(request); } catch (error) { return writeJson(response, 400, { error: errorText(error) }); }
+			if (!isMemoryUpdate(input)) return writeJson(response, 400, { error: "Provide valid memory fields." });
+			return await tasks.updateMemory(id, input) ? writeJson(response, 200, { changed: true }) : writeJson(response, 404, { error: "Memory not found." });
+		}
+	}
 	if (request.method === "GET" && url.pathname === "/api/approvals")
 		return writeJson(response, 200, approvalBroker.pendingApprovals().map((approval) => ({
 			...approval,
@@ -1205,6 +1242,22 @@ function isTerminal(task: ResearchTask): boolean {
 
 function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+function isMemoryDecision(value: unknown): value is { readonly decision: "save" | "reject"; readonly clarification?: string } {
+	return isRecord(value) && (value.decision === "save" || value.decision === "reject") && (value.clarification === undefined || typeof value.clarification === "string" && value.clarification.length <= 1_000);
+}
+
+function isMemoryCreate(value: unknown): value is { readonly category: string; readonly content: string; readonly createdAt?: string } {
+	return isRecord(value) && typeof value.category === "string" && value.category.length <= 72 && typeof value.content === "string" && value.content.trim().length > 0 && value.content.length <= 4_000 && (value.createdAt === undefined || typeof value.createdAt === "string" && isIsoDateTime(value.createdAt));
+}
+
+function isMemoryUpdate(value: unknown): value is { readonly category?: string; readonly content?: string; readonly createdAt?: string; readonly markdown?: string } {
+	return isRecord(value) && (value.category === undefined || typeof value.category === "string" && value.category.length <= 72) && (value.content === undefined || typeof value.content === "string" && value.content.trim().length > 0 && value.content.length <= 4_000) && (value.createdAt === undefined || typeof value.createdAt === "string" && isIsoDateTime(value.createdAt)) && (value.markdown === undefined || typeof value.markdown === "string" && value.markdown.length <= 8_000) && [value.category, value.content, value.createdAt, value.markdown].some((field) => field !== undefined);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function closeServer(server: Server): Promise<void> {

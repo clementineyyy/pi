@@ -25,10 +25,12 @@ services:
             AGENT_SEARCH_MCP_KEYLESS: ${AGENT_SEARCH_MCP_KEYLESS:-false}
             AGENT_SEARCH_MCP_TOOL: ${AGENT_SEARCH_MCP_TOOL:-}
             AGENT_SESSION_ARCHIVE_DIR: /var/lib/personal-agent/sessions
+            AGENT_MEMORY_DIR: /var/lib/personal-agent/memory
             AGENT_SESSION_BACKUP_DIR: /var/lib/personal-agent/backups
         volumes:
             - ./:/run/personal-agent-config
             - /srv/personal-agent/sessions:/var/lib/personal-agent/sessions
+            - /srv/personal-agent/memory:/var/lib/personal-agent/memory
             - /srv/personal-agent/backups:/var/lib/personal-agent/backups
         networks:
             - proxy
@@ -53,9 +55,11 @@ services:
         network_mode: none
         environment:
             AGENT_SESSION_ARCHIVE_DIR: /var/lib/personal-agent/sessions
+            AGENT_MEMORY_DIR: /var/lib/personal-agent/memory
             AGENT_SESSION_BACKUP_DIR: /var/lib/personal-agent/backups
         volumes:
             - /srv/personal-agent/sessions:/var/lib/personal-agent/sessions:ro
+            - /srv/personal-agent/memory:/var/lib/personal-agent/memory:ro
             - /srv/personal-agent/backups:/var/lib/personal-agent/backups
         entrypoint: ["/bin/sh", "-c"]
         command:

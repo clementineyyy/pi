@@ -1,0 +1,181 @@
+<!doctype html>
+<!-- Three disposable long-term memory page layouts, switchable with ?variant=A|B|C. -->
+<html lang="zh-CN">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>长期记忆页面原型 · Cooky</title>
+		<style>
+			:root { color-scheme: light; font-family: Inter, "Noto Sans SC", system-ui, sans-serif; color: #24242a; background: #f7f7f8; font-synthesis: none; text-rendering: optimizeLegibility; --ink: #24242a; --muted: #777982; --line: #e5e5e8; --paper: #fff; --pink: #d94f9a; --pink-soft: #fff2f8; --blue: #365f9d; }
+			* { box-sizing: border-box; }
+			body { min-width: 360px; margin: 0; }
+			button, input, textarea, select { font: inherit; }
+			button { color: inherit; cursor: pointer; }
+			button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px solid #d94f9a77; outline-offset: 2px; }
+			button:disabled { cursor: not-allowed; opacity: .5; }
+			.app { display: grid; min-height: 100vh; grid-template-columns: 244px minmax(0, 1fr); }
+			.app-nav { position: sticky; top: 0; display: flex; height: 100vh; flex-direction: column; gap: 30px; padding: 24px 18px; border-right: 1px solid var(--line); background: #fafafb; }
+			.brand { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; letter-spacing: -.04em; }
+			.brand-mark { display: grid; width: 38px; height: 38px; place-items: center; border: 2px solid var(--pink); border-radius: 13px; color: var(--pink); font-size: 20px; }
+			.brand small { display: block; color: var(--muted); font-size: 10px; letter-spacing: .12em; }
+			.nav-link { display: flex; min-height: 44px; align-items: center; gap: 12px; padding: 0 12px; border-radius: 12px; color: #555963; text-decoration: none; }
+			.nav-link.active { background: #f0edf1; color: var(--ink); font-weight: 600; }
+			.nav-bottom { margin-top: auto; padding-top: 18px; border-top: 1px solid var(--line); color: #555963; }
+			.main { min-width: 0; padding: 32px clamp(20px, 4vw, 56px) 112px; }
+			.memory-page { width: min(1180px, 100%); margin: 0 auto; }
+			.back-link { padding: 0; border: 0; background: none; color: #666a73; }
+			.page-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin: 28px 0 26px; }
+			.eyebrow { margin: 0 0 7px; color: var(--pink); font-size: 11px; font-weight: 700; letter-spacing: .14em; }
+			h1 { margin: 0; font-size: clamp(26px, 3vw, 34px); letter-spacing: -.035em; }
+			.subtitle { margin: 8px 0 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+			.top-actions { display: flex; align-items: center; gap: 10px; }
+			.count-pill, .quiet-button, .primary-button, .icon-button, .category-chip { min-height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+			.count-pill { display: inline-flex; align-items: center; padding: 0 12px; color: #656872; font-size: 12px; }
+			.quiet-button, .primary-button { padding: 0 14px; }
+			.primary-button { border-color: var(--pink); background: var(--pink); color: white; font-weight: 600; }
+			.quiet-button:hover, .icon-button:hover { background: #f6f5f7; }
+			.prototype-note { display: flex; align-items: center; gap: 9px; margin: -8px 0 24px; padding: 10px 13px; border: 1px solid #eee2e8; border-radius: 10px; background: #fffafd; color: #6f5b68; font-size: 12px; }
+			.prototype-note b { color: var(--pink); }
+			.variant-root { min-height: 430px; }
+			/* A: category navigation is persistent, with a date-first stream beside it. */
+			.a-layout { display: grid; grid-template-columns: 212px minmax(0, 1fr); gap: 28px; }
+			.a-categories { padding: 16px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); }
+			.section-label { margin: 2px 8px 12px; color: #858791; font-size: 11px; font-weight: 700; letter-spacing: .1em; }
+			.category-row { display: flex; width: 100%; min-height: 40px; align-items: center; justify-content: space-between; gap: 8px; padding: 0 9px; border: 0; border-radius: 8px; background: transparent; color: #555963; text-align: left; }
+			.category-row[aria-pressed="true"] { background: var(--pink-soft); color: #a52d70; font-weight: 600; }
+			.category-count { color: #8c8e95; font-size: 11px; }
+			.timeline { min-width: 0; }
+			.timeline-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 18px; }
+			.timeline-tools input, .search-box { width: min(320px, 100%); min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+			.timeline-tools select, .filter-select { min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: #62656e; }
+			.date-heading { display: flex; align-items: center; gap: 12px; margin: 22px 0 10px; color: #777982; font-size: 12px; font-weight: 700; }
+			.date-heading::after { height: 1px; flex: 1; background: var(--line); content: ""; }
+			.memory-row { position: relative; margin: 0 0 10px; padding: 15px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+			.memory-row:hover, .memory-row.selected { border-color: #e9bdd3; }
+			.row-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+			.category-tag { color: #a53574; font-size: 11px; font-weight: 600; }
+			.row-date { color: #9698a0; font-size: 11px; }
+			.memory-text { margin: 0; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+			.row-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+			.text-button { min-height: 32px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: #656872; font-size: 12px; }
+			.text-button:hover { background: #f5f4f6; }
+			.text-button.danger { color: #b1474e; }
+			/* B: category chips lead, while selected notes open in a reading drawer. */
+			.b-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+			.category-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+			.category-chip { min-height: 34px; padding: 0 12px; color: #646771; font-size: 12px; }
+			.category-chip[aria-pressed="true"] { border-color: #e6b5cd; background: var(--pink-soft); color: #9e2b69; }
+			.b-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 18px; align-items: start; }
+			.b-stream { min-width: 0; }
+			.b-day { margin: 0 0 18px; padding: 0 0 4px 20px; border-left: 1px solid #e8dce3; }
+			.b-day-title { position: relative; margin: 0 0 12px; color: #676a73; font-size: 13px; }
+			.b-day-title::before { position: absolute; top: 4px; left: -25px; width: 9px; height: 9px; border: 2px solid #d94f9a; border-radius: 50%; background: #fff; content: ""; }
+			.b-note { display: grid; width: 100%; gap: 7px; margin: 0 0 9px; padding: 13px 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--paper); text-align: left; }
+			.b-note[aria-pressed="true"] { border-color: #d94f9a; box-shadow: 0 0 0 2px #d94f9a12; }
+			.b-note p { margin: 0; line-height: 1.55; }
+			.b-detail { position: sticky; top: 18px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); }
+			.b-detail h2 { margin: 0 0 6px; font-size: 17px; }
+			.b-detail .memory-text { margin: 18px 0; }
+			/* C: searchable archive table, with a persistent reading/editing pane. */
+			.c-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+			.c-layout { display: grid; grid-template-columns: minmax(260px, .9fr) minmax(310px, 1.1fr); border: 1px solid var(--line); border-radius: 14px; background: var(--paper); overflow: hidden; }
+			.c-list { min-width: 0; border-right: 1px solid var(--line); }
+			.c-list-head, .c-list-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px; gap: 12px; align-items: center; padding: 12px 14px; }
+			.c-list-head { color: #858791; font-size: 11px; font-weight: 700; }
+			.c-list-row { width: 100%; min-height: 74px; border: 0; border-top: 1px solid #f0eff1; background: white; text-align: left; }
+			.c-list-row[aria-pressed="true"] { background: #fff6fa; box-shadow: inset 3px 0 var(--pink); }
+			.c-list-row strong { display: block; margin-bottom: 4px; font-size: 13px; font-weight: 500; line-height: 1.45; }
+			.c-list-row small { color: #9a9ca3; font-size: 11px; }
+			.c-date { color: #777982; font-size: 11px; text-align: right; }
+			.c-detail { min-width: 0; padding: 22px; }
+			.c-detail-top { display: flex; justify-content: space-between; gap: 12px; }
+			.c-detail h2 { margin: 12px 0 8px; font-size: 20px; }
+			.c-detail .memory-text { min-height: 110px; margin: 18px 0; }
+			.empty { padding: 32px 20px; border: 1px dashed #d8d7dc; border-radius: 12px; color: #737680; text-align: center; }
+			.switcher { position: fixed; z-index: 10; bottom: 18px; left: calc(50% + 122px); display: flex; min-height: 48px; align-items: center; gap: 12px; padding: 5px 10px; border: 1px solid #30313a; border-radius: 999px; background: #25262d; box-shadow: 0 8px 28px #0003; color: white; transform: translateX(-50%); }
+			.switcher button { width: 38px; height: 36px; border: 0; border-radius: 999px; background: #393a43; color: white; font-size: 20px; }
+			.switcher-label { min-width: 170px; color: #f8f8fa; font-size: 12px; text-align: center; }
+			.switcher-label small { display: block; color: #c4c5cc; font-size: 10px; }
+			.dialog-backdrop { position: fixed; z-index: 20; inset: 0; display: grid; place-items: center; padding: 20px; background: #20202766; }
+			.dialog { width: min(600px, 100%); max-height: min(84vh, 760px); overflow: auto; padding: 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); box-shadow: 0 20px 60px #1c172022; }
+			.dialog h2 { margin: 0 0 18px; font-size: 20px; }
+			.dialog label { display: block; margin: 13px 0 6px; color: #585b64; font-size: 12px; font-weight: 600; }
+			.dialog input, .dialog textarea, .dialog select { width: 100%; min-height: 42px; padding: 10px 12px; border: 1px solid #dfe0e4; border-radius: 9px; background: white; }
+			.dialog textarea { min-height: 130px; line-height: 1.6; resize: vertical; }
+			.dialog .markdown-source { min-height: 200px; font-family: ui-monospace, "Cascadia Code", monospace; font-size: 12px; }
+			.dialog-actions { display: flex; justify-content: space-between; gap: 10px; margin-top: 20px; }
+			.dialog-actions .end-actions { display: flex; gap: 8px; }
+			[hidden] { display: none !important; }
+			@media (max-width: 980px) { .app { grid-template-columns: 66px minmax(0, 1fr); } .app-nav { align-items: center; padding-inline: 9px; } .brand { justify-content: center; } .brand span, .nav-link span:last-child, .nav-bottom { display: none; } .nav-link { width: 46px; justify-content: center; padding: 0; font-size: 0; } .main { padding-inline: 22px; } .a-layout { grid-template-columns: 170px minmax(0, 1fr); gap: 15px; } .b-layout { grid-template-columns: minmax(0, 1fr); } .b-detail { position: static; } .switcher { left: calc(50% + 33px); } }
+			@media (max-width: 640px) { .app { grid-template-columns: 1fr; } .app-nav { position: static; height: auto; flex-direction: row; justify-content: space-between; padding: 10px 14px; border-right: 0; border-bottom: 1px solid var(--line); } .app-nav nav { display: none; } .main { padding: 20px 14px 100px; } .page-top { align-items: flex-start; flex-direction: column; margin: 20px 0; } .a-layout, .c-layout { grid-template-columns: 1fr; } .a-categories { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; } .a-categories .section-label { width: 100%; margin-bottom: 4px; } .category-row { width: auto; min-height: 34px; } .c-list { border-right: 0; } .c-detail { border-top: 1px solid var(--line); } .switcher { left: 50%; bottom: 10px; } .switcher-label { min-width: 145px; } .count-pill { display: none; } }
+			@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
+		</style>
+	</head>
+	<body>
+		<div class="app">
+			<aside class="app-nav" aria-label="Cooky 主导航">
+				<div class="brand"><span class="brand-mark" aria-hidden="true">C</span><span>Cooky<small>PERSONAL AGENT</small></span></div>
+				<nav aria-label="主导航"><a class="nav-link" href="#"><span aria-hidden="true">＋</span><span>新对话</span></a><a class="nav-link" href="#"><span aria-hidden="true">◷</span><span>定时任务</span></a><a class="nav-link" href="#"><span aria-hidden="true">◇</span><span>能力包</span></a><a class="nav-link active" href="#" aria-current="page"><span aria-hidden="true">▤</span><span>长期记忆</span></a></nav>
+				<div class="nav-bottom">个人工作区<br /><small>账号与设置</small></div>
+			</aside>
+			<main class="main">
+				<div class="memory-page">
+					<button class="back-link" type="button">‹ &nbsp;返回设置</button>
+					<header class="page-top"><div><p class="eyebrow">PERSONAL MEMORY</p><h1>长期记忆</h1><p class="subtitle">按分类整理，并按写入时间回看。正式页面中的修改会同步到底层 Markdown 文件。</p></div><div class="top-actions"><span id="memory-count" class="count-pill"></span><button class="primary-button" type="button" data-action="add">＋ 添加记忆</button></div></header>
+					<p class="prototype-note"><b>交互原型</b><span>示例数据只保存在当前页面，刷新后会重置。支持筛选、排序、添加、修改、删除和 Markdown 编辑。</span></p>
+					<div id="variant-root" class="variant-root"></div>
+				</div>
+			</main>
+		</div>
+		<nav class="switcher" aria-label="切换原型方案"><button id="previous" type="button" aria-label="上一个方案">‹</button><span class="switcher-label" id="variant-label"></span><button id="next" type="button" aria-label="下一个方案">›</button></nav>
+		<div id="dialog-host"></div>
+		<script>
+			const variants = ["A", "B", "C"];
+			const variantNames = { A: "分类侧栏 · 日期时间线", B: "分类标签 · 阅读详情", C: "归档列表 · 固定详情区" };
+			const categories = ["全部记忆", "偏好", "工作规则", "关于我"];
+			const initialMemories = [
+				{ id: "m-26-1218", category: "偏好", createdAt: "2026-12-18T09:20:00+08:00", content: "技术问题请用简洁中文回答。" },
+				{ id: "m-26-1216", category: "工作规则", createdAt: "2026-12-16T18:05:00+08:00", content: "修改仓库代码后运行相关检查，并在汇报时说明结果。" },
+				{ id: "m-26-1208", category: "关于我", createdAt: "2026-12-08T11:40:00+08:00", content: "我正在学习构建个人 AI Agent，希望通过实际项目理解 Agent Harness。" },
+				{ id: "m-26-1128", category: "偏好", createdAt: "2026-11-28T20:10:00+08:00", content: "给方案时先说推荐结论，再解释取舍。" },
+				{ id: "m-26-1119", category: "工作规则", createdAt: "2026-11-19T14:25:00+08:00", content: "Personal Agent 是独立应用，排查时从它自身代码和依赖开始。" },
+				{ id: "m-26-1103", category: "关于我", createdAt: "2026-11-03T08:30:00+08:00", content: "我主要使用 Windows 和 PowerShell 开发。" },
+			];
+			let memories = structuredClone(initialMemories);
+			let selectedId = memories[0].id;
+			let selectedCategory = "全部记忆";
+			let sortOrder = "newest";
+			let query = "";
+			let markdownMode = false;
+			const root = document.querySelector("#variant-root");
+			const escapeHtml = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+			const formatDate = (value, withTime = false) => new Intl.DateTimeFormat("zh-CN", withTime ? { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" } : { year: "numeric", month: "long", day: "numeric" }).format(new Date(value));
+			const currentVariant = () => new URLSearchParams(location.search).get("variant")?.toUpperCase() ?? "A";
+			const ordered = (list) => [...list].sort((a, b) => sortOrder === "newest" ? b.createdAt.localeCompare(a.createdAt) : a.createdAt.localeCompare(b.createdAt));
+			const visibleMemories = () => ordered(memories.filter((memory) => (selectedCategory === "全部记忆" || memory.category === selectedCategory) && (!query || `${memory.content} ${memory.category}`.toLowerCase().includes(query.toLowerCase()))));
+			const groupByDate = (list) => list.reduce((groups, memory) => { const key = formatDate(memory.createdAt); (groups[key] ??= []).push(memory); return groups; }, {});
+			function pageHeaderActions() { return `<div class="top-actions"><span class="count-pill">${memories.length} 条</span><button class="primary-button" type="button" data-action="add">＋ 添加记忆</button></div>`; }
+			function categorySidebar() { return `<aside class="a-categories"><p class="section-label">记忆分类</p>${categories.map((category) => `<button class="category-row" type="button" data-category="${category}" aria-pressed="${selectedCategory === category}"><span>${category}</span><span class="category-count">${category === "全部记忆" ? memories.length : memories.filter((item) => item.category === category).length}</span></button>`).join("")}</aside>`; }
+			function row(memory, selected = false) { return `<article class="memory-row ${selected ? "selected" : ""}" data-memory-row="${memory.id}"><div class="row-top"><span class="category-tag">${escapeHtml(memory.category)}</span><time class="row-date" datetime="${memory.createdAt}">${formatDate(memory.createdAt, true)}</time></div><p class="memory-text">${escapeHtml(memory.content)}</p><div class="row-actions"><button class="text-button" type="button" data-action="edit" data-id="${memory.id}">编辑</button><button class="text-button" type="button" data-action="markdown" data-id="${memory.id}">Markdown</button><button class="text-button danger" type="button" data-action="delete" data-id="${memory.id}">删除</button></div></article>`; }
+			function variantA(list) { const groups = groupByDate(list); return `<div class="a-layout">${categorySidebar()}<section class="timeline" aria-label="按日期排列的记忆"><div class="timeline-tools"><input class="search-box" aria-label="搜索记忆" placeholder="搜索记忆内容" value="${escapeHtml(query)}" /><select class="sort-select" aria-label="排序方式"><option value="newest" ${sortOrder === "newest" ? "selected" : ""}>最近写入</option><option value="oldest" ${sortOrder === "oldest" ? "selected" : ""}>最早写入</option></select></div>${Object.keys(groups).length ? Object.entries(groups).map(([date, items]) => `<h2 class="date-heading">${date}</h2>${items.map((memory) => row(memory, memory.id === selectedId)).join("")}`).join("") : `<div class="empty">没有匹配的记忆。调整分类或搜索条件。</div>`}</section></div>`; }
+			function variantB(list) { const groups = groupByDate(list); const selected = list.find((item) => item.id === selectedId) ?? list[0]; return `<div class="b-tools"><div class="category-chips">${categories.map((category) => `<button class="category-chip" type="button" data-category="${category}" aria-pressed="${selectedCategory === category}">${category}${category === "全部记忆" ? ` · ${memories.length}` : ""}</button>`).join("")}</div><select class="sort-select" aria-label="排序方式"><option value="newest" ${sortOrder === "newest" ? "selected" : ""}>最近写入</option><option value="oldest" ${sortOrder === "oldest" ? "selected" : ""}>最早写入</option></select></div><input class="search-box" aria-label="搜索记忆" placeholder="搜索记忆内容" value="${escapeHtml(query)}" style="margin-bottom:18px" /><div class="b-layout"><section class="b-stream" aria-label="记忆时间线">${Object.keys(groups).length ? Object.entries(groups).map(([date, items]) => `<section class="b-day"><h2 class="b-day-title">${date}</h2>${items.map((memory) => `<button class="b-note" type="button" data-select="${memory.id}" aria-pressed="${memory.id === selected?.id}"><span class="category-tag">${escapeHtml(memory.category)} <time datetime="${memory.createdAt}">${new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" }).format(new Date(memory.createdAt))}</time></span><p>${escapeHtml(memory.content)}</p></button>`).join("")}</section>`).join("") : `<div class="empty">没有匹配的记忆。调整分类或搜索条件。</div>`}</section><aside class="b-detail" aria-label="记忆详情">${selected ? detailPanel(selected) : `<div class="empty">选择一条记忆查看详情。</div>`}</aside></div>`; }
+			function detailPanel(memory) { return `<div class="row-top"><span class="category-tag">${escapeHtml(memory.category)}</span><time class="row-date">${formatDate(memory.createdAt, true)}</time></div><h2>记忆详情</h2><p class="memory-text">${escapeHtml(memory.content)}</p><div class="row-actions"><button class="quiet-button" type="button" data-action="edit" data-id="${memory.id}">编辑内容</button><button class="text-button" type="button" data-action="markdown" data-id="${memory.id}">Markdown</button><button class="text-button danger" type="button" data-action="delete" data-id="${memory.id}">删除</button></div>`; }
+			function variantC(list) { const selected = list.find((item) => item.id === selectedId) ?? list[0]; return `<div class="c-toolbar"><input class="search-box" aria-label="搜索记忆" placeholder="搜索内容或分类" value="${escapeHtml(query)}" /><select class="filter-select category-filter" aria-label="按分类筛选">${categories.map((category) => `<option value="${category}" ${selectedCategory === category ? "selected" : ""}>${category}</option>`).join("")}</select><select class="filter-select sort-select" aria-label="排序方式"><option value="newest" ${sortOrder === "newest" ? "selected" : ""}>最近写入</option><option value="oldest" ${sortOrder === "oldest" ? "selected" : ""}>最早写入</option></select></div><div class="c-layout"><section class="c-list" aria-label="记忆归档列表"><div class="c-list-head"><span>记忆内容</span><span class="c-date">写入日期</span></div>${list.length ? list.map((memory) => `<button class="c-list-row" type="button" data-select="${memory.id}" aria-pressed="${memory.id === selected?.id}"><span><strong>${escapeHtml(memory.content)}</strong><small>${escapeHtml(memory.category)}</small></span><time class="c-date" datetime="${memory.createdAt}">${formatDate(memory.createdAt).replace("年", ".").replace("月", ".").replace("日", "")}</time></button>`).join("") : `<div class="empty">没有匹配的记忆。</div>`}</section><section class="c-detail" aria-label="记忆详情">${selected ? `<div class="c-detail-top"><span class="category-tag">${escapeHtml(selected.category)}</span><time class="row-date">${formatDate(selected.createdAt, true)}</time></div><h2>这条记忆</h2><p class="memory-text">${escapeHtml(selected.content)}</p><div class="row-actions"><button class="primary-button" type="button" data-action="edit" data-id="${selected.id}">修改记忆</button><button class="text-button" type="button" data-action="markdown" data-id="${selected.id}">编辑 Markdown</button><button class="text-button danger" type="button" data-action="delete" data-id="${selected.id}">删除</button></div>` : `<div class="empty">选择一条记忆查看或编辑。</div>`}</section></div>`; }
+			function render() { const variant = variants.includes(currentVariant()) ? currentVariant() : "A"; const list = visibleMemories(); document.querySelector("#memory-count").textContent = `${memories.length} 条记忆`; document.querySelector("#variant-label").innerHTML = `方案 ${variant}<small>${variantNames[variant]}</small>`; root.innerHTML = variant === "A" ? variantA(list) : variant === "B" ? variantB(list) : variantC(list); }
+			function setVariant(next) { const url = new URL(location.href); url.searchParams.set("variant", next); history.replaceState(null, "", url); render(); }
+			function openEditor(memory, markdown = false) { const isNew = !memory; const date = memory?.createdAt ?? new Date().toISOString(); const content = memory?.content ?? ""; const markdownText = `# ${memory?.id ?? "new-memory"}\n\n${content}`; document.querySelector("#dialog-host").innerHTML = `<div class="dialog-backdrop" role="presentation"><form class="dialog" role="dialog" aria-modal="true" aria-labelledby="editor-title" data-memory-id="${memory?.id ?? ""}"><h2 id="editor-title">${isNew ? "添加记忆" : markdown ? "编辑 Markdown" : "编辑记忆"}</h2><label for="edit-category">分类</label><select id="edit-category">${categories.slice(1).map((category) => `<option ${memory?.category === category ? "selected" : ""}>${category}</option>`).join("")}</select><label for="edit-date">写入日期</label><input id="edit-date" type="datetime-local" value="${date.slice(0, 16)}" />${markdown ? `<label for="edit-markdown">Markdown 内容 · 标题对应文件名</label><textarea id="edit-markdown" class="markdown-source" spellcheck="false">${escapeHtml(markdownText)}</textarea>` : `<label for="edit-content">记忆内容</label><textarea id="edit-content" maxlength="4000" required placeholder="写下一条清晰、独立的记忆">${escapeHtml(content)}</textarea>`}<div class="dialog-actions"><button class="quiet-button" type="button" data-action="close">取消</button><div class="end-actions"><button class="primary-button" type="submit">保存</button></div></div></form></div>`; document.querySelector("#edit-content, #edit-markdown")?.focus(); }
+			function deleteMemory(id) { const memory = memories.find((item) => item.id === id); if (!memory || !confirm(`删除「${memory.content.slice(0, 34)}」？`)) return; memories = memories.filter((item) => item.id !== id); selectedId = memories[0]?.id ?? ""; render(); }
+			root.addEventListener("click", (event) => { const target = event.target.closest("button"); if (!target) return; if (target.dataset.category) { selectedCategory = target.dataset.category; render(); } if (target.dataset.select) { selectedId = target.dataset.select; render(); } if (target.dataset.action === "edit") openEditor(memories.find((item) => item.id === target.dataset.id)); if (target.dataset.action === "markdown") openEditor(memories.find((item) => item.id === target.dataset.id), true); if (target.dataset.action === "delete") deleteMemory(target.dataset.id); });
+			root.addEventListener("input", (event) => { if (event.target.matches(".search-box")) { query = event.target.value; const cursor = event.target.selectionStart; render(); const next = root.querySelector(".search-box"); next.focus(); next.setSelectionRange(cursor, cursor); } });
+			root.addEventListener("change", (event) => { if (event.target.matches(".sort-select")) sortOrder = event.target.value; if (event.target.matches(".category-filter")) selectedCategory = event.target.value; render(); });
+			document.querySelector("[data-action='add']").addEventListener("click", () => openEditor());
+			document.querySelector("#dialog-host").addEventListener("click", (event) => { if (event.target.classList.contains("dialog-backdrop") || event.target.closest("[data-action='close']")) document.querySelector("#dialog-host").replaceChildren(); });
+			document.querySelector("#dialog-host").addEventListener("submit", (event) => { event.preventDefault(); const form = event.target; const originalId = form.dataset.memoryId; const old = memories.find((item) => item.id === originalId); const markdown = document.querySelector("#edit-markdown"); const category = document.querySelector("#edit-category").value; const createdAt = new Date(document.querySelector("#edit-date").value).toISOString(); let id = originalId || `m-${Date.now()}`; let content = document.querySelector("#edit-content")?.value.trim() ?? ""; if (markdown) { const heading = /^#\s+(.+)$/mu.exec(markdown.value); id = heading?.[1]?.trim() ?? id; content = markdown.value.replace(/^#\s+.+\n*/u, "").trim(); } const memory = { id, category, content, createdAt }; memories = [...memories.filter((item) => item.id !== originalId && item.id !== id), memory]; selectedId = id; document.querySelector("#dialog-host").replaceChildren(); render(); });
+			document.querySelector("#previous").addEventListener("click", () => setVariant(variants[(variants.indexOf(currentVariant()) + variants.length - 1) % variants.length]));
+			document.querySelector("#next").addEventListener("click", () => setVariant(variants[(variants.indexOf(currentVariant()) + 1) % variants.length]));
+			document.addEventListener("keydown", (event) => { const target = event.target; if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable) return; if (event.key === "ArrowLeft") setVariant(variants[(variants.indexOf(currentVariant()) + variants.length - 1) % variants.length]); if (event.key === "ArrowRight") setVariant(variants[(variants.indexOf(currentVariant()) + 1) % variants.length]); if (event.key === "Escape") document.querySelector("#dialog-host").replaceChildren(); });
+			window.addEventListener("popstate", render);
+			render();
+		</script>
+	</body>
+</html>
