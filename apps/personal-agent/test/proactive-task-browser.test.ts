@@ -81,6 +81,13 @@ test(
 			"execution history should be a peer tab beside unfinished tasks",
 		);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-open-history") === null`), true);
+		const taskLayout = await browser.evaluate<{ readonly top: number; readonly left: number }>(`(() => { const rect = document.querySelector(".proactive-home-header .proactive-eyebrow").getBoundingClientRect(); return { top: rect.top, left: rect.left }; })()`);
+		await browser.click('[data-view="plugins"]');
+		await browser.waitFor(`document.querySelector("#plugins-view")?.hidden === false`);
+		const capabilityLayout = await browser.evaluate<{ readonly top: number; readonly left: number }>(`(() => { const rect = document.querySelector("#plugins-view .secondary-header .eyebrow").getBoundingClientRect(); return { top: rect.top, left: rect.left }; })()`);
+		assert.ok(Math.abs(taskLayout.top - capabilityLayout.top) < 1 && Math.abs(taskLayout.left - capabilityLayout.left) < 1, JSON.stringify({ taskLayout, capabilityLayout }));
+		await browser.click('[data-view="proactive"]');
+		await browser.waitFor(`new URL(location.href).searchParams.get("view") === "proactive"`);
 
 		const request = "Summarize the scheduled task result.";
 		const executionAt = Date.now() + 60_000;

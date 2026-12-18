@@ -451,11 +451,11 @@ a { color: inherit; }
 .sidebar-scrim { display: none; }
 
 /* B layout for scheduled tasks, with a task agenda and a chronological execution log. */
-.proactive-page-scroll { padding: 38px 30px 42px; }
-.proactive-page-content { width: min(100%, 1000px); margin: 0 auto; }
-.proactive-home-screen { display: block; min-height: 0; padding: 0 0 28px; text-align: left; }
+.proactive-page-scroll { padding: 76px 0 42px; }
+.proactive-page-content { width: min(calc(100% - 56px), 900px); margin: 0 auto; }
+.proactive-home-screen { display: block; min-height: 0; padding: 0; text-align: left; }
 .proactive-home-header { display: flex; align-items: center; justify-content: space-between; gap: 22px; margin: 0 0 26px; }
-.proactive-eyebrow { margin: 0 0 7px; color: #85878d; font-size: 10px; font-weight: 700; letter-spacing: 1.1px; }
+.proactive-eyebrow { margin: 0 0 7px; color: #85879c; font-size: 10px; font-weight: 700; letter-spacing: 1.1px; }
 .proactive-home-screen h1 { font-size: 27px; }
 .proactive-page-subtitle { margin: 8px 0 0; font-size: 13px; }
 .proactive-home-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 9px; }
@@ -543,7 +543,7 @@ a { color: inherit; }
 	.welcome-state { min-height: 65vh; padding-top: 54px; }
 	.suggestion-grid { grid-template-columns: minmax(0, 1fr); gap: 7px; }
 	.suggestion-card { min-height: 58px; }
-	.proactive-page-scroll { padding: 64px 16px 26px; }
+	.proactive-page-scroll { padding: 60px 0 42px; }
 	.proactive-home-screen { min-height: 65dvh; }
 	.proactive-subview { padding-top: 18px; }
 	.proactive-task-submenu-panel { top: calc(100% + 4px); right: 0; width: min(260px, calc(100vw - 40px)); }
@@ -646,7 +646,7 @@ a { color: inherit; }
 	.proactive-summary { position: static; }
 }
 @media (max-width: 700px) {
-	.proactive-page-scroll { padding: 25px 16px 28px; }
+	.proactive-page-scroll { padding: 60px 0 42px; }
 	.proactive-home-header { align-items: flex-start; flex-direction: column; gap: 15px; margin-bottom: 20px; }
 	.proactive-home-actions { width: 100%; }
 	.proactive-home-actions > button { flex: 1; }
