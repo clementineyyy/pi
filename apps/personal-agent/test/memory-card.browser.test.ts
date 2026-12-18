@@ -84,10 +84,15 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 	await browser.click('[data-view="memories"]');
 	assert.equal(await browser.evaluate<number>(`document.querySelectorAll("#memories-view > header .back-to-chat").length`), 0);
 	await browser.click("#new-memory");
+	assert.equal(await browser.evaluate<boolean>(`document.querySelector("#memory-create-dialog").matches(":modal")`), true);
+	assert.equal(await browser.evaluate<boolean>(`getComputedStyle(document.querySelector("#memory-create-dialog"), "::backdrop").backgroundColor === "rgba(25, 25, 35, 0.35)"`), true);
+	await browser.evaluate(`document.querySelector("#memory-create-dialog").dispatchEvent(new MouseEvent("click", { bubbles: true }))`);
+	await browser.waitFor("document.querySelector('#memory-create-dialog')?.open === false");
+	await browser.click("#new-memory");
 	assert.equal(await browser.evaluate<string>(`document.querySelector("#new-memory-form select[name='category']")?.tagName ?? ""`), "SELECT");
 	assert.equal(await browser.evaluate<boolean>(`[...document.querySelectorAll("#new-memory-form select[name='category'] option")].some((option) => option.value === "work-rules")`), true);
 	await browser.evaluate("const form = document.querySelector('#new-memory-form'); form.elements.category.value = 'preferences'; form.elements.content.value = 'Prefer source files that remain directly editable.'; form.requestSubmit()");
-	await browser.waitFor("document.querySelector('#new-memory-form')?.hidden === true");
+	await browser.waitFor("document.querySelector('#memory-create-dialog')?.open === false");
 	await browser.waitFor("document.querySelector('#memory-list textarea')?.value?.includes('Prefer source files')");
 	assert.equal(memories.length, 1);
 	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-categories')?.textContent ?? ''"), "全部preferences");

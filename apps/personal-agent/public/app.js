@@ -126,6 +126,7 @@ let pendingMemoryProposals = [];
 const memoryProposalCard = document.querySelector("#memory-proposal-card");
 const memoryList = document.querySelector("#memory-list");
 const memoryCategories = document.querySelector("#memory-categories");
+const memoryCreateDialog = document.querySelector("#memory-create-dialog");
 let loadedMemories = [];
 let selectedMemoryCategory = "all";
 
@@ -2994,12 +2995,14 @@ memoryList.addEventListener("click", (event) => {
 	}
 });
 for (const button of document.querySelectorAll('[data-view="memories"]')) button.addEventListener("click", () => void loadMemories());
-document.querySelector("#new-memory").addEventListener("click", () => { const form = document.querySelector("#new-memory-form"); form.hidden = false; form.elements.createdAt.value = new Date().toISOString().slice(0, 10); form.elements.category.value = selectedMemoryCategory !== "all" ? selectedMemoryCategory : "preferences"; form.elements.category.focus(); });
-document.querySelector("#cancel-new-memory").addEventListener("click", () => { document.querySelector("#new-memory-form").hidden = true; });
+document.querySelector("#new-memory").addEventListener("click", () => { const form = document.querySelector("#new-memory-form"); form.elements.createdAt.value = new Date().toISOString().slice(0, 10); form.elements.category.value = selectedMemoryCategory !== "all" ? selectedMemoryCategory : "preferences"; memoryCreateDialog.showModal(); form.elements.category.focus(); });
+document.querySelector("#cancel-new-memory").addEventListener("click", () => memoryCreateDialog.close());
+document.querySelector("#dismiss-new-memory").addEventListener("click", () => memoryCreateDialog.close());
+memoryCreateDialog.addEventListener("click", (event) => { if (event.target === memoryCreateDialog) memoryCreateDialog.close(); });
 document.querySelector("#new-memory-form").addEventListener("submit", async (event) => {
 	event.preventDefault(); const form = event.currentTarget;
 	const response = await fetch("/api/memories", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ category: form.elements.category.value, content: form.elements.content.value, createdAt: `${form.elements.createdAt.value}T12:00:00.000Z` }) });
-	if (response.ok) { form.reset(); form.hidden = true; await loadMemories(); }
+	if (response.ok) { form.reset(); memoryCreateDialog.close(); await loadMemories(); }
 });
 void loadMemoryProposals();
 if (activeView === "memories") void loadMemories();

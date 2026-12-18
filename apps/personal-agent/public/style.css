@@ -374,6 +374,8 @@ a { color: inherit; }
 .capability-catalog-title-row .proactive-submit { flex: 0 0 auto; }
 .capability-import-dialog { width: min(620px, calc(100vw - 32px)); max-height: min(82vh, 720px); overflow: auto; padding: 20px; border: 1px solid var(--border); border-radius: 14px; background: #fff; color: #303136; box-shadow: 0 20px 70px rgb(20 20 30 / 22%); }
 .capability-import-dialog::backdrop { background: rgb(25 25 35 / 35%); }
+.memory-create-dialog { width: min(460px, calc(100vw - 32px)); max-height: min(82vh, 720px); overflow: auto; padding: 20px; border: 1px solid var(--border); border-radius: 14px; background: #fff; color: #303136; box-shadow: 0 20px 70px rgb(20 20 30 / 22%); }
+.memory-create-dialog::backdrop { background: rgb(25 25 35 / 35%); }
 .capability-import-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .capability-import-heading h2 { margin: 0; font-size: 17px; font-weight: 600; }
 .capability-import-tabs { display: flex; gap: 7px; margin: 18px 0 16px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
@@ -520,7 +522,7 @@ a { color: inherit; }
 @media (min-width: 1500px) { .conversation-content { width: min(100%, 800px); } }
 @media (max-width: 900px) { :root { --sidebar-width: 235px; } .conversation-scroll { padding-right: 18px; padding-left: 18px; } .composer-dock { padding-right: 18px; padding-left: 18px; } }
 @media (max-width: 700px) {
-	.capability-import-dialog { padding: 16px; }
+	.capability-import-dialog, .memory-create-dialog { padding: 16px; }
 	.capability-github-import > div { align-items: stretch; flex-direction: column; }
 	.capability-catalog-title-row { align-items: flex-start; }
 	.app-shell { display: block; }
@@ -634,7 +636,6 @@ a { color: inherit; }
 .memory-markdown-editor { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .memory-source-details { color: var(--muted, #667085); font-size: 12px; }
 .memory-create-form { display: grid; gap: 12px; margin: 0 0 24px; padding: 20px; border: 1px solid var(--border, #e5e7eb); border-radius: 14px; background: var(--surface, #fff); }
-.memory-create-form[hidden] { display: none; }
 .memory-create-form h2 { margin: 0; font-size: 16px; }
 .memory-create-form label { display: grid; gap: 6px; color: var(--muted, #667085); font-size: 12px; }
 .memory-create-form input, .memory-create-form select, .memory-create-form textarea { padding: 10px; border: 1px solid var(--border, #d7dce2); border-radius: 8px; background: #fff; font: inherit; }
