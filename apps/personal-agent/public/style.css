@@ -635,7 +635,7 @@ a { color: inherit; }
 .memory-entry h3 { margin: 0; color: var(--muted, #667085); font-size: 12px; font-weight: 500; }
 .memory-markdown-editor { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .memory-source-details { color: var(--muted, #667085); font-size: 12px; }
-.memory-create-form { display: grid; gap: 12px; margin: 0 0 24px; padding: 20px; border: 1px solid var(--border, #e5e7eb); border-radius: 14px; background: var(--surface, #fff); }
+.memory-create-form { display: grid; width: min(100%, 420px); box-sizing: border-box; gap: 12px; margin: 0 auto; padding: 0; border: 0; background: transparent; }
 .memory-create-form h2 { margin: 0; font-size: 16px; }
 .memory-create-form label { display: grid; gap: 6px; color: var(--muted, #667085); font-size: 12px; }
 .memory-create-form input, .memory-create-form select, .memory-create-form textarea { padding: 10px; border: 1px solid var(--border, #d7dce2); border-radius: 8px; background: #fff; font: inherit; }
