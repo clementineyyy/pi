@@ -129,6 +129,11 @@ const memoryCategories = document.querySelector("#memory-categories");
 const memoryCreateDialog = document.querySelector("#memory-create-dialog");
 let loadedMemories = [];
 let selectedMemoryCategory = "all";
+const builtInMemoryCategories = [
+	{ category: "preferences", label: "偏好" },
+	{ category: "about-user", label: "个人信息" },
+	{ category: "work-rules", label: "工作规则" },
+];
 
 const sidebarWidthStorageKey = "pi.personal-agent.sidebar-width";
 const sidebarWidthMinimum = 210;
@@ -2880,6 +2885,10 @@ function appendExistingMemoryCategories(select) {
 	}
 }
 
+function memoryCategoryLabel(category) {
+	return builtInMemoryCategories.find((item) => item.category === category)?.label ?? category;
+}
+
 function appendMemoryCategoryOptions(select, selectedCategory) {
 	for (const option of document.querySelectorAll("#new-memory-form select[name='category'] option")) {
 		const copy = document.createElement("option");
@@ -2906,8 +2915,9 @@ const memories = await response.json();
 	memoryCategories.replaceChildren();
 	const newMemoryCategory = document.querySelector("#new-memory-form select[name='category']");
 	appendExistingMemoryCategories(newMemoryCategory);
-	const categoryNames = [...new Set(memories.map((memory) => memory.category))].sort();
-	for (const [label, category] of [["全部", "all"], ...categoryNames.map((category) => [category, category])]) {
+	const existingCategories = [...new Set(memories.map((memory) => memory.category))].sort();
+	const categoryNames = [...builtInMemoryCategories.map((item) => item.category), ...existingCategories.filter((category) => !builtInMemoryCategories.some((item) => item.category === category))];
+	for (const [label, category] of [["全部", "all"], ...categoryNames.map((category) => [memoryCategoryLabel(category), category])]) {
 		const button = document.createElement("button");
 		button.type = "button";
 		button.textContent = label;
@@ -2915,7 +2925,7 @@ const memories = await response.json();
 		button.addEventListener("click", () => { selectedMemoryCategory = category; renderMemoryTimeline(); });
 		memoryCategories.append(button);
 	}
-	if (memories.length === 0) {
+	if (memories.length === 0 && selectedMemoryCategory === "all") {
 		const empty = document.createElement("p");
 		empty.textContent = "还没有长期记忆。需要记录时，可以在对话中确认建议，也可以手动添加。";
 		memoryList.append(empty);

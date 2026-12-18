@@ -83,6 +83,9 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 
 	await browser.click('[data-view="memories"]');
 	assert.equal(await browser.evaluate<number>(`document.querySelectorAll("#memories-view > header .back-to-chat").length`), 0);
+	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-categories')?.textContent ?? ''"), "全部偏好个人信息工作规则");
+	await browser.click("#memory-categories button:nth-of-type(2)");
+	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-list')?.textContent ?? ''"), "这个分类下还没有记忆。");
 	await browser.click("#new-memory");
 	assert.equal(await browser.evaluate<boolean>(`document.querySelector("#memory-create-dialog").matches(":modal")`), true);
 	assert.equal(await browser.evaluate<boolean>(`getComputedStyle(document.querySelector("#memory-create-dialog"), "::backdrop").backgroundColor === "rgba(25, 25, 35, 0.35)"`), true);
@@ -95,7 +98,7 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 	await browser.waitFor("document.querySelector('#memory-create-dialog')?.open === false");
 	await browser.waitFor("document.querySelector('#memory-list textarea')?.value?.includes('Prefer source files')");
 	assert.equal(memories.length, 1);
-	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-categories')?.textContent ?? ''"), "全部preferences");
+	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-categories')?.textContent ?? ''"), "全部偏好个人信息工作规则");
 	assert.equal(await browser.evaluate<string>(`document.querySelector("#memory-list select[aria-label='分类']")?.tagName ?? ""`), "SELECT");
 });
 
