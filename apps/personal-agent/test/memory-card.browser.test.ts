@@ -84,11 +84,14 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 	await browser.click('[data-view="memories"]');
 	assert.equal(await browser.evaluate<number>(`document.querySelectorAll("#memories-view > header .back-to-chat").length`), 0);
 	await browser.click("#new-memory");
+	assert.equal(await browser.evaluate<string>(`document.querySelector("#new-memory-form select[name='category']")?.tagName ?? ""`), "SELECT");
+	assert.equal(await browser.evaluate<boolean>(`[...document.querySelectorAll("#new-memory-form select[name='category'] option")].some((option) => option.value === "work-rules")`), true);
 	await browser.evaluate("const form = document.querySelector('#new-memory-form'); form.elements.category.value = 'preferences'; form.elements.content.value = 'Prefer source files that remain directly editable.'; form.requestSubmit()");
 	await browser.waitFor("document.querySelector('#new-memory-form')?.hidden === true");
 	await browser.waitFor("document.querySelector('#memory-list textarea')?.value?.includes('Prefer source files')");
 	assert.equal(memories.length, 1);
 	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-categories')?.textContent ?? ''"), "全部preferences");
+	assert.equal(await browser.evaluate<string>(`document.querySelector("#memory-list select[aria-label='分类']")?.tagName ?? ""`), "SELECT");
 });
 
 async function sendAsset(response: ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css" | "memory-suggestion.svg", contentType: string): Promise<void> {

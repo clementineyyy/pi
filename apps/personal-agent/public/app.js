@@ -2869,6 +2869,33 @@ async function decideMemoryProposal(decision) {
 	await loadMemories();
 }
 
+function appendExistingMemoryCategories(select) {
+	for (const category of [...new Set(loadedMemories.map((memory) => memory.category))].sort()) {
+		if ([...select.options].some((option) => option.value === category)) continue;
+		const option = document.createElement("option");
+		option.value = category;
+		option.textContent = category;
+		select.append(option);
+	}
+}
+
+function appendMemoryCategoryOptions(select, selectedCategory) {
+	for (const option of document.querySelectorAll("#new-memory-form select[name='category'] option")) {
+		const copy = document.createElement("option");
+		copy.value = option.value;
+		copy.textContent = option.textContent;
+		select.append(copy);
+	}
+	appendExistingMemoryCategories(select);
+	if (![...select.options].some((option) => option.value === selectedCategory)) {
+		const option = document.createElement("option");
+		option.value = selectedCategory;
+		option.textContent = selectedCategory;
+		select.append(option);
+	}
+	select.value = selectedCategory;
+}
+
 async function loadMemories() {
 	const response = await fetch("/api/memories", { headers: { Accept: "application/json" } });
 	if (!response.ok) return;
@@ -2876,6 +2903,8 @@ const memories = await response.json();
 	loadedMemories = memories;
 	memoryList.replaceChildren();
 	memoryCategories.replaceChildren();
+	const newMemoryCategory = document.querySelector("#new-memory-form select[name='category']");
+	appendExistingMemoryCategories(newMemoryCategory);
 	const categoryNames = [...new Set(memories.map((memory) => memory.category))].sort();
 	for (const [label, category] of [["全部", "all"], ...categoryNames.map((category) => [category, category])]) {
 		const button = document.createElement("button");
@@ -2928,7 +2957,7 @@ function renderMemoryTimeline() {
 			button.dataset.memoryId = memory.id;
 			actions.append(button);
 		}
-		const categoryInput = document.createElement("input"); categoryInput.value = memory.category; categoryInput.maxLength = 72; categoryInput.setAttribute("aria-label", "分类");
+		const categoryInput = document.createElement("select"); categoryInput.setAttribute("aria-label", "分类"); appendMemoryCategoryOptions(categoryInput, memory.category);
 		const dateInput = document.createElement("input"); dateInput.type = "date"; dateInput.value = day; dateInput.setAttribute("aria-label", "写入日期");
 		const markdown = document.createElement("textarea"); markdown.rows = 6; markdown.value = memory.markdown; markdown.className = "memory-markdown-editor"; markdown.setAttribute("aria-label", "Markdown 源文件");
 		const sourceDetails = document.createElement("details"); sourceDetails.className = "memory-source-details"; const sourceSummary = document.createElement("summary"); sourceSummary.textContent = `编辑 Markdown · ${memory.path}`; sourceDetails.append(sourceSummary, markdown);
@@ -2961,11 +2990,11 @@ memoryList.addEventListener("click", (event) => {
 		const markdown = entry.querySelector(".memory-markdown-editor");
 		const input = entry.querySelector("input[type='date']");
 		const body = entry.querySelector("textarea:not(.memory-markdown-editor)");
-		void editMemory(id, { category: entry.querySelector("input[aria-label='分类']").value, createdAt: `${input.value}T12:00:00.000Z`, ...(entry.querySelector(".memory-source-details").open ? { markdown: markdown.value } : { content: body.value }) });
+		void editMemory(id, { category: entry.querySelector("select[aria-label='分类']").value, createdAt: `${input.value}T12:00:00.000Z`, ...(entry.querySelector(".memory-source-details").open ? { markdown: markdown.value } : { content: body.value }) });
 	}
 });
 for (const button of document.querySelectorAll('[data-view="memories"]')) button.addEventListener("click", () => void loadMemories());
-document.querySelector("#new-memory").addEventListener("click", () => { const form = document.querySelector("#new-memory-form"); form.hidden = false; form.elements.createdAt.value = new Date().toISOString().slice(0, 10); form.elements.category.focus(); });
+document.querySelector("#new-memory").addEventListener("click", () => { const form = document.querySelector("#new-memory-form"); form.hidden = false; form.elements.createdAt.value = new Date().toISOString().slice(0, 10); form.elements.category.value = selectedMemoryCategory !== "all" ? selectedMemoryCategory : "preferences"; form.elements.category.focus(); });
 document.querySelector("#cancel-new-memory").addEventListener("click", () => { document.querySelector("#new-memory-form").hidden = true; });
 document.querySelector("#new-memory-form").addEventListener("submit", async (event) => {
 	event.preventDefault(); const form = event.currentTarget;
