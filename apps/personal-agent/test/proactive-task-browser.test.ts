@@ -75,6 +75,7 @@ test(
 			await browser.evaluate<boolean>(`document.querySelector("#proactive-open-create") !== null`),
 			true,
 		);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-view > .topbar") === null`), true, "the proactive page should not show the global top bar");
 		assert.deepEqual(
 			await browser.evaluate<string[]>(`[...document.querySelectorAll("#proactive-task-tabs [role=tab]")].map((tab) => tab.textContent.trim())`),
 			["未完成任务 0", "任务执行记录 0"],

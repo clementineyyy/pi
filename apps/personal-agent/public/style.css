@@ -459,6 +459,7 @@ a { color: inherit; }
 .proactive-home-screen h1 { font-size: 27px; }
 .proactive-page-subtitle { margin: 8px 0 0; font-size: 13px; }
 .proactive-home-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 9px; }
+.proactive-header-icon { width: 42px; height: 42px; }
 .proactive-history-button { min-height: 42px; padding: 0 13px; border: 1px solid var(--border); border-radius: 9px; background: #fff; color: #4e5056; font: inherit; font-size: 12px; cursor: pointer; }
 .proactive-history-button:hover { background: #f8f8f9; }
 .proactive-task-tabs { display: flex; gap: 8px; margin: 0 0 17px; border-bottom: 1px solid var(--border); }
@@ -649,7 +650,7 @@ a { color: inherit; }
 	.proactive-page-scroll { padding: 60px 0 42px; }
 	.proactive-home-header { align-items: flex-start; flex-direction: column; gap: 15px; margin-bottom: 20px; }
 	.proactive-home-actions { width: 100%; }
-	.proactive-home-actions > button { flex: 1; }
+	.proactive-home-actions > .proactive-submit { flex: 1; }
 	.proactive-home-screen h1 { font-size: 24px; }
 	.proactive-task-timeline, .proactive-history-occurrence-list { margin-left: 10px; padding-left: 12px; }
 	.proactive-agenda-event, .proactive-history-entry { grid-template-columns: 48px minmax(0, 1fr); gap: 9px; padding: 12px 11px; }
