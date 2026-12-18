@@ -82,6 +82,7 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 	]);
 
 	await browser.click('[data-view="memories"]');
+	assert.equal(await browser.evaluate<number>(`document.querySelectorAll("#memories-view > header .back-to-chat").length`), 0);
 	await browser.click("#new-memory");
 	await browser.evaluate("const form = document.querySelector('#new-memory-form'); form.elements.category.value = 'preferences'; form.elements.content.value = 'Prefer source files that remain directly editable.'; form.requestSubmit()");
 	await browser.waitFor("document.querySelector('#new-memory-form')?.hidden === true");

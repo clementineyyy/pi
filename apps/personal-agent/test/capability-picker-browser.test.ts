@@ -109,6 +109,7 @@ test(
 		await browser.waitFor(`new URL(location.href).searchParams.get("view") === "plugins"`);
 		await browser.waitFor(`document.querySelector("#plugins-view")?.hidden === false`);
 		assert.equal(await browser.evaluate<string>(`document.querySelector("#plugins-title")?.textContent ?? ""`), "能力包");
+		assert.equal(await browser.evaluate<number>(`document.querySelectorAll("#plugins-view .back-to-chat").length`), 0);
 	},
 );
 
