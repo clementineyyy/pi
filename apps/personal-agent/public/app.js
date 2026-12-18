@@ -954,7 +954,7 @@ function createConversationMenu(conversation, title) {
 	remove.type = "button";
 	remove.className = "proactive-task-menu-item conversation-menu-item";
 	remove.setAttribute("role", "menuitem");
-	remove.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 6h11m-9.5 0 .6 10h7.8l.6-10M8 6V3.8h4V6m-3 2.2v5.3m2-5.3v5.3"/></svg><span>永久删除</span>';
+	remove.innerHTML = '<img src="/delete.svg" alt="" aria-hidden="true"><span>永久删除</span>';
 	remove.addEventListener("click", () => void deleteConversation(conversation.id, remove));
 	popup.append(rename, remove);
 	menu.append(trigger);
