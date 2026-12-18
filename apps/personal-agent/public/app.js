@@ -2081,7 +2081,8 @@ function showCapabilityImportMode(mode) {
 		tab.setAttribute("aria-selected", String(isSelected));
 		document.querySelector(panelId).hidden = !isSelected;
 	}
-	preflightCapabilityUploadButton.hidden = !localMode;
+	preflightCapabilityUploadButton.hidden = false;
+	preflightCapabilityUploadButton.disabled = localMode ? capabilityPackageZip.files.length === 0 : document.querySelector("#capability-github-url").value.trim().length === 0;
 }
 
 async function openCapabilityImportDialog() {
@@ -2677,7 +2678,18 @@ capabilityPackageZip.addEventListener("change", () => {
 	preflightCapabilityUploadButton.disabled = capabilityPackageZip.files.length === 0;
 	capabilityImportMessage.textContent = "";
 });
-preflightCapabilityUploadButton.addEventListener("click", () => void preflightLocalCapabilityPackage());
+preflightCapabilityUploadButton.addEventListener("click", () => {
+	const localMode = document.querySelector("#capability-import-local-tab").getAttribute("aria-selected") === "true";
+	if (localMode) void preflightLocalCapabilityPackage();
+	else {
+		const repositoryUrl = document.querySelector("#capability-github-url").value.trim();
+		if (repositoryUrl) void preflightGitHubPackage(repositoryUrl);
+	}
+});
+document.querySelector("#capability-github-url").addEventListener("input", () => {
+	const localMode = document.querySelector("#capability-import-local-tab").getAttribute("aria-selected") === "true";
+	if (!localMode) preflightCapabilityUploadButton.disabled = document.querySelector("#capability-github-url").value.trim().length === 0;
+});
 capabilityMarketSelect.addEventListener("change", () => renderCapabilityMarketPackages(capabilityMarketSelect.value));
 document.querySelector("#capability-github-import-form").addEventListener("submit", (event) => {
 	event.preventDefault();

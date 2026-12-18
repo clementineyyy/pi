@@ -395,7 +395,7 @@ a { color: inherit; }
 .capability-market-item strong { font-size: 12px; font-weight: 600; }
 .capability-market-item p { margin: 0; color: #73757b; font-size: 11px; line-height: 1.5; }
 .capability-market-item .plugin-enable { justify-self: start; }
-.capability-github-import { display: grid; gap: 8px; padding-top: 13px; border-top: 1px solid var(--border); }
+.capability-github-import { display: grid; gap: 8px; padding: 0; border: 0; }
 .capability-github-import > div { display: flex; align-items: center; gap: 8px; }
 .capability-github-import .proactive-submit { flex: 0 0 auto; }
 .capability-import-dialog > .settings-error { min-height: 18px; margin: 8px 0 0; font-size: 11px; }
