@@ -948,7 +948,7 @@ function createConversationMenu(conversation, title) {
 	rename.type = "button";
 	rename.className = "proactive-task-menu-item conversation-menu-item";
 	rename.setAttribute("role", "menuitem");
-	rename.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3.5 13.8-.8 3.5 3.5-.8L16.8 5.9l-2.7-2.7L3.5 13.8Z"/><path d="m12.7 4.6 2.7 2.7"/></svg><span>重命名</span>';
+	rename.innerHTML = '<img src="/edit.svg" alt="" aria-hidden="true"><span>重命名</span>';
 	rename.addEventListener("click", () => openRenameConversation(conversation, title));
 	const remove = document.createElement("button");
 	remove.type = "button";

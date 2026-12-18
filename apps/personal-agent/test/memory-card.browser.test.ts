@@ -26,6 +26,7 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 		if (request.method === "GET" && pathname === "/app.js") return sendAsset(response, "app.js", "text/javascript; charset=utf-8");
 		if (request.method === "GET" && pathname === "/markdown-it.min.js") return sendAsset(response, "markdown-it.min.js", "text/javascript; charset=utf-8");
 		if (request.method === "GET" && pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
+		if (request.method === "GET" && pathname === "/memory-suggestion.svg") return sendAsset(response, "memory-suggestion.svg", "image/svg+xml");
 		if (request.method === "GET" && pathname === "/api/memory-proposals") return writeJson(response, proposals);
 		if (request.method === "GET" && pathname === "/api/memories") return writeJson(response, memories);
 		if (request.method === "POST" && pathname === "/api/memories") {
@@ -57,6 +58,7 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 	const address = server.address() as AddressInfo;
 	browser = await startChromium(chromium!);
 	await browser.navigate(`http://127.0.0.1:${address.port}/`);
+	await browser.waitFor("document.querySelector('.nav-item[data-view=\"memories\"] img')?.naturalWidth === 200");
 	await browser.waitFor("document.querySelector('#memory-proposal-card')?.hidden === false");
 	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-proposal-content')?.textContent ?? ''"), "Use concise answers.");
 	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-proposal-title')?.textContent ?? ''"), "准备记录到「preferences」");
@@ -88,7 +90,7 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-categories')?.textContent ?? ''"), "全部preferences");
 });
 
-async function sendAsset(response: ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css", contentType: string): Promise<void> {
+async function sendAsset(response: ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css" | "memory-suggestion.svg", contentType: string): Promise<void> {
 	const source = await readFile(fileName === "markdown-it.min.js" ? new URL("../../../node_modules/markdown-it/dist/markdown-it.min.js", import.meta.url) : new URL(`../public/${fileName}`, import.meta.url), "utf8");
 	response.writeHead(200, { "Content-Type": contentType });
 	response.end(fileName === "index.html" ? source.replace(/<link[^>]+fonts\.googleapis\.com[^>]*>/gu, "") : source);
