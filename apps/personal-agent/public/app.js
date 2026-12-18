@@ -2081,6 +2081,7 @@ function showCapabilityImportMode(mode) {
 		tab.setAttribute("aria-selected", String(isSelected));
 		document.querySelector(panelId).hidden = !isSelected;
 	}
+	preflightCapabilityUploadButton.hidden = !localMode;
 }
 
 async function openCapabilityImportDialog() {
@@ -2123,7 +2124,7 @@ function renderCapabilityMarketPackages(marketId) {
 		item.append(createCapabilityText("strong", packageInfo.name), createCapabilityText("p", packageInfo.description));
 		if (packageInfo.signature) item.append(createCapabilityText("p", `市场声明的签名信息（未验证）：${packageInfo.signature}`));
 		if (packageInfo.marketReview) item.append(createCapabilityText("p", `市场审核信息：${packageInfo.marketReview}`));
-		const button = createCapabilityButton("检查并查看计划", () => void preflightGitHubPackage(packageInfo.repositoryUrl));
+		const button = createCapabilityButton("安装", () => void preflightGitHubPackage(packageInfo.repositoryUrl));
 		item.append(button);
 		capabilityMarketPackages.append(item);
 	}
@@ -2668,7 +2669,8 @@ document.querySelectorAll("[data-view]").forEach((button) => button.addEventList
 	if (button.dataset.view === "plugins") void loadCapabilityPackages();
 }));
 document.querySelector("#add-capability-package").addEventListener("click", () => void openCapabilityImportDialog());
-document.querySelector("#close-capability-import").addEventListener("click", () => capabilityImportDialog.close());
+document.querySelector("#cancel-capability-import").addEventListener("click", () => capabilityImportDialog.close());
+capabilityImportDialog.addEventListener("click", (event) => { if (event.target === capabilityImportDialog) capabilityImportDialog.close(); });
 document.querySelector("#capability-import-local-tab").addEventListener("click", () => showCapabilityImportMode("local"));
 document.querySelector("#capability-import-market-tab").addEventListener("click", () => showCapabilityImportMode("market"));
 capabilityPackageZip.addEventListener("change", () => {

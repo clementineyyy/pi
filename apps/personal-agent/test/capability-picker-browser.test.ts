@@ -110,6 +110,16 @@ test(
 		await browser.waitFor(`document.querySelector("#plugins-view")?.hidden === false`);
 		assert.equal(await browser.evaluate<string>(`document.querySelector("#plugins-title")?.textContent ?? ""`), "能力包");
 		assert.equal(await browser.evaluate<number>(`document.querySelectorAll("#plugins-view .back-to-chat").length`), 0);
+		await browser.click("#add-capability-package");
+		await browser.waitFor(`document.querySelector("#capability-import-dialog")?.open === true`);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#close-capability-import") === null`), true);
+		assert.equal(await browser.evaluate<boolean>(`(() => { const cancel = document.querySelector("#cancel-capability-import").getBoundingClientRect(); const check = document.querySelector("#preflight-capability-upload").getBoundingClientRect(); return cancel.right <= check.left && check.right <= document.querySelector("#capability-import-dialog").getBoundingClientRect().right; })()`), true);
+		await browser.evaluate(`document.querySelector("#capability-import-dialog").dispatchEvent(new MouseEvent("click", { bubbles: true }))`);
+		await browser.waitFor(`document.querySelector("#capability-import-dialog")?.open === false`);
+		await browser.click("#add-capability-package");
+		await browser.waitFor(`document.querySelector("#capability-import-dialog")?.open === true`);
+		await browser.click("#cancel-capability-import");
+		await browser.waitFor(`document.querySelector("#capability-import-dialog")?.open === false`);
 	},
 );
 

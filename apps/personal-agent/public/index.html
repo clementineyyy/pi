@@ -202,12 +202,11 @@
 			</form>
 		</dialog>
 		<dialog id="capability-import-dialog" class="capability-import-dialog" aria-labelledby="capability-import-heading">
-			<div class="capability-import-heading"><h2 id="capability-import-heading">添加能力包</h2><button type="button" class="back-to-chat" id="close-capability-import">关闭</button></div>
+			<div class="capability-import-heading"><h2 id="capability-import-heading">添加能力包</h2></div>
 			<div class="capability-import-tabs" role="tablist" aria-label="添加方式"><button class="capability-import-tab is-active" id="capability-import-local-tab" type="button" role="tab" aria-selected="true" aria-controls="capability-import-local">上传本地 ZIP</button><button class="capability-import-tab" id="capability-import-market-tab" type="button" role="tab" aria-selected="false" aria-controls="capability-import-market">从市场导入</button></div>
 			<section class="capability-import-panel" id="capability-import-local" role="tabpanel" aria-labelledby="capability-import-local-tab">
 				<p>选择包含 manifest.json、SKILL.md 和引用资源的 ZIP。MCP 组件需在清单中声明；不会执行 ZIP 中的 JS/TS 代码。上传后先检查来源、依赖和权限，再由你确认安装。</p>
 				<label class="capability-upload-field" for="capability-package-zip">能力包 ZIP 文件</label><input id="capability-package-zip" type="file" accept=".zip,application/zip" />
-				<button class="proactive-submit" id="preflight-capability-upload" type="button" disabled>检查并查看计划</button>
 			</section>
 			<section class="capability-import-panel" id="capability-import-market" role="tabpanel" aria-labelledby="capability-import-market-tab" hidden>
 				<p>浏览已配置的能力包市场，或粘贴兼容的 GitHub 仓库地址。</p>
@@ -215,6 +214,7 @@
 				<div id="capability-market-packages" class="capability-market-packages" aria-live="polite"></div>
 				<form id="capability-github-import-form" class="capability-github-import"><label class="capability-upload-field" for="capability-github-url">GitHub 仓库地址</label><div><input id="capability-github-url" name="repositoryUrl" type="url" placeholder="https://github.com/publisher/package" required autocomplete="url" /><button class="proactive-submit" type="submit">检查仓库</button></div></form>
 			</section>
+			<div class="capability-import-footer"><button type="button" class="back-to-chat" id="cancel-capability-import">取消</button><button class="proactive-submit" id="preflight-capability-upload" type="button" disabled>安装</button></div>
 			<p id="capability-import-message" class="settings-error" role="status" aria-live="polite"></p>
 		</dialog>
 		<dialog id="capability-install-dialog" class="conversation-rename-dialog" aria-labelledby="capability-install-heading">

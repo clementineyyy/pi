@@ -388,7 +388,8 @@ a { color: inherit; }
 .capability-upload-field { color: #55565c; font-size: 12px; font-weight: 500; }
 .capability-import-panel input, .capability-import-panel select { width: 100%; min-height: 44px; padding: 9px 11px; border: 1px solid #e3e3e7; border-radius: 8px; background: #fff; color: #303136; font: inherit; font-size: 12px; }
 .capability-import-panel input[type="file"] { padding: 7px; }
-.capability-import-panel > .proactive-submit { justify-self: start; }
+.capability-import-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.capability-import-footer [hidden] { display: none; }
 .capability-market-packages { display: grid; max-height: 260px; gap: 8px; overflow: auto; }
 .capability-market-item { display: grid; gap: 7px; padding: 11px; border: 1px solid var(--border); border-radius: 9px; }
 .capability-market-item strong { font-size: 12px; font-weight: 600; }
