@@ -317,6 +317,7 @@ function renderProactiveTasks() {
 	document.querySelector("#proactive-summary-recurring").textContent = `${activeTasks.filter((task) => task.cadence !== undefined).length} 个`;
 	document.querySelector("#proactive-summary-monitoring").textContent = `${activeTasks.filter((task) => task.kind === "monitoring").length} 个`;
 	document.querySelector("#proactive-summary-history").textContent = `${proactiveHistoryEntries.length} 条`;
+	document.querySelector("#proactive-history-tab-count").textContent = String(proactiveHistoryEntries.length);
 	if (activeTasks.length === 0) {
 		const empty = document.createElement("p");
 		empty.className = "proactive-empty proactive-history-empty";
@@ -339,11 +340,16 @@ function renderProactiveTasks() {
 	const createScreen = document.querySelector("#proactive-create-screen");
 	const historyScreen = document.querySelector("#proactive-history-screen");
 	const detailScreen = document.querySelector("#proactive-detail-screen");
-	home.hidden = proactiveScreen !== "home";
+	home.hidden = proactiveScreen === "create" || proactiveScreen === "detail";
 	pageScroll.hidden = proactiveScreen === "detail";
 	pageContent.classList.toggle("is-history", proactiveScreen === "history");
 	createScreen.hidden = proactiveScreen !== "create";
 	historyScreen.hidden = proactiveScreen !== "history";
+	document.querySelector("#proactive-active-tab").classList.toggle("is-active", proactiveScreen === "home");
+	document.querySelector("#proactive-active-tab").setAttribute("aria-selected", String(proactiveScreen === "home"));
+	document.querySelector("#proactive-history-tab").classList.toggle("is-active", proactiveScreen === "history");
+	document.querySelector("#proactive-history-tab").setAttribute("aria-selected", String(proactiveScreen === "history"));
+	document.querySelector(".proactive-schedule-layout").hidden = proactiveScreen === "history";
 	detailScreen.hidden = proactiveScreen !== "detail";
 	if (proactiveScreen !== "detail") return;
 	const task = allTasks.find((item) => item.id === selectedProactiveTaskId);
@@ -537,6 +543,7 @@ async function loadProactiveHistoryEntries() {
 	} finally {
 		proactiveHistoryRefreshing = false;
 		document.querySelector("#proactive-summary-history").textContent = `${proactiveHistoryEntries.length} 条`;
+		document.querySelector("#proactive-history-tab-count").textContent = String(proactiveHistoryEntries.length);
 		renderProactiveHistoryEntries();
 	}
 }
@@ -2541,7 +2548,8 @@ proactiveForm.addEventListener("submit", (event) => {
 	void sendProactiveSubmission();
 });
 
-document.querySelector("#proactive-open-history").addEventListener("click", () => navigateProactive("history"));
+document.querySelector("#proactive-active-tab").addEventListener("click", () => navigateProactive("home"));
+document.querySelector("#proactive-history-tab").addEventListener("click", () => navigateProactive("history"));
 document.querySelector("#proactive-open-create").addEventListener("click", () => navigateProactive("create"));
 proactiveEditScheduleKind.addEventListener("change", setProactiveEditCadenceVisibility);
 document.querySelector("#proactive-task-editor-close").addEventListener("click", () => proactiveTaskEditor.close());

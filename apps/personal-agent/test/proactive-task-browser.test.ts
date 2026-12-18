@@ -75,6 +75,12 @@ test(
 			await browser.evaluate<boolean>(`document.querySelector("#proactive-open-create") !== null`),
 			true,
 		);
+		assert.deepEqual(
+			await browser.evaluate<string[]>(`[...document.querySelectorAll("#proactive-task-tabs [role=tab]")].map((tab) => tab.textContent.trim())`),
+			["未完成任务 0", "任务执行记录 0"],
+			"execution history should be a peer tab beside unfinished tasks",
+		);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-open-history") === null`), true);
 
 		const request = "Summarize the scheduled task result.";
 		const executionAt = Date.now() + 60_000;
@@ -134,9 +140,9 @@ test(
 		await browser.waitFor(`document.querySelector("#proactive-home-screen:not([hidden])") !== null`);
 		await browser.waitFor(`document.querySelector("#proactive-task-list")?.textContent.includes(${JSON.stringify(secondRequest)})`);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-task-list")?.textContent.includes(${JSON.stringify(request)}) ?? false`), false);
-		await browser.click("#proactive-open-history");
+		await browser.click("#proactive-history-tab");
 		await browser.waitFor(`new URL(location.href).searchParams.get("proactiveTask") === "history"`);
-		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-screen:not([hidden]) #proactive-history-title")?.textContent === "任务执行记录"`), true);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-tab").getAttribute("aria-selected") === "true"`), true);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-occurrence-list")?.textContent.includes(${JSON.stringify(request)}) ?? false`), true);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-history-occurrence-list")?.textContent.includes(${JSON.stringify(secondRequest)}) ?? false`), false);
 		simulatedNow = Date.parse(secondRunAt) + 1;
