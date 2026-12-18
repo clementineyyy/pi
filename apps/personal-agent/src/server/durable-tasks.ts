@@ -69,6 +69,8 @@ import { validateCapabilityPackageManifest, type CapabilityPackageManifest } fro
 import { createMcpPackageAdapter, discoverMcpPackageToolSchemas, verifyMcpPackageSteps } from "./capabilities/mcp-package-adapter.ts";
 import { loadImportedCapabilityPackage, parseCapabilityPackageArchive, writeImportedPackageDirectory } from "./capabilities/package-import.ts";
 import { fetchGitHubCapabilityPackageArchive, resolveGitHubCapabilityPackageRevision } from "./capabilities/github-package-source.ts";
+import { openMemoryStore } from "./memory-store.ts";
+import { createMemoryExtension } from "./memory-tools.ts";
 
 type PendingCapabilityPackageImport = {
 	readonly package: InstalledCapabilityPackage;
@@ -86,6 +88,7 @@ type PendingCapabilityPackageUpdate = PendingCapabilityPackageImport & {
 
 const USER_ENTRY_KIND = "personal-agent.user";
 const PAGE_SIZE = 256;
+const MEMORY_STATEMENT_HISTORY_LIMIT = 30;
 const PUBLIC_SEARCH_PACKAGE_ID = "personal-agent/public-web-search";
 const PUBLIC_SEARCH_CAPABILITY_ID = "personal-agent/public-web-search";
 const ACTION_REVIEW_TIMEOUT_MS = 30_000;
@@ -288,6 +291,7 @@ export type DurableTaskServiceOptions = {
 	readonly storage?: Storage;
 	readonly storagePath?: string;
 	readonly sessionArchiveDir?: string;
+	readonly memoryDir?: string;
 	readonly generatedCloudFilesDir?: string;
 	readonly pcCommandBroker?: PcCommandBroker;
 	readonly capabilityApprovalBroker?: CapabilityApprovalBroker;
@@ -315,6 +319,7 @@ export async function openDurableTaskService(
 	options: DurableTaskServiceOptions = {},
 ): Promise<DurableTaskService> {
 	const sessionArchiveDir = resolve(options.sessionArchiveDir ?? ".personal-agent-data/sessions");
+	const memoryStore = await openMemoryStore(resolve(options.memoryDir ?? resolve(sessionArchiveDir, "..", "memory")));
 	const clarificationStore = await openClarificationStore(resolve(sessionArchiveDir, "clarifications.jsonl"));
 	const deletedProactiveTasks = new Map(await readDeletedProactiveTasks(sessionArchiveDir));
 	const deletedProactiveTaskIds = new Set(deletedProactiveTasks.keys());
@@ -362,6 +367,8 @@ export async function openDurableTaskService(
 	const executionProgress = createExecutionProgressExtension(async (conversationId, requestId, step) => {
 		await taskService?.recordExecutionStep(conversationId, requestId, step);
 	});
+	const memoryExtension = createMemoryExtension(memoryStore, () => taskService?.recentUserStatements() ?? []);
+	registry.install(memoryExtension);
 	registry.install(executionProgress.extension);
 	const clarificationExtension = createClarificationExtension({
 		store: clarificationStore,
@@ -473,6 +480,8 @@ export async function openDurableTaskService(
 			clarificationExtension,
 			securityPolicyExtension,
 			promptInjectionExtension,
+			memoryStore,
+			memoryExtension,
 			sessionIndex,
 			deletedProactiveTaskIds,
 			deletedProactiveTasks,
@@ -519,6 +528,8 @@ export class DurableTaskService {
 	private readonly clarificationExtension: ReturnType<typeof createClarificationExtension>;
 	private readonly securityPolicyExtension: ReturnType<typeof createSecurityPolicyExtension>;
 	private readonly promptInjectionExtension: ReturnType<typeof createPromptInjectionExtension>;
+	private readonly memoryStore: Awaited<ReturnType<typeof openMemoryStore>>;
+	private readonly memoryExtension: ReturnType<typeof createMemoryExtension>;
 	private readonly generatedCloudFileExtension: ReturnType<typeof createGeneratedCloudFileExtension> | undefined;
 	private capabilityExtension: ReturnType<typeof createCapabilityExtension>;
 	private capabilityPackages: InstalledCapabilityPackage[];
@@ -572,6 +583,8 @@ export class DurableTaskService {
 		clarificationExtension: ReturnType<typeof createClarificationExtension>,
 		securityPolicyExtension: ReturnType<typeof createSecurityPolicyExtension>,
 		promptInjectionExtension: ReturnType<typeof createPromptInjectionExtension>,
+		memoryStore: Awaited<ReturnType<typeof openMemoryStore>>,
+		memoryExtension: ReturnType<typeof createMemoryExtension>,
 		sessionIndex: PersonalAgentSessionIndex,
 		deletedProactiveTaskIds: Set<string>,
 		deletedProactiveTasks: Map<string, DeletionRecord>,
@@ -591,6 +604,8 @@ export class DurableTaskService {
 		this.clarificationExtension = clarificationExtension;
 		this.securityPolicyExtension = securityPolicyExtension;
 		this.promptInjectionExtension = promptInjectionExtension;
+		this.memoryStore = memoryStore;
+		this.memoryExtension = memoryExtension;
 		this.now = options.now ?? Date.now;
 		this.schedulerIntervalMs = options.schedulerIntervalMs ?? 1_000;
 		this.proactiveTimeoutMs = { chat: options.proactiveTimeoutMs?.chat ?? 120_000, research: options.proactiveTimeoutMs?.research ?? 300_000 };
@@ -767,6 +782,7 @@ export class DurableTaskService {
 					this.promptInjectionExtension,
 					...this.capabilityAdapterExtensions(),
 					this.capabilityExtension,
+					this.memoryExtension,
 				],
 				instructions: instructionsFor(false, this.hasCapabilityAdapterTool("public_web_search")),
 			},
@@ -837,6 +853,7 @@ export class DurableTaskService {
 					this.promptInjectionExtension,
 					...this.capabilityAdapterExtensions(),
 					this.capabilityExtension,
+					this.memoryExtension,
 				],
 				instructions: instructionsFor(false, this.hasCapabilityAdapterTool("public_web_search")),
 			},
@@ -1159,6 +1176,7 @@ export class DurableTaskService {
 					this.promptInjectionExtension,
 					...this.capabilityAdapterExtensions(),
 					this.capabilityExtension,
+					this.memoryExtension,
 				],
 				instructions: instructionsFor(false, this.hasCapabilityAdapterTool("public_web_search")),
 			},
@@ -1265,6 +1283,7 @@ export class DurableTaskService {
 					this.promptInjectionExtension,
 					...this.capabilityAdapterExtensions(),
 					this.capabilityExtension,
+					this.memoryExtension,
 				],
 				instructions: instructionsFor(generateTitle, this.hasCapabilityAdapterTool("public_web_search")),
 			},
@@ -2066,9 +2085,58 @@ export class DurableTaskService {
 		return {
 			format: "pi-personal-agent-export-v1",
 			exportedAt: new Date(this.now()).toISOString(),
-			files: archives.map((archive) => archive.file),
+			files: [...archives.map((archive) => archive.file), ...await this.exportMemoryFiles()],
 			manifest: archives.map((archive) => archive.manifestEntry),
 		};
+	}
+
+	/** Returns recent direct task requests for memory inference and source-quote verification. */
+	recentUserStatements(): readonly string[] {
+		const statements: string[] = [];
+		for (const conversation of this.sessionIndex.list()) {
+			const path = this.sessionIndex.sessionPath(conversation.conversationId);
+			if (!path) continue;
+			const archive = openPersonalAgentSessionArchiveAtPath(path, process.cwd(), this.sessionArchiveDir);
+			if (!archive) continue;
+			const events = archive.events();
+			for (let index = events.length - 1; index >= 0 && statements.length < MEMORY_STATEMENT_HISTORY_LIMIT; index--) {
+				const event = events[index]!;
+				if (event.type === "submission.accepted") statements.push(event.request);
+			}
+			if (statements.length >= MEMORY_STATEMENT_HISTORY_LIMIT) break;
+		}
+		return statements.reverse();
+	}
+
+	/** Lists confirmed user-owned memories. */
+	listMemories() { return this.memoryStore.list(); }
+
+	/** Lists proposals in confirmation order. */
+	pendingMemoryProposals() { return this.memoryStore.pending(); }
+
+	/** Saves one pending proposal and its clarification. */
+	confirmMemoryProposal(id: string, clarification: string) { return this.memoryStore.confirm(id, clarification); }
+
+	/** Rejects a pending proposal without changing confirmed memories. */
+	rejectMemoryProposal(id: string) { return this.memoryStore.reject(id); }
+
+	/** Applies a direct user edit immediately. */
+	editMemory(id: string, content: string) { return this.memoryStore.edit(id, content); }
+
+	/** Creates a user-authored memory. */
+	createMemory(input: { readonly category: string; readonly content: string; readonly createdAt?: string }) { return this.memoryStore.create(input); }
+
+	/** Updates a memory and its Markdown source. */
+	updateMemory(id: string, input: { readonly category?: string; readonly content?: string; readonly createdAt?: string; readonly markdown?: string }) { return this.memoryStore.update(id, input); }
+
+	/** Applies a direct user deletion immediately. */
+	deleteMemory(id: string) { return this.memoryStore.delete(id); }
+
+	/** Clears all confirmed user memories. */
+	clearMemories() { return this.memoryStore.clear(); }
+
+	private async exportMemoryFiles(): Promise<readonly { readonly path: string; readonly content: string }[]> {
+		return (await this.memoryStore.exportFiles()).map((file) => ({ path: `memory/${file.path}`, content: file.content }));
 	}
 
 	/** Returns one task by its stable browser request id. */

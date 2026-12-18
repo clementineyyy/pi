@@ -31,6 +31,8 @@ Set these values in the service's runtime secret/configuration mechanism before 
 - `AGENT_HOST`: bind address. Use `0.0.0.0` inside Compose; local runs default to `127.0.0.1`.
 - `AGENT_SESSION_ARCHIVE_DIR`: directory for per-conversation coding-agent JSONL archives and the rebuildable SQLite
   index. The Compose deployment sets `/var/lib/personal-agent/sessions`.
+- `AGENT_MEMORY_DIR`: directory for user-owned Markdown memory files and confirmation queue. It defaults to
+  `.personal-agent-data/memory`; the Compose deployment sets `/var/lib/personal-agent/memory`.
 - `AGENT_SESSION_BACKUP_DIR`: destination for timestamped session backups. It defaults to a `backups` directory beside
   the session archive directory.
 
@@ -147,7 +149,7 @@ configuration. It uses those real services and does not replace the model or sea
 The Compose deployment runs a network-isolated `session-backup` service. It writes an initial snapshot after the agent
 starts, then repeats every 24 hours. It keeps the most recent 30 days under `/srv/personal-agent/backups`. Each snapshot
 contains per-session JSONL files, a manifest with file sizes and SHA-256 hashes, and the cumulative proactive-task
-deletion ledger. The disposable SQLite index is never included. A cumulative ledger copy stays at the backup root so an
+deletion ledger, confirmed Markdown memories, category indexes, and pending proposals. The disposable SQLite index is never included. A cumulative ledger copy stays at the backup root so an
 older snapshot can be restored without bringing back a task deleted after that snapshot.
 
 To restore a snapshot, stop the service and backup loop, run the one-shot restore command with the selected snapshot
@@ -161,7 +163,7 @@ docker compose --env-file .env run --rm --no-deps --entrypoint node personal-age
 docker compose --env-file .env up -d personal-agent session-backup
 ```
 
-Restore replaces session JSONL files, unions the backup's deletion records with the current session and backup-root
+Restore replaces session JSONL and memory files with the snapshot, unions the backup's deletion records with the current session and backup-root
 ledgers, and removes the disposable SQLite index so it is rebuilt from JSONL at startup. These backups share the ECS
 system disk with the service. They cover accidental archive loss and application-level recovery; protecting against
 system-disk loss still requires a separately retained ECS disk snapshot or an off-host backup destination.

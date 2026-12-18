@@ -61,6 +61,7 @@ const views = {
 	proactive: document.querySelector("#proactive-view"),
 	plugins: document.querySelector("#plugins-view"),
 	settings: document.querySelector("#settings-view"),
+	memories: document.querySelector("#memories-view"),
 };
 
 let tasks = [];
@@ -70,7 +71,7 @@ let pendingClarifications = [];
 let editingConnectionKind = "model";
 const initialQuery = new URLSearchParams(location.search);
 const requestedView = initialQuery.get("view");
-let activeView = requestedView === "settings" || requestedView === "plugins" || requestedView === "proactive" ? requestedView : requestedView === "capabilities" ? "plugins" : "chat";
+let activeView = requestedView === "settings" || requestedView === "plugins" || requestedView === "proactive" || requestedView === "memories" ? requestedView : requestedView === "capabilities" ? "plugins" : "chat";
 let selectedConversationId = initialQuery.get("conversation");
 let conversationSelectionInitialized = selectedConversationId !== null;
 const initialProactiveTask = initialQuery.get("proactiveTask");
@@ -106,6 +107,12 @@ let searchServiceReady = false;
 let permissionModeSaveVersion = 0;
 let pendingCapabilityInstallation;
 let capabilityMarkets = [];
+let pendingMemoryProposals = [];
+const memoryProposalCard = document.querySelector("#memory-proposal-card");
+const memoryList = document.querySelector("#memory-list");
+const memoryCategories = document.querySelector("#memory-categories");
+let loadedMemories = [];
+let selectedMemoryCategory = "all";
 
 const sidebarWidthStorageKey = "pi.personal-agent.sidebar-width";
 const sidebarWidthMinimum = 210;
@@ -2514,7 +2521,7 @@ window.addEventListener("popstate", () => {
 	const query = new URLSearchParams(location.search);
 	conversationSelectionInitialized = true;
 	const nextView = query.get("view");
-	activeView = nextView === "settings" || nextView === "plugins" || nextView === "proactive" ? nextView : nextView === "capabilities" ? "plugins" : "chat";
+	activeView = nextView === "settings" || nextView === "plugins" || nextView === "proactive" || nextView === "memories" ? nextView : nextView === "capabilities" ? "plugins" : "chat";
 	selectedConversationId = query.get("conversation");
 	const task = query.get("proactiveTask");
 	proactiveScreen = task === "create" ? "create" : task === "history" ? "history" : task ? "detail" : "home";
@@ -2524,6 +2531,7 @@ window.addEventListener("popstate", () => {
 	if (nextView === "capabilities") updateUrlState("replace");
 	if (activeView === "settings" || activeView === "plugins") void loadConfiguration();
 	if (activeView === "plugins") void loadCapabilityPackages();
+	if (activeView === "memories") void loadMemories();
 	if (selectedConversationId) {
 		renderConversation();
 		renderHistory();
@@ -2593,3 +2601,145 @@ if (pendingSubmission !== undefined) {
 if (pendingProactiveSubmission !== undefined) void sendProactiveSubmission();
 void loadConfiguration();
 if (activeView === "plugins") void loadCapabilityPackages();
+
+async function loadMemoryProposals() {
+	try {
+		const response = await fetch("/api/memory-proposals", { headers: { Accept: "application/json" } });
+		if (!response.ok) return;
+		pendingMemoryProposals = await response.json();
+		const proposal = pendingMemoryProposals[0];
+		memoryProposalCard.hidden = !proposal;
+		if (!proposal) return;
+		const content = typeof proposal.content === "string" ? proposal.content.trim() : "";
+		const isChange = Boolean(proposal.existingContent);
+		document.querySelector("#memory-proposal-title").textContent = isChange ? "拟议的记忆变更" : `准备记录到「${proposal.category}」`;
+		document.querySelector("#memory-proposal-content").textContent = content || "没有生成可确认的记忆内容，暂时无法保存。";
+		document.querySelector("#memory-proposal-source").textContent = proposal.existingContent
+			? `现有记忆：${proposal.existingContent} · 建议来源：${proposal.source}`
+			: `原话依据：${proposal.source}`;
+		memoryProposalCard.dataset.proposalId = proposal.id;
+		document.querySelector("#save-memory-proposal").disabled = !content;
+		document.querySelector("#memory-proposal-clarification-label").hidden = isChange;
+		document.querySelector("#memory-proposal-clarification").hidden = isChange;
+	} catch {}
+}
+
+async function decideMemoryProposal(decision) {
+	const id = memoryProposalCard.dataset.proposalId;
+	if (!id) return;
+	const clarification = document.querySelector("#memory-proposal-clarification").value;
+	const response = await fetch(`/api/memory-proposals/${encodeURIComponent(id)}`, {
+		method: "POST", headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ decision, clarification }),
+	});
+	if (!response.ok) return;
+	document.querySelector("#memory-proposal-clarification").value = "";
+	await loadMemoryProposals();
+	await loadMemories();
+}
+
+async function loadMemories() {
+	const response = await fetch("/api/memories", { headers: { Accept: "application/json" } });
+	if (!response.ok) return;
+const memories = await response.json();
+	loadedMemories = memories;
+	memoryList.replaceChildren();
+	memoryCategories.replaceChildren();
+	const categoryNames = [...new Set(memories.map((memory) => memory.category))].sort();
+	for (const [label, category] of [["全部", "all"], ...categoryNames.map((category) => [category, category])]) {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.textContent = label;
+		button.classList.toggle("is-active", selectedMemoryCategory === category);
+		button.addEventListener("click", () => { selectedMemoryCategory = category; renderMemoryTimeline(); });
+		memoryCategories.append(button);
+	}
+	if (memories.length === 0) {
+		const empty = document.createElement("p");
+		empty.textContent = "还没有长期记忆。需要记录时，可以在对话中确认建议，也可以手动添加。";
+		memoryList.append(empty);
+		return;
+	}
+	renderMemoryTimeline();
+}
+
+function renderMemoryTimeline() {
+	memoryList.replaceChildren();
+	const memories = loadedMemories.filter((memory) => selectedMemoryCategory === "all" || memory.category === selectedMemoryCategory).sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+	if (memories.length === 0) {
+		const empty = document.createElement("p");
+		empty.textContent = "这个分类下还没有记忆。";
+		memoryList.append(empty);
+		return;
+	}
+	let lastDay = "";
+	for (const memory of memories) {
+		const day = memory.createdAt.slice(0, 10);
+		if (day !== lastDay) { const heading = document.createElement("h2"); heading.className = "memory-day-heading"; heading.textContent = day; memoryList.append(heading); lastDay = day; }
+		const entry = document.createElement("article");
+		entry.className = "memory-entry";
+		const heading = document.createElement("h3");
+		heading.textContent = memory.id;
+		const category = document.createElement("p");
+		category.className = "memory-category";
+		category.textContent = memory.category;
+		const content = document.createElement("textarea");
+		content.rows = 3;
+		content.maxLength = 4000;
+		content.value = memory.content;
+		const actions = document.createElement("div");
+		actions.className = "memory-entry-actions";
+		for (const [label, action] of [["删除", "delete"], ["保存修改", "save"]]) {
+			const button = document.createElement("button");
+			button.type = "button";
+			button.textContent = label;
+			button.dataset.memoryAction = action;
+			button.dataset.memoryId = memory.id;
+			actions.append(button);
+		}
+		const categoryInput = document.createElement("input"); categoryInput.value = memory.category; categoryInput.maxLength = 72; categoryInput.setAttribute("aria-label", "分类");
+		const dateInput = document.createElement("input"); dateInput.type = "date"; dateInput.value = day; dateInput.setAttribute("aria-label", "写入日期");
+		const markdown = document.createElement("textarea"); markdown.rows = 6; markdown.value = memory.markdown; markdown.className = "memory-markdown-editor"; markdown.setAttribute("aria-label", "Markdown 源文件");
+		const sourceDetails = document.createElement("details"); sourceDetails.className = "memory-source-details"; const sourceSummary = document.createElement("summary"); sourceSummary.textContent = `编辑 Markdown · ${memory.path}`; sourceDetails.append(sourceSummary, markdown);
+		entry.append(heading, category, categoryInput, dateInput, content, sourceDetails, actions);
+		memoryList.append(entry);
+	}
+}
+
+async function editMemory(id, input) {
+	const response = await fetch(`/api/memories/${encodeURIComponent(id)}`, {
+		method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+	});
+	if (response.ok) await loadMemories();
+}
+
+async function deleteMemory(id) {
+	const response = await fetch(`/api/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
+	if (response.ok) await loadMemories();
+}
+
+document.querySelector("#save-memory-proposal").addEventListener("click", () => void decideMemoryProposal("save"));
+document.querySelector("#reject-memory-proposal").addEventListener("click", () => void decideMemoryProposal("reject"));
+memoryList.addEventListener("click", (event) => {
+	const button = event.target.closest("button[data-memory-action]");
+	if (!button) return;
+	const entry = button.closest(".memory-entry");
+	const id = button.dataset.memoryId;
+	if (button.dataset.memoryAction === "delete" && window.confirm("删除这条长期记忆？此操作不可撤销。")) void deleteMemory(id);
+	if (button.dataset.memoryAction === "save") {
+		const markdown = entry.querySelector(".memory-markdown-editor");
+		const input = entry.querySelector("input[type='date']");
+		const body = entry.querySelector("textarea:not(.memory-markdown-editor)");
+		void editMemory(id, { category: entry.querySelector("input[aria-label='分类']").value, createdAt: `${input.value}T12:00:00.000Z`, ...(entry.querySelector(".memory-source-details").open ? { markdown: markdown.value } : { content: body.value }) });
+	}
+});
+for (const button of document.querySelectorAll('[data-view="memories"]')) button.addEventListener("click", () => void loadMemories());
+document.querySelector("#new-memory").addEventListener("click", () => { const form = document.querySelector("#new-memory-form"); form.hidden = false; form.elements.createdAt.value = new Date().toISOString().slice(0, 10); form.elements.category.focus(); });
+document.querySelector("#cancel-new-memory").addEventListener("click", () => { document.querySelector("#new-memory-form").hidden = true; });
+document.querySelector("#new-memory-form").addEventListener("submit", async (event) => {
+	event.preventDefault(); const form = event.currentTarget;
+	const response = await fetch("/api/memories", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ category: form.elements.category.value, content: form.elements.content.value, createdAt: `${form.elements.createdAt.value}T12:00:00.000Z` }) });
+	if (response.ok) { form.reset(); form.hidden = true; await loadMemories(); }
+});
+void loadMemoryProposals();
+if (activeView === "memories") void loadMemories();
