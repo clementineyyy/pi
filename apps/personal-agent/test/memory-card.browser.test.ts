@@ -90,6 +90,7 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#memory-categories button.is-active').length"), 1);
 	await browser.click("#new-memory");
 	assert.equal(await browser.evaluate<boolean>(`document.querySelector("#memory-create-dialog").matches(":modal")`), true);
+	assert.equal(await browser.evaluate<boolean>(`document.querySelector("#cancel-new-memory") === null`), true);
 	assert.equal(await browser.evaluate<boolean>(`getComputedStyle(document.querySelector("#new-memory-form")).borderTopStyle === "none"`), true);
 	const dialogAlignment = await browser.evaluate<boolean>(`(() => { const dialog = document.querySelector("#memory-create-dialog").getBoundingClientRect(); const form = document.querySelector("#new-memory-form").getBoundingClientRect(); return Math.abs((form.left + form.right) / 2 - (dialog.left + dialog.right) / 2) < 10; })()`);
 	assert.equal(dialogAlignment, true);

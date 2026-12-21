@@ -3025,7 +3025,6 @@ memoryList.addEventListener("click", (event) => {
 });
 for (const button of document.querySelectorAll('[data-view="memories"]')) button.addEventListener("click", () => void loadMemories());
 document.querySelector("#new-memory").addEventListener("click", () => { const form = document.querySelector("#new-memory-form"); form.elements.createdAt.value = new Date().toISOString().slice(0, 10); form.elements.category.value = selectedMemoryCategory !== "all" ? selectedMemoryCategory : "preferences"; memoryCreateDialog.showModal(); form.elements.category.focus(); });
-document.querySelector("#cancel-new-memory").addEventListener("click", () => memoryCreateDialog.close());
 document.querySelector("#dismiss-new-memory").addEventListener("click", () => memoryCreateDialog.close());
 memoryCreateDialog.addEventListener("click", (event) => { if (event.target === memoryCreateDialog) memoryCreateDialog.close(); });
 document.querySelector("#new-memory-form").addEventListener("submit", async (event) => {
