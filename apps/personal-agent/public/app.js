@@ -16,6 +16,7 @@ const cancelConversationTitleButton = document.querySelector("#cancel-conversati
 const charCount = document.querySelector("#char-count");
 const connectionStatus = document.querySelector("#connection-status");
 const proactiveForm = document.querySelector("#proactive-task-form");
+const proactiveCreateDialog = document.querySelector("#proactive-create-dialog");
 const proactiveRequestInput = document.querySelector("#proactive-request");
 const proactiveRunAtInput = document.querySelector("#proactive-run-at");
 const proactiveScheduleKind = document.querySelector("#proactive-schedule-kind");
@@ -350,6 +351,8 @@ function renderProactiveTasks() {
 	pageScroll.hidden = proactiveScreen === "detail";
 	pageContent.classList.toggle("is-history", proactiveScreen === "history");
 	createScreen.hidden = proactiveScreen !== "create";
+	if (proactiveScreen === "create" && !proactiveCreateDialog.open) proactiveCreateDialog.showModal();
+	if (proactiveScreen !== "create" && proactiveCreateDialog.open) proactiveCreateDialog.close();
 	historyScreen.hidden = proactiveScreen !== "history";
 	document.querySelector("#proactive-active-tab").classList.toggle("is-active", proactiveScreen === "home");
 	document.querySelector("#proactive-active-tab").setAttribute("aria-selected", String(proactiveScreen === "home"));
@@ -2559,6 +2562,8 @@ proactiveForm.addEventListener("submit", (event) => {
 document.querySelector("#proactive-active-tab").addEventListener("click", () => navigateProactive("home"));
 document.querySelector("#proactive-history-tab").addEventListener("click", () => navigateProactive("history"));
 document.querySelector("#proactive-open-create").addEventListener("click", () => navigateProactive("create"));
+proactiveCreateDialog.addEventListener("click", (event) => { if (event.target === proactiveCreateDialog) proactiveCreateDialog.close(); });
+proactiveCreateDialog.addEventListener("close", () => { if (proactiveScreen === "create") navigateProactive("home"); });
 proactiveEditScheduleKind.addEventListener("change", setProactiveEditCadenceVisibility);
 document.querySelector("#proactive-task-editor-close").addEventListener("click", () => proactiveTaskEditor.close());
 document.querySelector("#proactive-task-editor-cancel").addEventListener("click", () => proactiveTaskEditor.close());

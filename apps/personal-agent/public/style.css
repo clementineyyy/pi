@@ -199,6 +199,14 @@ a { color: inherit; }
 .proactive-subview-header h1 { margin: 0; color: #2b2c30; font-size: 26px; font-weight: 600; letter-spacing: -.5px; line-height: 1.35; overflow-wrap: anywhere; }
 .proactive-subview-header > p:last-child { margin: 8px 0 0; color: #73757b; font-size: 13px; line-height: 1.65; }
 .proactive-create-form { gap: 13px; padding: 21px; border: 1px solid var(--border); border-radius: 14px; background: #fff; }
+.proactive-create-dialog { width: min(760px, calc(100vw - 32px)); max-height: min(88vh, 760px); overflow: auto; padding: 22px; border: 1px solid var(--border); border-radius: 14px; background: #fff; color: #303136; box-shadow: 0 20px 70px rgb(20 20 30 / 22%); }
+.proactive-create-dialog::backdrop { background: rgb(25 25 35 / 35%); }
+.proactive-create-dialog .proactive-subview { width: 100%; margin: 0; padding: 0; }
+.proactive-create-dialog .proactive-subview-header { margin: 0 0 18px; }
+.proactive-create-dialog .proactive-subview-header h1 { font-size: 17px; letter-spacing: 0; }
+.proactive-create-dialog .proactive-subview-header > p:last-child { font-size: 12px; }
+.proactive-create-dialog .proactive-create-form { padding: 0; border: 0; border-radius: 0; background: transparent; }
+.proactive-create-dialog .proactive-form-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .proactive-form { display: grid; gap: 7px; }
 .proactive-form > label, .proactive-field label { color: #55565c; font-size: 12px; font-weight: 500; }
 .proactive-form textarea, .proactive-field input, .proactive-field select { width: 100%; min-height: 44px; padding: 9px 11px; border: 1px solid #e3e3e7; border-radius: 8px; background: #fff; color: #303136; font: inherit; font-size: 13px; }
@@ -548,7 +556,8 @@ a { color: inherit; }
 	.proactive-home-screen { min-height: 65dvh; }
 	.proactive-subview { padding-top: 18px; }
 	.proactive-task-submenu-panel { top: calc(100% + 4px); right: 0; width: min(260px, calc(100vw - 40px)); }
-	.proactive-create-form { gap: 12px; padding: 15px; }
+	.proactive-create-dialog { padding: 16px; }
+	.proactive-create-form { gap: 12px; }
 	.composer-dock { padding: 8px 10px max(10px, env(safe-area-inset-bottom)); }
 	.composer { padding: 9px 9px 6px 13px; border-radius: 16px; }
 	.composer textarea { min-height: 42px; font-size: 16px; }

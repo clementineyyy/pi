@@ -99,6 +99,11 @@ test(
 		})()`);
 		await browser.click("#proactive-open-create");
 		await browser.waitFor(`new URL(location.href).searchParams.get("proactiveTask") === "create"`);
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-create-dialog").open`), true, "task creation should open in a modal dialog");
+		await browser.evaluate(`document.querySelector("#proactive-create-dialog").dispatchEvent(new MouseEvent("click", { bubbles: true }))`);
+		await browser.waitFor(`new URL(location.href).searchParams.has("proactiveTask") === false`);
+		await browser.click("#proactive-open-create");
+		await browser.waitFor(`new URL(location.href).searchParams.get("proactiveTask") === "create"`);
 		await browser.evaluate(`(() => {
 			const request = document.querySelector("#proactive-request");
 			request.value = ${JSON.stringify(request)};
