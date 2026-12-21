@@ -202,9 +202,8 @@ a { color: inherit; }
 .proactive-create-dialog { width: min(760px, calc(100vw - 32px)); max-height: min(88vh, 760px); overflow: auto; padding: 22px; border: 1px solid var(--border); border-radius: 14px; background: #fff; color: #303136; box-shadow: 0 20px 70px rgb(20 20 30 / 22%); }
 .proactive-create-dialog::backdrop { background: rgb(25 25 35 / 35%); }
 .proactive-create-dialog .proactive-subview { width: 100%; margin: 0; padding: 0; }
-.proactive-create-dialog .proactive-subview-header { margin: 0 0 18px; }
+.proactive-create-dialog .proactive-subview-header { margin: 0 0 20px; }
 .proactive-create-dialog .proactive-subview-header h1 { font-size: 17px; letter-spacing: 0; }
-.proactive-create-dialog .proactive-subview-header > p:last-child { font-size: 12px; }
 .proactive-create-dialog .proactive-create-form { padding: 0; border: 0; border-radius: 0; background: transparent; }
 .proactive-create-dialog .proactive-form-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .proactive-form { display: grid; gap: 7px; }
@@ -215,6 +214,7 @@ a { color: inherit; }
 .proactive-form-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px; }
 .proactive-cadence-row { display: grid; grid-template-columns: minmax(120px, 180px) minmax(140px, 220px); gap: 12px; }
 .proactive-quiet-period { max-width: 320px; }
+.proactive-create-form .proactive-quiet-period { max-width: 350px; }
 .proactive-cadence-row[hidden], .proactive-cadence-help[hidden] { display: none; }
 .proactive-cadence-help { margin: 0; color: #73757b; font-size: 11px; line-height: 1.6; }
 .proactive-field { display: grid; gap: 7px; min-width: 0; }

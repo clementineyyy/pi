@@ -100,6 +100,8 @@ test(
 		await browser.click("#proactive-open-create");
 		await browser.waitFor(`new URL(location.href).searchParams.get("proactiveTask") === "create"`);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-create-dialog").open`), true, "task creation should open in a modal dialog");
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#proactive-home-screen").hidden === false`), true, "the task page should remain visible behind the modal");
+		assert.equal(await browser.evaluate<string>(`document.querySelector("#proactive-submit").textContent.trim()`), "添加");
 		await browser.evaluate(`document.querySelector("#proactive-create-dialog").dispatchEvent(new MouseEvent("click", { bubbles: true }))`);
 		await browser.waitFor(`new URL(location.href).searchParams.has("proactiveTask") === false`);
 		await browser.click("#proactive-open-create");

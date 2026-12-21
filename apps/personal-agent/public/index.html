@@ -108,7 +108,7 @@
 							</div>
 							<dialog id="proactive-create-dialog" class="proactive-create-dialog" aria-labelledby="proactive-create-title">
 								<section id="proactive-create-screen" class="proactive-subview" aria-labelledby="proactive-create-title" hidden>
-									<header class="proactive-subview-header"><p class="eyebrow">SCHEDULE</p><h1 id="proactive-create-title">添加定时任务</h1><p>安排定时任务，或创建持续监控任务。云端会持久保存任务状态。</p></header>
+										<header class="proactive-subview-header"><h1 id="proactive-create-title">添加定时任务</h1></header>
 									<form id="proactive-task-form" class="proactive-form proactive-create-form">
 										<label for="proactive-request">任务内容</label>
 										<textarea id="proactive-request" name="request" rows="3" maxlength="4000" placeholder="例如：明早整理 AI 行业新闻" required></textarea>
@@ -123,7 +123,7 @@
 										</div>
 										<p class="proactive-cadence-help" id="proactive-cadence-help" aria-live="polite" hidden>重复任务按本地时间执行；月份或年份日期超出目标月时按月末执行。夏令时跳过的时间取当天第一个有效时刻，重复的时间取较早一次。</p>
 										<p id="proactive-form-message" class="proactive-form-message" role="status" aria-live="polite"></p>
-										<div class="proactive-create-actions"><button class="back-to-chat" type="button" data-proactive-screen="home">取消</button><button class="proactive-submit" id="proactive-submit" type="submit">安排任务</button></div>
+										<div class="proactive-create-actions"><button class="back-to-chat" type="button" data-proactive-screen="home">取消</button><button class="proactive-submit" id="proactive-submit" type="submit">添加</button></div>
 									</form>
 								</section>
 							</dialog>

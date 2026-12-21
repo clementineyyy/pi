@@ -347,7 +347,7 @@ function renderProactiveTasks() {
 	const createScreen = document.querySelector("#proactive-create-screen");
 	const historyScreen = document.querySelector("#proactive-history-screen");
 	const detailScreen = document.querySelector("#proactive-detail-screen");
-	home.hidden = proactiveScreen === "create" || proactiveScreen === "detail";
+	home.hidden = proactiveScreen === "detail";
 	pageScroll.hidden = proactiveScreen === "detail";
 	pageContent.classList.toggle("is-history", proactiveScreen === "history");
 	createScreen.hidden = proactiveScreen !== "create";
