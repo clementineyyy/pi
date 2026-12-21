@@ -395,6 +395,7 @@ a { color: inherit; }
 .capability-import-panel > p { margin: 0 0 3px; color: #73757b; font-size: 12px; line-height: 1.6; }
 .capability-upload-field { color: #55565c; font-size: 12px; font-weight: 500; }
 .capability-import-panel input, .capability-import-panel select { width: 100%; min-height: 44px; padding: 9px 11px; border: 1px solid #e3e3e7; border-radius: 8px; background: #fff; color: #303136; font: inherit; font-size: 12px; }
+#capability-market-select:focus, #capability-github-url:focus { border-color: #eeb5d0; outline: 2px solid rgb(217 79 154 / 12%); }
 .capability-import-panel input[type="file"] { padding: 7px; }
 .capability-import-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .capability-import-footer [hidden] { display: none; }
