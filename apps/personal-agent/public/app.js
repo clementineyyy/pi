@@ -2654,10 +2654,6 @@ document.querySelector("#open-settings").addEventListener("click", () => {
 	showView("settings");
 	void loadConfiguration();
 });
-document.querySelector("#proactive-open-settings").addEventListener("click", () => {
-	showView("settings");
-	void loadConfiguration();
-});
 document.querySelector("#edit-model-settings").addEventListener("click", () => void openConnectionSettingsDialog("model"));
 document.querySelector("#edit-permission-model-settings").addEventListener("click", () => void openConnectionSettingsDialog("classifier"));
 document.querySelector("#edit-search-settings").addEventListener("click", () => void openConnectionSettingsDialog("search"));
