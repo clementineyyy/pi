@@ -84,6 +84,8 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 	await browser.click('[data-view="memories"]');
 	const navigationLabelPositions = await browser.evaluate<number[]>(`[...document.querySelectorAll(".sidebar-nav [data-view] > span:first-of-type")].map((label) => label.getBoundingClientRect().left)`);
 	assert.ok(Math.max(...navigationLabelPositions) - Math.min(...navigationLabelPositions) < 1, JSON.stringify(navigationLabelPositions));
+	const memoryCategoryAlignment = await browser.evaluate<boolean>(`(() => { const category = document.querySelector("#memory-categories").getBoundingClientRect(); const heading = document.querySelector("#memories-view .secondary-header .eyebrow").getBoundingClientRect(); return Math.abs(category.left - heading.left) < 1; })()`);
+	assert.equal(memoryCategoryAlignment, true);
 	assert.equal(await browser.evaluate<number>(`document.querySelectorAll("#memories-view > header .back-to-chat").length`), 0);
 	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-categories')?.textContent ?? ''"), "全部偏好个人信息工作规则");
 	await browser.click("#memory-categories button:nth-of-type(2)");

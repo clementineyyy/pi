@@ -635,7 +635,7 @@ a { color: inherit; }
 .memory-entry h3 { margin: 0 0 8px; font-size: 13px; }
 .memory-entry .memory-category { color: var(--muted, #667085); font-size: 11px; }
 .memory-entry-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
-.memory-browser { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; max-width: 1120px; margin: 28px auto; padding: 0 32px 48px; }
+.memory-browser { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; max-width: 1120px; margin: 28px auto; padding: 0 0 48px; }
 .memories-view { width: min(100% - 56px, 1100px); }
 .memory-categories { display: flex; flex-direction: column; gap: 6px; align-self: start; position: sticky; top: 24px; }
 .memory-categories button { padding: 10px 12px; border: 0; border-radius: 9px; color: var(--muted, #667085); background: transparent; text-align: left; cursor: pointer; }
@@ -654,7 +654,7 @@ a { color: inherit; }
 .memory-create-form label { display: grid; gap: 6px; color: var(--muted, #667085); font-size: 12px; }
 .memory-create-form input, .memory-create-form select, .memory-create-form textarea { padding: 10px; border: 1px solid var(--border, #d7dce2); border-radius: 8px; background: #fff; font: inherit; }
 .memory-create-form input:focus, .memory-create-form select:focus, .memory-create-form textarea:focus { border-color: var(--control-focus-border); outline: 2px solid var(--control-focus-ring); }
-@media (max-width: 720px) { .memory-browser { grid-template-columns: 1fr; gap: 12px; padding: 0 20px 32px; } .memory-categories { position: static; flex-direction: row; overflow-x: auto; } .memory-categories button { white-space: nowrap; } }
+@media (max-width: 720px) { .memory-browser { grid-template-columns: 1fr; gap: 12px; padding: 0 0 32px; } .memory-categories { position: static; flex-direction: row; overflow-x: auto; } .memory-categories button { white-space: nowrap; } }
 @media (max-width: 900px) {
 	.proactive-schedule-layout { grid-template-columns: minmax(0, 1fr); }
 	.proactive-summary { position: static; }
