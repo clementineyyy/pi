@@ -114,6 +114,13 @@ test(
 		await browser.waitFor(`document.querySelector("#capability-import-dialog")?.open === true`);
 		await browser.click("#capability-import-market-tab");
 		await browser.waitFor(`document.querySelector("#capability-import-message")?.textContent !== "正在读取能力包市场…"`);
+		await browser.focus("#capability-import-market-tab");
+		await browser.pressTab();
+		assert.equal(await browser.evaluate<boolean>(`document.activeElement === document.querySelector("#capability-market-select")`), true);
+		assert.equal(await browser.evaluate<string>(`getComputedStyle(document.querySelector("#capability-market-select")).borderColor`), "rgb(238, 181, 208)");
+		await browser.pressTab();
+		assert.equal(await browser.evaluate<boolean>(`document.activeElement === document.querySelector("#capability-github-url")`), true);
+		assert.equal(await browser.evaluate<string>(`getComputedStyle(document.querySelector("#capability-github-url")).borderColor`), "rgb(238, 181, 208)");
 		assert.equal(await browser.evaluate<boolean>(`(() => { const message = document.querySelector("#capability-import-message").getBoundingClientRect(); const actions = document.querySelector(".capability-import-footer").getBoundingClientRect(); return message.bottom <= actions.top; })()`), true);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#preflight-capability-upload").hidden === false`), true);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector("#preflight-capability-upload").textContent.trim() === "安装" && document.querySelector("#preflight-capability-upload").disabled`), true);

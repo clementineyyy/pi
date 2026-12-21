@@ -128,6 +128,25 @@ export class ChromiumPage {
 		return this.evaluate(`document.querySelector(${encodedSelector})?.click()`).then(() => undefined);
 	}
 
+	/** Focuses the page and first matching element before keyboard-driven focus checks. */
+	async focus(selector: string): Promise<void> {
+		await this.bringToFront();
+		const encodedSelector = JSON.stringify(selector);
+		await this.evaluate(`document.querySelector(${encodedSelector})?.focus()`);
+	}
+
+	/** Brings the browser page to the foreground for native focus behavior. */
+	bringToFront(): Promise<void> {
+		return this.call("Page.bringToFront").then(() => undefined);
+	}
+
+	/** Sends a real Tab key through Chrome so focus styles follow browser keyboard behavior. */
+	async pressTab(): Promise<void> {
+		await this.bringToFront();
+		await this.call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+		await this.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+	}
+
 	/** Waits until a browser expression evaluates to a truthy value. */
 	waitFor(expression: string, timeoutMs = 5_000): Promise<void> {
 		return waitFor(async () => (await this.evaluate<boolean>(`Boolean(${expression})`)) ? "ready" : undefined, timeoutMs, expression)

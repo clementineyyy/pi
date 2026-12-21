@@ -93,6 +93,14 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 	await browser.click("#new-memory");
 	assert.equal(await browser.evaluate<boolean>(`document.querySelector("#memory-create-dialog").matches(":modal")`), true);
 	assert.equal(await browser.evaluate<boolean>(`document.querySelector("#cancel-new-memory") === null`), true);
+	await browser.focus("#new-memory-form select[name='category']");
+	assert.equal(await browser.evaluate<string>(`getComputedStyle(document.querySelector("#new-memory-form select[name='category']")).borderColor`), "rgb(238, 181, 208)");
+	await browser.focus("#new-memory-form input[name='createdAt']");
+	assert.equal(await browser.evaluate<boolean>(`document.activeElement === document.querySelector("#new-memory-form input[name='createdAt']")`), true);
+	assert.equal(await browser.evaluate<string>(`getComputedStyle(document.querySelector("#new-memory-form input[name='createdAt']")).borderColor`), "rgb(238, 181, 208)");
+	await browser.focus("#new-memory-form textarea[name='content']");
+	assert.equal(await browser.evaluate<boolean>(`document.activeElement === document.querySelector("#new-memory-form textarea[name='content']")`), true);
+	assert.equal(await browser.evaluate<string>(`getComputedStyle(document.querySelector("#new-memory-form textarea[name='content']")).borderColor`), "rgb(238, 181, 208)");
 	assert.equal(await browser.evaluate<boolean>(`getComputedStyle(document.querySelector("#new-memory-form")).borderTopStyle === "none"`), true);
 	const dialogAlignment = await browser.evaluate<boolean>(`(() => { const dialog = document.querySelector("#memory-create-dialog").getBoundingClientRect(); const form = document.querySelector("#new-memory-form").getBoundingClientRect(); return Math.abs((form.left + form.right) / 2 - (dialog.left + dialog.right) / 2) < 10; })()`);
 	assert.equal(dialogAlignment, true);

@@ -9,6 +9,8 @@
 	--border: #e7e7e9;
 	--accent: #d94f9a;
 	--accent-soft: #fff0f7;
+	--control-focus-border: #eeb5d0;
+	--control-focus-ring: rgb(217 79 154 / 12%);
 	--success: #208164;
 	--danger: #a73d3d;
 	--sidebar-width: 264px;
@@ -186,7 +188,7 @@ a { color: inherit; }
 .conversation-rename-form h2 { margin: 0 0 3px; font-size: 17px; font-weight: 600; }
 .conversation-rename-form label { color: #55565c; font-size: 12px; font-weight: 500; }
 .conversation-rename-form input { width: 100%; min-height: 44px; padding: 9px 11px; border: 1px solid #e3e3e7; border-radius: 8px; background: #fff; color: #303136; font: inherit; font-size: 13px; }
-.conversation-rename-form input:focus { border-color: #eeb5d0; outline: 2px solid rgb(217 79 154 / 12%); }
+.conversation-rename-form input:focus { border-color: var(--control-focus-border); outline: 2px solid var(--control-focus-ring); }
 .conversation-rename-form > p { min-height: 18px; margin: 0; color: var(--danger); font-size: 12px; }
 .conversation-rename-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .settings-card-heading .settings-edit-button { min-height: 36px; flex: 0 0 auto; margin-left: auto; padding: 0 11px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: #55565c; font-size: 11px; cursor: pointer; }
@@ -210,7 +212,7 @@ a { color: inherit; }
 .proactive-form > label, .proactive-field label { color: #55565c; font-size: 12px; font-weight: 500; }
 .proactive-form textarea, .proactive-field input, .proactive-field select { width: 100%; min-height: 44px; padding: 9px 11px; border: 1px solid #e3e3e7; border-radius: 8px; background: #fff; color: #303136; font: inherit; font-size: 13px; }
 .proactive-form textarea { min-height: 88px; resize: vertical; line-height: 1.6; }
-.proactive-form textarea:focus, .proactive-field input:focus, .proactive-field select:focus { border-color: #eeb5d0; outline: 2px solid rgb(217 79 154 / 12%); }
+.proactive-form textarea:focus, .proactive-field input:focus, .proactive-field select:focus { border-color: var(--control-focus-border); outline: 2px solid var(--control-focus-ring); }
 .proactive-form-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px; }
 .proactive-cadence-row { display: grid; grid-template-columns: minmax(120px, 180px) minmax(140px, 220px); gap: 12px; }
 .proactive-quiet-period { max-width: 320px; }
@@ -395,7 +397,7 @@ a { color: inherit; }
 .capability-import-panel > p { margin: 0 0 3px; color: #73757b; font-size: 12px; line-height: 1.6; }
 .capability-upload-field { color: #55565c; font-size: 12px; font-weight: 500; }
 .capability-import-panel input, .capability-import-panel select { width: 100%; min-height: 44px; padding: 9px 11px; border: 1px solid #e3e3e7; border-radius: 8px; background: #fff; color: #303136; font: inherit; font-size: 12px; }
-#capability-market-select:focus, #capability-github-url:focus { border-color: #eeb5d0; outline: 2px solid rgb(217 79 154 / 12%); }
+#capability-market-select:focus, #capability-github-url:focus { border-color: var(--control-focus-border); outline: 2px solid var(--control-focus-ring); }
 .capability-import-panel input[type="file"] { padding: 7px; }
 .capability-import-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .capability-import-footer [hidden] { display: none; }
@@ -523,7 +525,7 @@ a { color: inherit; }
 .proactive-editor-field { display: grid; gap: 7px; color: #55565c; font-size: 12px; font-weight: 500; }
 .proactive-editor-field textarea, .proactive-task-editor input, .proactive-task-editor select { width: 100%; min-height: 44px; padding: 9px 11px; border: 1px solid #e3e3e7; border-radius: 8px; background: #fff; color: #303136; font: inherit; font-size: 13px; }
 .proactive-editor-field textarea { min-height: 106px; resize: vertical; line-height: 1.6; }
-.proactive-task-editor textarea:focus, .proactive-task-editor input:focus, .proactive-task-editor select:focus { border-color: #eeb5d0; outline: 2px solid rgb(217 79 154 / 12%); }
+.proactive-task-editor textarea:focus, .proactive-task-editor input:focus, .proactive-task-editor select:focus { border-color: var(--control-focus-border); outline: 2px solid var(--control-focus-ring); }
 .proactive-editor-hint { margin: 0; color: var(--foreground-muted); font-size: 11px; line-height: 1.5; }
 .proactive-editor-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; }
 .proactive-editor-footer > div { display: flex; gap: 8px; }
@@ -651,7 +653,7 @@ a { color: inherit; }
 .memory-create-form h2 { margin: 0; font-size: 16px; }
 .memory-create-form label { display: grid; gap: 6px; color: var(--muted, #667085); font-size: 12px; }
 .memory-create-form input, .memory-create-form select, .memory-create-form textarea { padding: 10px; border: 1px solid var(--border, #d7dce2); border-radius: 8px; background: #fff; font: inherit; }
-.memory-create-form input:focus, .memory-create-form select:focus, .memory-create-form textarea:focus { border-color: #eeb5d0; outline: 2px solid rgb(217 79 154 / 12%); }
+.memory-create-form input:focus, .memory-create-form select:focus, .memory-create-form textarea:focus { border-color: var(--control-focus-border); outline: 2px solid var(--control-focus-ring); }
 @media (max-width: 720px) { .memory-browser { grid-template-columns: 1fr; gap: 12px; padding: 0 20px 32px; } .memory-categories { position: static; flex-direction: row; overflow-x: auto; } .memory-categories button { white-space: nowrap; } }
 @media (max-width: 900px) {
 	.proactive-schedule-layout { grid-template-columns: minmax(0, 1fr); }
