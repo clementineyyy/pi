@@ -1313,7 +1313,10 @@ function renderTaskTreeItem(task, title, isRunning = task.state === "queued" || 
 		if (task.workerId || task.parentTaskId) openWorkerContext(task.id);
 		else openConversation(task.conversationId);
 	});
-	taskList.append(button);
+	const row = document.createElement("div");
+	row.className = "history-item-row";
+	row.append(button, createConversationMenu({ id: task.conversationId }, taskSummaryTitle(task)));
+	taskList.append(row);
 }
 
 function createConversationMenu(conversation, title) {

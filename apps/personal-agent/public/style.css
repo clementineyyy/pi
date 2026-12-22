@@ -59,7 +59,7 @@ a { color: inherit; }
 .task-tree-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 0 5px 6px; }
 .task-tree-tabs button { min-height: 30px; border: 0; border-radius: 6px; background: transparent; color: var(--foreground-subtle); font-size: 11px; cursor: pointer; }
 .task-tree-tabs button[aria-selected="true"] { background: var(--surface-hover); color: var(--foreground); }
-.history-item.task-tree-item { display: flex; min-height: 36px; align-items: center; padding: 7px 10px; white-space: normal; }
+.history-item.task-tree-item { display: flex; min-height: 36px; align-items: center; padding: 7px 46px 7px 10px; white-space: normal; }
 .task-tree-item-content { display: flex; min-width: 0; align-items: center; gap: 7px; }
 .task-tree-item-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-tree-spinner { width: 12px; height: 12px; flex: 0 0 12px; border: 1.5px solid #e8c3d4; border-top-color: #c23f83; border-radius: 50%; animation: task-tree-spin 850ms linear infinite; }
