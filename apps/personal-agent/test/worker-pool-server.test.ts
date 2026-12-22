@@ -212,6 +212,15 @@ test("the coordinator answers ordinary conversation in a persisted overview", { 
 		await rm(directory, { recursive: true, force: true });
 	});
 	const origin = `http://127.0.0.1:${service.port}`;
+	const firstRun = await fetch(`${origin}/api/coordinator/overview`).then((item) => item.json()) as { readonly onboarding?: unknown; readonly messages: readonly unknown[] };
+	assert.equal(firstRun.onboarding, undefined);
+	assert.deepEqual(firstRun.messages, []);
+	const onboardingResponse = await fetch(`${origin}/api/coordinator/onboarding`, {
+		method: "POST", headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ agentName: "Rena", userName: "Markus", languages: ["中英混用，术语保留英文"] }),
+	});
+	assert.equal(onboardingResponse.status, 200);
+	assert.match((await onboardingResponse.json() as { readonly greeting: string }).greeting, /Rena.*Markus.*中英混用/u);
 	const memoryResponse = await fetch(`${origin}/api/memories`, {
 		method: "POST", headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({ category: "preferences", content: "The overview should use this confirmed memory." }),
@@ -227,13 +236,58 @@ test("the coordinator answers ordinary conversation in a persisted overview", { 
 	assert.equal(overviewMessage.conversationId, "coordinator-overview");
 	assert.equal(overviewMessage.summary, "你好，我可以帮你处理任务或回答问题。");
 	assert.ok(coordinatorRequests[0]?.includes("The overview should use this confirmed memory."), "the coordinator reads from the shared memory store");
+	assert.ok(coordinatorRequests[0]?.includes("Confirmed conversation preferences") && coordinatorRequests[0]?.includes("Markus"), "the coordinator uses saved onboarding preferences");
 	const conversations = await fetch(`${origin}/api/conversations`).then((item) => item.json()) as { readonly conversationId: string }[];
 	assert.ok(conversations.some((item) => item.conversationId === "coordinator-overview"));
 	await service.close();
 	service = await startPersonalAgentServer(options);
 	const restoredOrigin = `http://127.0.0.1:${service.port}`;
+	const restoredOverview = await fetch(`${restoredOrigin}/api/coordinator/overview`).then((item) => item.json()) as { readonly onboarding?: { readonly agentName: string; readonly userName: string }; readonly messages: readonly unknown[] };
+	assert.equal(restoredOverview.onboarding?.agentName, "Rena");
+	assert.equal(restoredOverview.onboarding?.userName, "Markus");
+	assert.equal(restoredOverview.messages.length, 1);
 	const restored = await fetch(`${restoredOrigin}/api/tasks`).then((item) => item.json()) as ResearchTask[];
 	assert.ok(restored.some((item) => item.id === "overview-message-overview-greeting" && item.summary === overviewMessage.summary));
+});
+
+test("the main conversation onboarding persists when the worker pool is disabled", { timeout: 30_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-main-onboarding-"));
+	const model = createCoordinatorModelServer();
+	await listen(model);
+	const modelAddress = model.address() as AddressInfo;
+	const options = {
+		env: {
+			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+			AGENT_MODEL_ID: "coordinator-test-model",
+			AGENT_MODEL_API_KEY: "coordinator-test-key",
+			AGENT_STORAGE_PATH: join(directory, "coordinator.sqlite"),
+			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
+			AGENT_MEMORY_DIR: join(directory, "memory"),
+			AGENT_COORDINATOR_STATE_DIR: join(directory, "coordinator"),
+		},
+	};
+	let service = await startPersonalAgentServer(options);
+	t.after(async () => {
+		await service.close();
+		await close(model);
+		await rm(directory, { recursive: true, force: true });
+	});
+	const origin = `http://127.0.0.1:${service.port}`;
+	const firstRun = await fetch(`${origin}/api/coordinator/overview`).then((response) => response.json()) as { readonly onboarding?: unknown; readonly messages: readonly unknown[] };
+	assert.equal(firstRun.onboarding, undefined);
+	assert.deepEqual(firstRun.messages, []);
+	const onboardingResponse = await fetch(`${origin}/api/coordinator/onboarding`, {
+		method: "POST", headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ agentName: "Aria", userName: "小明", languages: ["中文为主"] }),
+	});
+	assert.equal(onboardingResponse.status, 200);
+	await service.close();
+	service = await startPersonalAgentServer(options);
+	const restoredOrigin = `http://127.0.0.1:${service.port}`;
+	const restored = await fetch(`${restoredOrigin}/api/coordinator/overview`).then((response) => response.json()) as { readonly onboarding?: { readonly agentName: string; readonly userName: string; readonly greeting: string } };
+	assert.equal(restored.onboarding?.agentName, "Aria");
+	assert.equal(restored.onboarding?.userName, "小明");
+	assert.match(restored.onboarding?.greeting ?? "", /Aria.*小明/u);
 });
 
 test("the coordinator sends a matched follow-up to the existing worker conversation", { timeout: 30_000 }, async (t) => {

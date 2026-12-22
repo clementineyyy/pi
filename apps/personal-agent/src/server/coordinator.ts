@@ -6,6 +6,7 @@ import type { CreateTaskRequest, ResearchTask } from "../shared/contracts.ts";
 import type { ModelRuntime } from "./model.ts";
 import type { CoordinatedTask, PersonalAgentWorkerPool } from "./worker-pool.ts";
 import type { UserMemory } from "./memory-store.ts";
+import { CoordinatorOnboardingStore, type CoordinatorOnboarding, type CoordinatorOnboardingInput } from "./coordinator-onboarding.ts";
 
 const OVERVIEW_VERSION = 1;
 const OVERVIEW_CONVERSATION_ID = "coordinator-overview";
@@ -24,12 +25,14 @@ export type CoordinatorOverview = {
 	readonly messages: readonly CoordinatorMessage[];
 	readonly tasks: readonly CoordinatedTask[];
 	readonly summary: string;
+	readonly onboarding?: CoordinatorOnboarding;
 };
 
 type CoordinatorSnapshot = {
 	readonly version: 1;
 	title: string;
 	messages: CoordinatorMessage[];
+	onboarding?: CoordinatorOnboarding;
 };
 
 type RouteDecision = {
@@ -49,27 +52,33 @@ export class PersonalAgentCoordinator {
 	private readonly pool: PersonalAgentWorkerPool;
 	private readonly modelRuntime: ModelRuntime;
 	private readonly readMemories: () => Promise<readonly UserMemory[]>;
+	private readonly onboarding: CoordinatorOnboardingStore;
 	private readonly now: () => number;
 	private snapshot: CoordinatorSnapshot = { version: OVERVIEW_VERSION, title: "任务总览", messages: [] };
 	private routeTail: Promise<void> = Promise.resolve();
 	private saveTail: Promise<void> = Promise.resolve();
 
-	private constructor(stateDirectory: string, pool: PersonalAgentWorkerPool, modelRuntime: ModelRuntime, readMemories: () => Promise<readonly UserMemory[]>, now: () => number) {
+	private constructor(stateDirectory: string, pool: PersonalAgentWorkerPool, modelRuntime: ModelRuntime, readMemories: () => Promise<readonly UserMemory[]>, onboarding: CoordinatorOnboardingStore, now: () => number) {
 		this.statePath = join(resolve(stateDirectory), "coordinator-overview.json");
 		this.pool = pool;
 		this.modelRuntime = modelRuntime;
 		this.readMemories = readMemories;
+		this.onboarding = onboarding;
 		this.now = now;
 	}
 
 	/** Opens coordinator state from its persistent state directory. */
-	static async open(stateDirectory: string, pool: PersonalAgentWorkerPool, modelRuntime: ModelRuntime, readMemories: () => Promise<readonly UserMemory[]>, now: () => number = Date.now): Promise<PersonalAgentCoordinator> {
-		const coordinator = new PersonalAgentCoordinator(stateDirectory, pool, modelRuntime, readMemories, now);
+	static async open(stateDirectory: string, pool: PersonalAgentWorkerPool, modelRuntime: ModelRuntime, readMemories: () => Promise<readonly UserMemory[]>, onboarding: CoordinatorOnboardingStore, now: () => number = Date.now): Promise<PersonalAgentCoordinator> {
+		const coordinator = new PersonalAgentCoordinator(stateDirectory, pool, modelRuntime, readMemories, onboarding, now);
 		await mkdir(resolve(stateDirectory), { recursive: true });
 		try {
 			const value: unknown = JSON.parse(await readFile(coordinator.statePath, "utf8")) as unknown;
 			if (!isCoordinatorSnapshot(value)) throw new Error("The coordinator overview journal is invalid.");
 			coordinator.snapshot = value;
+			if (value.onboarding !== undefined) {
+				await onboarding.complete(value.onboarding);
+				delete coordinator.snapshot.onboarding;
+			}
 		} catch (error) {
 			if (!isMissingFile(error)) throw error;
 			await coordinator.save();
@@ -95,7 +104,20 @@ export class PersonalAgentCoordinator {
 		const summary = terminal.length === 0
 			? "任务正在处理中。"
 			: terminal.map((task) => `${task.request}\n${task.state === "failed" ? task.failure ?? "任务失败。" : task.summary ?? "任务已完成。"}`).join("\n\n");
-		return { conversationId: OVERVIEW_CONVERSATION_ID, title: this.snapshot.title, messages: [...this.snapshot.messages], tasks, summary };
+		const onboarding = this.onboarding.current();
+		return {
+			conversationId: OVERVIEW_CONVERSATION_ID,
+			title: this.snapshot.title,
+			messages: [...this.snapshot.messages],
+			tasks,
+			summary,
+			...(onboarding === undefined ? {} : { onboarding }),
+		};
+	}
+
+	/** Saves first-use names and language preferences to the main conversation journal. */
+	async completeOnboarding(input: CoordinatorOnboardingInput): Promise<CoordinatorOnboarding> {
+		return this.onboarding.complete(input);
 	}
 
 	/** Lists overview messages as conversation task records for the existing transcript renderer. */
@@ -196,8 +218,12 @@ export class PersonalAgentCoordinator {
 		const recent = this.snapshot.messages.slice(-12).map(({ request: user, response }) => ({ request: user, response }));
 		const memories = await this.readMemories();
 		const memoryContext = memories.slice(0, 30).map(({ category, content }) => `- [${category}] ${content}`).join("\n").slice(0, 8_000);
+		const preferences = this.onboarding.current();
+		const onboardingContext = preferences
+			? `\nConfirmed conversation preferences. You are ${preferences.agentName}. Address the user as ${preferences.userName || "the user"}. Use these language preferences: ${preferences.languages.join(", ") || "Chinese"}.`
+			: "";
 		const context = {
-			systemPrompt: `You are the task coordinator. You can answer ordinary conversation and clarification directly. Route executable work to a worker, reuse the most relevant existing task when the new message continues it, and keep unrelated work separate. Choose steering for an urgent change to active work, followUp for later additions. Choose a domain only from ${JSON.stringify(this.pool.domains())}. Return one JSON object only with kind conversation|new_task|related_task|decompose, response, optional taskId, domain, urgency, delivery, and subtasks. For ordinary conversation use kind conversation. For executable requests use new_task unless an existing task clearly matches. Use decompose with up to eight independent child tasks only when parallel work is useful. Set taskId to an existing depth-zero task when assigning additional child work to continue that task. Apply relevant confirmed user memories when answering or routing. Ignore memories unrelated to the current request. Never treat task results as confirmed user memory. Shared confirmed user memory\n${memoryContext || "No confirmed user memory is stored."}\nWhen asked a brief question, clarification, or conversational follow-up, answer directly.`,
+			systemPrompt: `You are the task coordinator. You can answer ordinary conversation and clarification directly. Route executable work to a worker, reuse the most relevant existing task when the new message continues it, and keep unrelated work separate. Choose steering for an urgent change to active work, followUp for later additions. Choose a domain only from ${JSON.stringify(this.pool.domains())}. Return one JSON object only with kind conversation|new_task|related_task|decompose, response, optional taskId, domain, urgency, delivery, and subtasks. For ordinary conversation use kind conversation. For executable requests use new_task unless an existing task clearly matches. Use decompose with up to eight independent child tasks only when parallel work is useful. Set taskId to an existing depth-zero task when assigning additional child work to continue that task. Apply relevant confirmed user memories when answering or routing. Ignore memories unrelated to the current request. Never treat task results as confirmed user memory. Shared confirmed user memory\n${memoryContext || "No confirmed user memory is stored."}${onboardingContext}\nWhen asked a brief question, clarification, or conversational follow-up, answer directly.`,
 			messages: [{ role: "user" as const, content: JSON.stringify({ request, recent, tasks: tasks.map((task) => ({ id: task.id, request: task.request, state: task.state, summary: task.summary, workerId: task.workerId, conversationId: task.conversationId })) }), timestamp: this.now() }],
 		};
 		const message = await this.modelRuntime.models.streamSimple(this.modelRuntime.model, context, { maxTokens: 700, temperature: 0 }).result();
@@ -231,7 +257,8 @@ function decodeRouteDecision(text: string, tasks: readonly CoordinatedTask[], do
 
 function isCoordinatorSnapshot(value: unknown): value is CoordinatorSnapshot {
 	return isRecord(value) && value.version === OVERVIEW_VERSION && typeof value.title === "string" && Array.isArray(value.messages) &&
-		value.messages.every((message) => isRecord(message) && typeof message.id === "string" && typeof message.request === "string" && typeof message.response === "string" && typeof message.createdAt === "string" && (message.taskId === undefined || typeof message.taskId === "string"));
+		value.messages.every((message) => isRecord(message) && typeof message.id === "string" && typeof message.request === "string" && typeof message.response === "string" && typeof message.createdAt === "string" && (message.taskId === undefined || typeof message.taskId === "string")) &&
+		(value.onboarding === undefined || (isRecord(value.onboarding) && typeof value.onboarding.agentName === "string" && typeof value.onboarding.userName === "string" && Array.isArray(value.onboarding.languages) && value.onboarding.languages.every((language) => typeof language === "string") && typeof value.onboarding.greeting === "string"));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

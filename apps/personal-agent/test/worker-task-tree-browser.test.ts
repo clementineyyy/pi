@@ -28,7 +28,7 @@ test("the worker task tree switches views and opens child context from the overv
 		if (request.method === "GET" && url.pathname === "/api/proactive-tasks") return writeJson(response, []);
 		if (request.method === "GET" && url.pathname === "/api/approvals") return writeJson(response, []);
 		if (request.method === "GET" && url.pathname === "/api/clarifications") return writeJson(response, []);
-		if (request.method === "GET" && url.pathname === "/api/coordinator/overview") return writeJson(response, { conversationId: "coordinator-overview", title: "任务总览", messages: [], tasks, summary: "The combined result is ready." });
+		if (request.method === "GET" && url.pathname === "/api/coordinator/overview") return writeJson(response, { conversationId: "coordinator-overview", title: "任务总览", messages: [], tasks, summary: "The combined result is ready.", onboarding: { agentName: "Cooky", userName: "小明", languages: ["中文为主"], greeting: "你好，小明。我是 Cooky。" } });
 		response.writeHead(404).end();
 	});
 	await listen(server);
@@ -39,6 +39,7 @@ test("the worker task tree switches views and opens child context from the overv
 	await browser.navigate(`http://127.0.0.1:${address.port}/`);
 	await browser.waitFor("document.querySelector('#task-list .task-tree-item') !== null");
 	assert.match(await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''"), /The combined result is ready/u);
+	assert.match(await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''"), /你好，小明。我是 Cooky。/u);
 	const overview = await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''");
 	assert.match(overview, /The combined result is ready/u);
 	await browser.click(".open-coordinated-task");
@@ -81,6 +82,47 @@ test("the worker task tree switches views and opens child context from the overv
 	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "coordinator-overview");
 	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('The combined result is ready.') === true");
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('#worker-context-panel')?.hidden ?? true"), true);
+});
+
+test("the first main conversation visit completes and restores onboarding", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
+	let onboarding: { readonly agentName: string; readonly userName: string; readonly languages: readonly string[]; readonly greeting: string } | undefined;
+	const server = createServer(async (request, response) => {
+		const url = new URL(request.url ?? "/", "http://localhost");
+		if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) return sendAsset(response, "index.html", "text/html; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/app.js") return sendAsset(response, "app.js", "text/javascript; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/markdown-it.min.js") return sendAsset(response, "markdown-it.min.js", "text/javascript; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, []);
+		if (request.method === "GET" && url.pathname === "/api/conversations") return writeJson(response, []);
+		if (request.method === "GET" && url.pathname === "/api/proactive-tasks") return writeJson(response, []);
+		if (request.method === "GET" && (url.pathname === "/api/approvals" || url.pathname === "/api/clarifications")) return writeJson(response, []);
+		if (request.method === "GET" && url.pathname === "/api/coordinator/overview") return writeJson(response, { conversationId: "coordinator-overview", title: "主对话", messages: [], tasks: [], summary: "", ...(onboarding ? { onboarding } : {}) });
+		if (request.method === "GET" && url.pathname === "/api/conversations/coordinator-overview/events") return writeEvent(response, []);
+		if (request.method === "POST" && url.pathname === "/api/coordinator/onboarding") {
+			const chunks: Buffer[] = [];
+			for await (const chunk of request) chunks.push(Buffer.from(chunk));
+			const input = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { readonly agentName: string; readonly userName: string; readonly languages: readonly string[] };
+			onboarding = { ...input, greeting: `好，以后我叫 ${input.agentName}，称呼你为 ${input.userName}。语言偏好 ${input.languages.join("、")}` };
+			return writeJson(response, onboarding);
+		}
+		response.writeHead(404).end();
+	});
+	await listen(server);
+	let browser: ChromiumPage | undefined;
+	t.after(async () => { await browser?.close(); await close(server); });
+	const address = server.address() as AddressInfo;
+	browser = await startChromium(chromium!);
+	const origin = `http://127.0.0.1:${address.port}/?conversation=coordinator-overview`;
+	await browser.navigate(origin);
+	await browser.waitFor("document.querySelector('.first-run-onboarding') !== null");
+	assert.match(await browser.evaluate<string>("document.querySelector('.first-run-onboarding')?.textContent ?? ''"), /怎么称呼自己/u);
+	await browser.click(".onboarding-actions .onboarding-primary");
+	await browser.click(".onboarding-actions .onboarding-primary");
+	await browser.click(".onboarding-actions .onboarding-primary");
+	await browser.waitFor("document.querySelector('.coordinator-greeting')?.textContent.includes('好，以后我叫 Cooky') === true");
+	await browser.navigate(origin);
+	await browser.waitFor("document.querySelector('.coordinator-greeting')?.textContent.includes('好，以后我叫 Cooky') === true");
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('.first-run-onboarding') === null"), true);
 });
 
 async function sendAsset(response: import("node:http").ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css", contentType: string): Promise<void> {

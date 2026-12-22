@@ -153,6 +153,32 @@ a { color: inherit; }
 .welcome-symbol { display: grid; width: 52px; height: 52px; place-items: center; margin-bottom: 17px; border: 1px solid #f6d9e7; border-radius: 17px; background: linear-gradient(145deg, #fff5f9, #fff); }
 .welcome-state h1 { margin: 0; color: #292a2e; font-size: clamp(24px, 3vw, 30px); font-weight: 600; letter-spacing: -.8px; }
 .welcome-state > p { margin: 10px 0 27px; color: #797b81; font-size: 14px; line-height: 1.7; }
+.first-run-onboarding { display: flex; min-height: min(68vh, 690px); flex-direction: column; align-items: center; justify-content: center; padding: 38px 0 32px; text-align: center; }
+.first-run-onboarding h1 { margin: 0; color: #292a2e; font-size: clamp(24px, 3vw, 30px); font-weight: 600; letter-spacing: -.8px; }
+.first-run-onboarding > p { max-width: 560px; margin: 10px 0 22px; color: #797b81; font-size: 14px; line-height: 1.7; }
+.onboarding-card { width: min(100%, 520px); padding: 19px 21px 16px; border: 1px solid #e3e3e7; border-radius: 15px; background: #fff; box-shadow: 0 3px 10px rgb(30 30 35 / 6%); text-align: left; }
+.onboarding-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; border-bottom: 1px solid #e7e7eb; }
+.onboarding-tab { min-height: 37px; padding: 0 4px 9px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #777980; font: inherit; font-size: 12px; cursor: pointer; }
+.onboarding-tab[aria-selected="true"] { border-bottom-color: #4468d9; color: #303136; font-weight: 600; }
+.onboarding-prompt { margin: 14px 0 11px; color: #5f6066; font-size: 12px; line-height: 1.6; }
+.onboarding-options { display: grid; gap: 8px; }
+.onboarding-choice { display: flex; width: 100%; min-height: 39px; align-items: center; gap: 10px; padding: 7px 11px; border: 1px solid #dedee2; border-radius: 8px; background: #fff; color: #3d3e43; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.onboarding-choice:hover { border-color: #b9c6f3; }
+.onboarding-choice.is-selected { border-color: #4569d7; background: #f5f8ff; }
+.onboarding-choice-indicator { display: grid; width: 15px; height: 15px; flex: 0 0 15px; place-items: center; border: 1px solid #c9cbd0; border-radius: 50%; background: #fff; }
+.onboarding-choice.is-multiple .onboarding-choice-indicator { border-radius: 4px; }
+.onboarding-choice.is-selected .onboarding-choice-indicator { border-color: #4569d7; background: #4569d7; }
+.onboarding-choice.is-selected .onboarding-choice-indicator::after { width: 5px; height: 8px; border: solid #fff; border-width: 0 1.5px 1.5px 0; content: ""; transform: rotate(45deg) translate(-1px, -1px); }
+.onboarding-custom-input { width: 100%; min-height: 38px; margin-top: 8px; padding: 8px 10px; border: 1px solid #dedee2; border-radius: 8px; color: #303136; font: inherit; font-size: 12px; }
+.onboarding-custom-input[hidden] { display: none; }
+.onboarding-error { min-height: 16px; margin: 6px 0 0; color: #b8324e; font-size: 11px; }
+.onboarding-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.onboarding-actions button { min-height: 35px; padding: 0 14px; border-radius: 7px; font: inherit; font-size: 12px; cursor: pointer; }
+.onboarding-secondary { border: 1px solid transparent; background: #fff; color: #696a70; }
+.onboarding-secondary:disabled { color: #b7b8bd; cursor: default; }
+.onboarding-primary { border: 1px solid #315fd0; background: #315fd0; color: #fff; }
+.onboarding-primary:disabled { opacity: .55; cursor: progress; }
+.coordinator-greeting { margin-top: 30px; }
 .suggestion-grid { display: grid; width: min(100%, 620px); grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; text-align: left; }
 .suggestion-card { display: flex; min-height: 69px; align-items: center; gap: 12px; padding: 11px 13px; border: 1px solid #e7e7eb; border-radius: 12px; background: #fff; text-align: left; cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; }
 .suggestion-card:hover { border-color: #edb9d1; background: #fffafd; }
@@ -607,6 +633,10 @@ a { color: inherit; }
 	.chat-view.has-worker-context > .worker-context-panel { position: fixed; z-index: 10; top: 54px; right: 0; bottom: 0; width: min(92vw, 420px); border-left: 1px solid var(--border); box-shadow: -12px 0 38px rgb(20 20 30 / 14%); }
 	.conversation-scroll { padding: 12px 15px 12px; }
 	.welcome-state { min-height: 65vh; padding-top: 54px; }
+	.first-run-onboarding { min-height: 65vh; justify-content: flex-start; padding-top: 44px; }
+	.onboarding-card { padding: 15px 13px 13px; }
+	.onboarding-tabs { gap: 2px; }
+	.onboarding-tab { font-size: 11px; }
 	.suggestion-grid { grid-template-columns: minmax(0, 1fr); gap: 7px; }
 	.suggestion-card { min-height: 58px; }
 	.proactive-page-scroll { padding: 60px 0 42px; }

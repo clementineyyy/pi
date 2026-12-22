@@ -86,6 +86,10 @@ const views = {
 };
 
 let tasks = [];
+let coordinatorOverview;
+let coordinatorOverviewLoaded = false;
+let onboardingStep = 0;
+const onboardingDraft = { agentName: "Cooky", userName: "", languages: ["中文为主"], agentNameOther: "", userNameOther: "", otherLanguage: "" };
 let taskTreeView = "workers";
 let selectedWorkerContextTaskId;
 let proactiveTasks = [];
@@ -1464,10 +1468,19 @@ function renderConversation() {
 	conversationContent.replaceChildren();
 	const conversation = conversations().find((item) => item.id === selectedConversationId);
 	if (!conversation) {
+		if (selectedConversationId === "coordinator-overview" && coordinatorOverview) {
+			if (coordinatorOverview.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding.greeting);
+			else if (coordinatorOverview.messages.length === 0) renderFirstRunOnboarding();
+			else conversationContent.append(createWelcome());
+			return;
+		}
 		conversationContent.append(createWelcome());
 		return;
 	}
-	if (selectedConversationId === "coordinator-overview") renderCoordinatorOverviewSummary();
+	if (selectedConversationId === "coordinator-overview") {
+		if (coordinatorOverview?.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding.greeting);
+		renderCoordinatorOverviewSummary();
+	}
 	for (const task of conversation.turns) {
 		const userMessage = createMessage("user", task.request, "", task.createdAt);
 		conversationContent.append(userMessage.row);
@@ -1523,6 +1536,143 @@ function renderConversation() {
 	requestAnimationFrame(() => {
 		conversationScroll.scrollTop = conversationScroll.scrollHeight;
 	});
+}
+
+function renderCoordinatorGreeting(greeting) {
+	const message = createMessage("assistant", greeting, "coordinator-greeting");
+	conversationContent.append(message.row);
+}
+
+function renderFirstRunOnboarding() {
+	const welcome = document.createElement("section");
+	welcome.className = "first-run-onboarding";
+	welcome.setAttribute("aria-labelledby", "first-run-title");
+	const symbol = document.createElement("div");
+	symbol.className = "welcome-symbol";
+	symbol.setAttribute("aria-hidden", "true");
+	const logo = document.createElement("img");
+	logo.src = "/pi-logo.jpg";
+	logo.alt = "";
+	symbol.append(logo);
+	const title = document.createElement("h1");
+	title.id = "first-run-title";
+	title.textContent = "初次见面，先认识一下";
+	const intro = document.createElement("p");
+	intro.textContent = "我该怎么称呼自己、怎么称呼你？也可以告诉我你喜欢的交流语言。";
+	const card = document.createElement("div");
+	card.className = "onboarding-card";
+	const tabs = document.createElement("div");
+	tabs.className = "onboarding-tabs";
+	tabs.setAttribute("role", "tablist");
+	tabs.setAttribute("aria-label", "初次设置");
+	for (const [index, label] of ["我的名字", "怎么称呼你", "语言偏好"].entries()) {
+		const tab = document.createElement("button");
+		tab.type = "button";
+		tab.className = "onboarding-tab";
+		tab.setAttribute("role", "tab");
+		tab.setAttribute("aria-selected", String(onboardingStep === index));
+		tab.textContent = label;
+		tab.addEventListener("click", () => { onboardingStep = index; renderConversation(); });
+		tabs.append(tab);
+	}
+	const prompt = document.createElement("p");
+	prompt.className = "onboarding-prompt";
+	const options = document.createElement("div");
+	options.className = "onboarding-options";
+	let customValue = "";
+	let customLabel = "其他";
+	if (onboardingStep === 0) {
+		prompt.textContent = "你希望我叫什么？随时可以改，也可以先保留 Cooky。";
+		customValue = onboardingDraft.agentNameOther;
+		for (const name of ["Cooky", "小塔", "Aria"]) options.append(createOnboardingChoice(name, onboardingDraft.agentName === name, () => { onboardingDraft.agentName = name; onboardingDraft.agentNameOther = ""; renderConversation(); }));
+	} else if (onboardingStep === 1) {
+		prompt.textContent = "我该怎么称呼你？这个名字会用于之后的对话。";
+		customValue = onboardingDraft.userNameOther;
+		customLabel = "填写名字";
+		options.append(createOnboardingChoice("暂时跳过", onboardingDraft.userName === "", () => { onboardingDraft.userName = ""; onboardingDraft.userNameOther = ""; renderConversation(); }));
+	} else {
+		prompt.textContent = "交流语言和风格偏好吗？可以多选，也可以跳过。";
+		for (const language of ["中文为主", "中英混用，术语保留英文", "简洁直接，少客套"]) {
+			const choice = createOnboardingChoice(language, onboardingDraft.languages.includes(language), () => {
+				onboardingDraft.languages = onboardingDraft.languages.includes(language) ? onboardingDraft.languages.filter((item) => item !== language) : [...onboardingDraft.languages, language];
+				renderConversation();
+			});
+			choice.classList.add("is-multiple");
+			options.append(choice);
+		}
+		customValue = onboardingDraft.otherLanguage;
+		customLabel = "其他偏好";
+	}
+	if (onboardingStep < 2) {
+		const otherChoice = createOnboardingChoice(customLabel, Boolean(customValue) || (onboardingStep === 0 && onboardingDraft.agentName === ""), () => {
+			if (onboardingStep === 0) onboardingDraft.agentName = "";
+			else onboardingDraft.userName = "custom";
+			renderConversation();
+		});
+		options.append(otherChoice);
+	}
+	const custom = document.createElement("input");
+	custom.className = "onboarding-custom-input";
+	custom.type = "text";
+	custom.maxLength = 80;
+	custom.placeholder = onboardingStep === 2 ? "输入其他语言或交流偏好" : "输入名字";
+	custom.value = customValue;
+	custom.hidden = onboardingStep === 0 ? onboardingDraft.agentName === "" : onboardingStep === 1 ? onboardingDraft.userName === "custom" : false;
+	custom.addEventListener("input", () => {
+		if (onboardingStep === 0) { onboardingDraft.agentNameOther = custom.value; onboardingDraft.agentName = ""; }
+		else if (onboardingStep === 1) { onboardingDraft.userNameOther = custom.value; onboardingDraft.userName = "custom"; }
+		else onboardingDraft.otherLanguage = custom.value;
+	});
+	const cardError = document.createElement("p");
+	cardError.className = "onboarding-error";
+	cardError.setAttribute("role", "alert");
+	const actions = document.createElement("div");
+	actions.className = "onboarding-actions";
+	const previous = document.createElement("button");
+	previous.type = "button";
+	previous.className = "onboarding-secondary";
+	previous.textContent = "上一步";
+	previous.disabled = onboardingStep === 0;
+	previous.addEventListener("click", () => { onboardingStep--; renderConversation(); });
+	const next = document.createElement("button");
+	next.type = "button";
+	next.className = "onboarding-primary";
+	next.textContent = onboardingStep === 2 ? "完成设置" : "下一步";
+	next.addEventListener("click", async () => {
+		if (onboardingStep === 0 && onboardingDraft.agentName === "" && !onboardingDraft.agentNameOther.trim()) { cardError.textContent = "请输入我希望使用的名字。"; return; }
+		if (onboardingStep === 1 && onboardingDraft.userName === "custom" && !onboardingDraft.userNameOther.trim()) { cardError.textContent = "请输入名字，或选择暂时跳过。"; return; }
+		if (onboardingStep < 2) { onboardingStep++; renderConversation(); return; }
+		const agentName = onboardingDraft.agentNameOther.trim() || onboardingDraft.agentName || "Cooky";
+		const userName = onboardingDraft.userName === "custom" ? onboardingDraft.userNameOther.trim() : onboardingDraft.userName;
+		const languages = [...onboardingDraft.languages, ...(onboardingDraft.otherLanguage.trim() ? [onboardingDraft.otherLanguage.trim()] : [])];
+		next.disabled = true;
+		try {
+			coordinatorOverview = { ...coordinatorOverview, onboarding: await readJson(await fetch("/api/coordinator/onboarding", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ agentName, userName, languages }) })) };
+			renderConversation();
+		} catch (error) {
+			next.disabled = false;
+			cardError.textContent = error instanceof Error ? error.message : "设置未能保存，请重试。";
+		}
+	});
+	actions.append(previous, next);
+	card.append(tabs, prompt, options, custom, cardError, actions);
+	welcome.append(symbol, title, intro, card);
+	conversationContent.append(welcome);
+}
+
+function createOnboardingChoice(label, selected, onSelect) {
+	const choice = document.createElement("button");
+	choice.type = "button";
+	choice.className = `onboarding-choice${selected ? " is-selected" : ""}`;
+	choice.setAttribute("aria-pressed", String(selected));
+	const indicator = document.createElement("span");
+	indicator.className = "onboarding-choice-indicator";
+	indicator.setAttribute("aria-hidden", "true");
+	const text = document.createElement("span");
+	text.textContent = label;
+	choice.append(indicator, text);
+	choice.addEventListener("click", onSelect);
+	return choice;
 }
 
 function renderCoordinatorOverviewSummary() {
@@ -1887,6 +2037,7 @@ function openConversation(conversationId, historyMode = "push") {
 	renderHistory();
 	updateCharacterCount();
 	connectConversationStream(conversationId);
+	if (conversationId === "coordinator-overview" && !coordinatorOverviewLoaded) void loadCoordinatorOverview();
 }
 
 function newConversation(historyMode = "push") {
@@ -1973,6 +2124,8 @@ async function loadTasks() {
 	try {
 		const body = await readJson(await fetch("/api/tasks", { headers: { Accept: "application/json" } }));
 		tasks = Array.isArray(body) ? body : Array.isArray(body.tasks) ? body.tasks : [];
+		if (!coordinatorOverviewLoaded && (selectedConversationId === "coordinator-overview" || tasks.some((task) => task.conversationId === "coordinator-overview")))
+			await loadCoordinatorOverview();
 		setConnection(true, "服务已连接");
 		if (!conversationSelectionInitialized) {
 			conversationSelectionInitialized = true;
@@ -1999,6 +2152,25 @@ async function loadTasks() {
 		scheduleTaskRefresh();
 	} finally {
 		listRefreshing = false;
+	}
+}
+
+async function loadCoordinatorOverview() {
+	let loaded = false;
+	try {
+		const response = await fetch("/api/coordinator/overview", { headers: { Accept: "application/json" } });
+		if (response.status === 404) {
+			coordinatorOverview = undefined;
+			loaded = true;
+		} else {
+			coordinatorOverview = await readJson(response);
+			loaded = true;
+		}
+	} catch {
+		coordinatorOverview = undefined;
+	} finally {
+		if (loaded) coordinatorOverviewLoaded = true;
+		if (loaded && selectedConversationId === "coordinator-overview") renderConversation();
 	}
 }
 

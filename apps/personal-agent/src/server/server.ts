@@ -19,6 +19,7 @@ import { fetchGitHubCapabilityPackage } from "./capabilities/github-package-sour
 import { writeRuntimeEnvironmentSettings } from "./model-settings-store.ts";
 import { PersonalAgentWorkerPool } from "./worker-pool.ts";
 import { PersonalAgentCoordinator } from "./coordinator.ts";
+import { CoordinatorOnboardingStore, type CoordinatorOnboardingInput } from "./coordinator-onboarding.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_PACKAGE_IMPORT_REQUEST_BYTES = 23 * 1024 * 1024;
@@ -76,16 +77,19 @@ export async function startPersonalAgentServer(
 		},
 	);
 	const workerCount = Number.parseInt(env.AGENT_WORKER_COUNT ?? "0", 10);
+	const coordinatorStateDirectory = env.AGENT_COORDINATOR_STATE_DIR ?? resolve(process.cwd(), "state", "coordinator");
 	const workerPool = !env.AGENT_WORKER_ID && Number.isSafeInteger(workerCount) && workerCount > 0
 		? await PersonalAgentWorkerPool.open({
 			workers: configuredWorkers(workerCount, env.AGENT_WORKER_DOMAINS),
-			stateDirectory: env.AGENT_COORDINATOR_STATE_DIR ?? resolve(process.cwd(), "state", "coordinator"),
+			stateDirectory: coordinatorStateDirectory,
 			env: { ...env, AGENT_WORKER_COUNT: "0" },
 		})
 		: undefined;
+	let onboarding: CoordinatorOnboardingStore;
 	let coordinator: PersonalAgentCoordinator | undefined;
 	try {
-		coordinator = workerPool ? await PersonalAgentCoordinator.open(env.AGENT_COORDINATOR_STATE_DIR ?? resolve(process.cwd(), "state", "coordinator"), workerPool, modelRuntime, () => tasks.listMemories()) : undefined;
+		onboarding = await CoordinatorOnboardingStore.open(coordinatorStateDirectory);
+		coordinator = workerPool ? await PersonalAgentCoordinator.open(coordinatorStateDirectory, workerPool, modelRuntime, () => tasks.listMemories(), onboarding) : undefined;
 	} catch (error) {
 		await workerPool?.close();
 		if (ownsTaskService) await tasks.close();
@@ -93,7 +97,7 @@ export async function startPersonalAgentServer(
 	}
 	const authorize = options.authorize ?? loopbackOnly;
 	const server = createServer((request, response) => {
-		void handleRequest(request, response, tasks, modelRuntime, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile, credentialProxyOnly, options.taskServiceOptions?.capabilityPackageFetcher ?? fetch, workerPool, coordinator).catch(
+		void handleRequest(request, response, tasks, modelRuntime, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile, credentialProxyOnly, options.taskServiceOptions?.capabilityPackageFetcher ?? fetch, workerPool, coordinator, onboarding).catch(
 			(error: unknown) => {
 				if (response.headersSent) {
 					response.destroy(error instanceof Error ? error : undefined);
@@ -145,6 +149,7 @@ async function handleRequest(
 	capabilityPackageFetcher: typeof fetch,
 	workerPool: PersonalAgentWorkerPool | undefined,
 	coordinator: PersonalAgentCoordinator | undefined,
+	onboarding: CoordinatorOnboardingStore,
 ): Promise<void> {
 	const url = new URL(request.url ?? "/", "http://localhost");
 	if (
@@ -229,8 +234,25 @@ async function handleRequest(
 	}
 	if (!(await authorize(request))) return writeJson(response, 401, { error: "Sign in to use this personal agent." });
 	if (request.method === "GET" && url.pathname === "/api/memories") return writeJson(response, 200, await tasks.listMemories());
-	if (request.method === "GET" && url.pathname === "/api/coordinator/overview")
-		return coordinator ? writeJson(response, 200, await coordinator.overview()) : writeJson(response, 404, { error: "Coordinator overview is not configured." });
+	if (request.method === "GET" && url.pathname === "/api/coordinator/overview") {
+		if (coordinator) return writeJson(response, 200, await coordinator.overview());
+		const messages = await tasks.listConversation(PersonalAgentCoordinator.conversationId);
+		const savedOnboarding = onboarding.current();
+		return writeJson(response, 200, {
+			conversationId: PersonalAgentCoordinator.conversationId,
+			title: "主对话",
+			messages,
+			tasks: [],
+			summary: "",
+			...(savedOnboarding === undefined ? {} : { onboarding: savedOnboarding }),
+		});
+	}
+	if (request.method === "POST" && url.pathname === "/api/coordinator/onboarding") {
+		let input: unknown;
+		try { input = await readRequest(request); } catch (error) { return writeJson(response, 400, { error: errorText(error) }); }
+		if (!isCoordinatorOnboardingInput(input)) return writeJson(response, 400, { error: "Provide an agent name, user name, and language preferences." });
+		return writeJson(response, 200, coordinator ? await coordinator.completeOnboarding(input) : await onboarding.complete(input));
+	}
 	if (request.method === "POST" && url.pathname === "/api/memories") {
 		let input: unknown;
 		try { input = await readRequest(request); } catch (error) { return writeJson(response, 400, { error: errorText(error) }); }
@@ -1113,6 +1135,14 @@ function isCreateTaskRequest(value: unknown): value is CreateTaskRequest {
 		(!("delivery" in value) || value.delivery === undefined || value.delivery === "steer" || value.delivery === "followUp") &&
 		(!("fileReferences" in value) || value.fileReferences === undefined || isTaskFileReferences(value.fileReferences))
 	);
+}
+
+function isCoordinatorOnboardingInput(value: unknown): value is CoordinatorOnboardingInput {
+	return value !== null && typeof value === "object" && !Array.isArray(value) &&
+		"agentName" in value && typeof value.agentName === "string" && value.agentName.trim().length > 0 && value.agentName.length <= 80 &&
+		"userName" in value && typeof value.userName === "string" && value.userName.length <= 80 &&
+		"languages" in value && Array.isArray(value.languages) && value.languages.length <= 8 &&
+		value.languages.every((language) => typeof language === "string" && language.trim().length > 0 && language.length <= 100);
 }
 
 function isCreateProactiveTaskRequest(value: unknown): value is CreateProactiveTaskRequest {
