@@ -1280,7 +1280,7 @@ function renderFlatTaskTree() {
 function renderEmptyTaskTree() {
 	const empty = document.createElement("p");
 	empty.className = "history-empty";
-	empty.textContent = "任务会显示在这里";
+	empty.textContent = "对话会显示在这里";
 	taskList.append(empty);
 }
 
