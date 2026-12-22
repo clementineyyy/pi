@@ -35,6 +35,8 @@ const DIRECT_READ_ONLY_TOOLS = new Set([
 ]);
 // These tools only queue user-confirmed memory changes. The confirmation card remains the persistence gate.
 const CONFIRMATION_QUEUE_TOOLS = new Set(["propose_memory", "propose_memory_change"]);
+// Child assignment is bounded by the worker pool and every child operation uses this same security hook.
+const HOST_GOVERNED_DELEGATION_TOOLS = new Set(["delegate_child_tasks"]);
 
 /** Supplies classifier, permission-mode, and exact-action approval behavior to the Harness policy hook. */
 export type SecurityPolicyOptions = {
@@ -352,7 +354,7 @@ function hardDenyReason(call: ToolHookCall): string | undefined {
 }
 
 function directlyAllowed(call: ToolHookCall): boolean {
-	if (DIRECT_READ_ONLY_TOOLS.has(call.name) || CONFIRMATION_QUEUE_TOOLS.has(call.name)) return true;
+	if (DIRECT_READ_ONLY_TOOLS.has(call.name) || CONFIRMATION_QUEUE_TOOLS.has(call.name) || HOST_GOVERNED_DELEGATION_TOOLS.has(call.name)) return true;
 	if (call.name !== "powershell") return false;
 	const command = call.arguments.command;
 	const cwd = call.arguments.cwd;

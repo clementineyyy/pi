@@ -1,0 +1,103 @@
+// Browser acceptance for worker hierarchy navigation and the coordinator overview (issue #39).
+
+import assert from "node:assert/strict";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { findChromium, startChromium, type ChromiumPage } from "./chromium.ts";
+
+const chromium = findChromium();
+
+test("the worker task tree switches views and opens child context from the overview", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
+	const tasks = [
+		{ id: "root", conversationId: "root-conversation", mode: "chat", request: "Prepare the combined report", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:02:00.000Z", summary: "Combined report", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
+		{ id: "child", conversationId: "child-conversation", mode: "chat", request: "Check the first system", state: "succeeded", createdAt: "2026-12-21T00:01:00.000Z", updatedAt: "2026-12-21T00:01:30.000Z", summary: "First system checked", sources: [], workerId: "worker-2", parentTaskId: "root", depth: 1, urgency: "normal" },
+		{ id: "overview-message", conversationId: "coordinator-overview", mode: "chat", request: "Compare both systems", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:02:00.000Z", summary: "The combined result is ready.", sources: [], coordinatedTaskId: "root" },
+	];
+	const server = createServer(async (request, response) => {
+		const url = new URL(request.url ?? "/", "http://localhost");
+		if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) return sendAsset(response, "index.html", "text/html; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/app.js") return sendAsset(response, "app.js", "text/javascript; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/markdown-it.min.js") return sendAsset(response, "markdown-it.min.js", "text/javascript; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, tasks);
+		if (request.method === "GET" && url.pathname === "/api/conversations") return writeJson(response, ["coordinator-overview", "root-conversation", "child-conversation"].map((conversationId) => ({ conversationId, sessionId: conversationId, preview: "Task", title: conversationId, cwd: "", recency: "2026-12-21T00:02:00.000Z", tasks: [] })));
+		if (request.method === "GET" && url.pathname === "/api/conversations/coordinator-overview/events") return writeEvent(response, tasks);
+		if (request.method === "GET" && url.pathname.endsWith("/events")) return writeEvent(response, tasks.filter((task) => task.conversationId === url.pathname.split("/")[3]));
+		if (request.method === "GET" && url.pathname === "/api/proactive-tasks") return writeJson(response, []);
+		if (request.method === "GET" && url.pathname === "/api/approvals") return writeJson(response, []);
+		if (request.method === "GET" && url.pathname === "/api/clarifications") return writeJson(response, []);
+		if (request.method === "GET" && url.pathname === "/api/coordinator/overview") return writeJson(response, { conversationId: "coordinator-overview", title: "任务总览", messages: [], tasks, summary: "The combined result is ready." });
+		response.writeHead(404).end();
+	});
+	await listen(server);
+	let browser: ChromiumPage | undefined;
+	t.after(async () => { await browser?.close(); await close(server); });
+	const address = server.address() as AddressInfo;
+	browser = await startChromium(chromium!);
+	await browser.navigate(`http://127.0.0.1:${address.port}/?conversation=coordinator-overview`);
+	await browser.waitFor("document.querySelector('#task-list .task-tree-item') !== null");
+	const overview = await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''");
+	assert.match(overview, /The combined result is ready/u);
+	await browser.click(".open-coordinated-task");
+	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "root-conversation");
+	await browser.evaluate("history.back()");
+	await browser.waitFor("new URLSearchParams(location.search).get('conversation') === 'coordinator-overview'");
+	await browser.click("#task-tree-workers");
+	const grouped = await browser.evaluate<string>("document.querySelector('#task-list')?.textContent ?? ''");
+	assert.match(grouped, /Worker worker-1/u);
+	assert.match(grouped, /Worker worker-2/u);
+	// #39: worker titles open a separate context without replacing the main conversation.
+	await browser.click("#worker-menu-trigger");
+	const workerMenu = await browser.evaluate<string>("document.querySelector('#worker-menu-popup')?.textContent ?? ''");
+	assert.match(workerMenu, /Prepare the combined report/u);
+	assert.doesNotMatch(workerMenu, /Check the first system/u);
+	await browser.click("#worker-menu-popup [data-worker-context-task-id='root']");
+	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "coordinator-overview");
+	await browser.waitFor("document.querySelector('#worker-context-panel')?.hidden === false");
+	const workerContext = await browser.evaluate<string>("document.querySelector('#worker-context-content')?.textContent ?? ''");
+	assert.match(workerContext, /Prepare the combined report/u);
+	assert.match(workerContext, /Check the first system/u);
+	await browser.click("#worker-context-content [data-worker-context-task-id='child']");
+	const subagentContext = await browser.evaluate<string>("document.querySelector('#worker-context-content')?.textContent ?? ''");
+	assert.match(subagentContext, /Prepare the combined report/u);
+	assert.match(subagentContext, /First system checked/u);
+	await browser.click(".worker-context-parent");
+	await browser.click("#task-tree-flat");
+	const flatItems = await browser.evaluate<number>("document.querySelectorAll('#task-list .task-tree-item').length");
+	assert.equal(flatItems, 3);
+	await browser.click("#task-list .task-tree-item");
+	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "coordinator-overview");
+	await browser.waitFor("document.querySelector('#worker-context-title')?.textContent === 'Check the first system'");
+	const childContext = await browser.evaluate<string>("document.querySelector('#worker-context-content')?.textContent ?? ''");
+	assert.match(childContext, /Check the first system/u);
+	assert.match(childContext, /First system checked/u);
+	const selectedSubagent = await browser.evaluate<string>("document.querySelector('#worker-context-status')?.textContent ?? ''");
+	assert.match(selectedSubagent, /Subagent · 已完成/u);
+});
+
+async function sendAsset(response: import("node:http").ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css", contentType: string): Promise<void> {
+	const source = await readFile(fileName === "markdown-it.min.js" ? new URL("../../../node_modules/markdown-it/dist/markdown-it.min.js", import.meta.url) : new URL(`../public/${fileName}`, import.meta.url), "utf8");
+	response.writeHead(200, { "Content-Type": contentType });
+	response.end(fileName === "index.html" ? source.replace(/<link[^>]+fonts\.googleapis\.com[^>]*>/gu, "") : source);
+}
+
+function writeJson(response: import("node:http").ServerResponse, value: unknown): void {
+	response.writeHead(200, { "Content-Type": "application/json" });
+	response.end(JSON.stringify(value));
+}
+
+function writeEvent(response: import("node:http").ServerResponse, value: unknown): void {
+	response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+	response.write(`event: snapshot\ndata: ${JSON.stringify(value)}\n\n`);
+}
+
+async function listen(server: Server): Promise<void> {
+	await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); }); });
+}
+
+async function close(server: Server): Promise<void> {
+	if (!server.listening) return;
+	await new Promise<void>((resolve, reject) => { server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); });
+}

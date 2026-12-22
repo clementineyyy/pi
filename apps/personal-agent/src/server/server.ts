@@ -8,7 +8,7 @@ import type { CreateProactiveTaskRequest, CreateTaskRequest, ProactiveTask, Proa
 import { createModelRuntime, publicEndpoint, type ModelRuntime } from "./model.ts";
 import { readMcpSearchConfiguration } from "./search.ts";
 import { DurableTaskService, openDurableTaskService, type DurableTaskServiceOptions } from "./durable-tasks.ts";
-import { PcCommandBroker, type PcCommandResult } from "./pc-companion.ts";
+import { PcCommandBroker, type PcCommand, type PcCommandResult } from "./pc-companion.ts";
 import { looksLikeSecret } from "./pc-companion-tool.ts";
 import { normalizeConversationTitle } from "./conversation-title.ts";
 import { isTaskFileReferences } from "./task-file-references.ts";
@@ -17,6 +17,8 @@ import { isCapabilityPackageSettings } from "./capabilities/package-settings.ts"
 import { loadCapabilityMarkets } from "./capabilities/market-catalog.ts";
 import { fetchGitHubCapabilityPackage } from "./capabilities/github-package-source.ts";
 import { writeRuntimeEnvironmentSettings } from "./model-settings-store.ts";
+import { PersonalAgentWorkerPool } from "./worker-pool.ts";
+import { PersonalAgentCoordinator } from "./coordinator.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_PACKAGE_IMPORT_REQUEST_BYTES = 23 * 1024 * 1024;
@@ -27,7 +29,7 @@ export type PersonalAgentServerOptions = {
 	readonly port?: number;
 	readonly env?: NodeJS.ProcessEnv;
 	readonly taskService?: DurableTaskService;
-	readonly taskServiceOptions?: Pick<DurableTaskServiceOptions, "now" | "schedulerIntervalMs" | "proactiveTimeoutMs" | "capabilityPackages" | "availableCapabilityPackages" | "capabilityPermissionRules" | "capabilityPermissionSettings" | "capabilityPackageFetcher" | "actionClassifier" | "memoryDir">;
+	readonly taskServiceOptions?: Pick<DurableTaskServiceOptions, "now" | "schedulerIntervalMs" | "proactiveTimeoutMs" | "capabilityPackages" | "availableCapabilityPackages" | "capabilityPermissionRules" | "capabilityPermissionSettings" | "capabilityPackageFetcher" | "actionClassifier" | "memoryDir" | "capabilityPackageDir" | "workerTaskDelegation">;
 	readonly modelRuntime?: ModelRuntime;
 	readonly authorize?: (request: IncomingMessage) => boolean | Promise<boolean>;
 	readonly pcCommandBroker?: PcCommandBroker;
@@ -66,15 +68,32 @@ export async function startPersonalAgentServer(
 			...(env.AGENT_STORAGE_PATH ? { storagePath: env.AGENT_STORAGE_PATH } : {}),
 			...(env.AGENT_SESSION_ARCHIVE_DIR ? { sessionArchiveDir: env.AGENT_SESSION_ARCHIVE_DIR } : {}),
 			...(env.AGENT_MEMORY_DIR ? { memoryDir: env.AGENT_MEMORY_DIR } : {}),
+			...(env.AGENT_CAPABILITY_PACKAGE_DIR ? { capabilityPackageDir: env.AGENT_CAPABILITY_PACKAGE_DIR } : {}),
 			...(env.AGENT_CLOUD_OUTPUT_DIR ? { generatedCloudFilesDir: env.AGENT_CLOUD_OUTPUT_DIR } : {}),
 			...(pcCommandBroker ? { pcCommandBroker } : {}),
 			...options.taskServiceOptions,
 			capabilityApprovalBroker: approvalBroker,
 		},
 	);
+	const workerCount = Number.parseInt(env.AGENT_WORKER_COUNT ?? "0", 10);
+	const workerPool = !env.AGENT_WORKER_ID && Number.isSafeInteger(workerCount) && workerCount > 0
+		? await PersonalAgentWorkerPool.open({
+			workers: configuredWorkers(workerCount, env.AGENT_WORKER_DOMAINS),
+			stateDirectory: env.AGENT_COORDINATOR_STATE_DIR ?? resolve(process.cwd(), "state", "coordinator"),
+			env: { ...env, AGENT_WORKER_COUNT: "0" },
+		})
+		: undefined;
+	let coordinator: PersonalAgentCoordinator | undefined;
+	try {
+		coordinator = workerPool ? await PersonalAgentCoordinator.open(env.AGENT_COORDINATOR_STATE_DIR ?? resolve(process.cwd(), "state", "coordinator"), workerPool, modelRuntime, () => tasks.listMemories()) : undefined;
+	} catch (error) {
+		await workerPool?.close();
+		if (ownsTaskService) await tasks.close();
+		throw error;
+	}
 	const authorize = options.authorize ?? loopbackOnly;
 	const server = createServer((request, response) => {
-		void handleRequest(request, response, tasks, modelRuntime, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile, credentialProxyOnly, options.taskServiceOptions?.capabilityPackageFetcher ?? fetch).catch(
+		void handleRequest(request, response, tasks, modelRuntime, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile, credentialProxyOnly, options.taskServiceOptions?.capabilityPackageFetcher ?? fetch, workerPool, coordinator).catch(
 			(error: unknown) => {
 				if (response.headersSent) {
 					response.destroy(error instanceof Error ? error : undefined);
@@ -84,13 +103,19 @@ export async function startPersonalAgentServer(
 			},
 		);
 	});
-	await new Promise<void>((resolve, reject) => {
-		server.once("error", reject);
-		server.listen(options.port ?? 0, hostname, () => {
-			server.off("error", reject);
-			resolve();
+	try {
+		await new Promise<void>((resolveListen, rejectListen) => {
+			server.once("error", rejectListen);
+			server.listen(options.port ?? 0, hostname, () => {
+				server.off("error", rejectListen);
+				resolveListen();
+			});
 		});
-	});
+	} catch (error) {
+		await workerPool?.close();
+		if (ownsTaskService) await tasks.close();
+		throw error;
+	}
 	const address = server.address() as AddressInfo;
 	return {
 		host: hostname,
@@ -98,6 +123,7 @@ export async function startPersonalAgentServer(
 		get configuration() { return modelRuntime.configuration; },
 		close: async () => {
 			await closeServer(server);
+			await workerPool?.close();
 			if (ownsTaskService) await tasks.close();
 		},
 	};
@@ -117,6 +143,8 @@ async function handleRequest(
 	modelEnvironmentFile: string,
 	credentialProxyOnly: boolean,
 	capabilityPackageFetcher: typeof fetch,
+	workerPool: PersonalAgentWorkerPool | undefined,
+	coordinator: PersonalAgentCoordinator | undefined,
 ): Promise<void> {
 	const url = new URL(request.url ?? "/", "http://localhost");
 	if (
@@ -126,7 +154,7 @@ async function handleRequest(
 		return;
 	if (!url.pathname.startsWith("/api/")) return writeJson(response, 404, { error: "Not found." });
 	if (url.pathname.startsWith("/api/companion/")) {
-		if (!pcCommandBroker || !pcCompanionToken) return writeJson(response, 503, { error: "PC companion is not configured." });
+		if ((!pcCommandBroker && !workerPool) || !pcCompanionToken) return writeJson(response, 503, { error: "PC companion is not configured." });
 		if (!authorizedCompanion(request, pcCompanionToken)) return writeJson(response, 401, { error: "The PC companion is not authenticated." });
 		if (request.method === "GET" && url.pathname === "/api/companion/health") {
 			response.writeHead(204, { "Cache-Control": "no-store" });
@@ -134,7 +162,10 @@ async function handleRequest(
 			return;
 		}
 		if (request.method === "GET" && url.pathname === "/api/companion/commands/next") {
-			const command = await pcCommandBroker.next(20_000);
+			const timeoutMs = companionWaitTimeout(url.searchParams.get("timeoutMs"));
+			const command = workerPool
+				? await nextCompanionCommand(workerPool, pcCommandBroker!, timeoutMs)
+				: await pcCommandBroker!.next(timeoutMs);
 			return writeJson(response, 200, command ?? null);
 		}
 		const resultPath = /^\/api\/companion\/commands\/([^/]+)\/result$/u.exec(url.pathname);
@@ -152,7 +183,8 @@ async function handleRequest(
 				return writeJson(response, 400, { error: errorText(error) });
 			}
 			if (!isPcCommandResult(input)) return writeJson(response, 400, { error: "Provide a valid command result." });
-			const reported = pcCommandBroker.report(commandId, input);
+			const workerReport = workerPool ? await workerPool.reportPcCommand(commandId, input) : "unknown";
+			const reported = workerReport === "unknown" ? pcCommandBroker!.report(commandId, input) : workerReport;
 			return reported === "accepted"
 				? writeJson(response, 202, { accepted: true })
 				: reported === "duplicate"
@@ -177,7 +209,9 @@ async function handleRequest(
 			}
 			if (!isPcCommandResult(input) || input.processId !== processId)
 				return writeJson(response, 400, { error: "Provide a valid process update for this process id." });
-			return writeJson(response, pcCommandBroker.updateProcess(processId, input) === "accepted" ? 202 : 404, {});
+			const workerUpdated = workerPool ? await workerPool.updatePcProcess(processId, input) : false;
+			const updated = workerUpdated || pcCommandBroker!.updateProcess(processId, input) === "accepted";
+			return writeJson(response, updated ? 202 : 404, {});
 		}
 		const ackPath = /^\/api\/companion\/commands\/([^/]+)\/ack$/u.exec(url.pathname);
 		if (request.method === "POST" && ackPath) {
@@ -187,12 +221,16 @@ async function handleRequest(
 			} catch {
 				return writeJson(response, 400, { error: "Invalid command id." });
 			}
-			return writeJson(response, pcCommandBroker.acknowledge(commandId) ? 204 : 404, {});
+			const workerAcknowledged = workerPool ? await workerPool.acknowledgePcCommand(commandId) : false;
+			const acknowledged = workerAcknowledged || pcCommandBroker!.acknowledge(commandId);
+			return writeJson(response, acknowledged ? 204 : 404, {});
 		}
 		return writeJson(response, 404, { error: "Not found." });
 	}
 	if (!(await authorize(request))) return writeJson(response, 401, { error: "Sign in to use this personal agent." });
 	if (request.method === "GET" && url.pathname === "/api/memories") return writeJson(response, 200, await tasks.listMemories());
+	if (request.method === "GET" && url.pathname === "/api/coordinator/overview")
+		return coordinator ? writeJson(response, 200, await coordinator.overview()) : writeJson(response, 404, { error: "Coordinator overview is not configured." });
 	if (request.method === "POST" && url.pathname === "/api/memories") {
 		let input: unknown;
 		try { input = await readRequest(request); } catch (error) { return writeJson(response, 400, { error: errorText(error) }); }
@@ -229,10 +267,10 @@ async function handleRequest(
 		}
 	}
 	if (request.method === "GET" && url.pathname === "/api/approvals")
-		return writeJson(response, 200, approvalBroker.pendingApprovals().map((approval) => ({
+		return writeJson(response, 200, [...approvalBroker.pendingApprovals().map((approval) => ({
 			...approval,
 			conversationId: tasks.publicConversationId(approval.conversationId),
-		})));
+		})), ...(workerPool ? await workerPool.pendingApprovals() : [])]);
 	const approvalPath = /^\/api\/approvals\/([^/]+)$/u.exec(url.pathname);
 	if (request.method === "POST" && approvalPath) {
 		let commandId: string;
@@ -248,7 +286,8 @@ async function handleRequest(
 			return writeJson(response, 400, { error: errorText(error) });
 		}
 		if (!isApprovalDecision(input)) return writeJson(response, 400, { error: "Provide the exact command and an approve or reject decision." });
-		const decision = approvalBroker.decideApproval(commandId, input.command, input.approved);
+		const workerDecision = workerPool ? await workerPool.decideApproval(commandId, input.command, input.approved) : "unknown";
+		const decision = workerDecision === "unknown" ? approvalBroker.decideApproval(commandId, input.command, input.approved) : workerDecision;
 		return decision === "accepted"
 			? writeJson(response, 202, { accepted: true })
 			: decision === "mismatch"
@@ -737,7 +776,9 @@ async function handleRequest(
 		const task = await tasks.getProactiveTask(id);
 		return task ? writeJson(response, 200, task) : writeJson(response, 404, { error: "Task not found." });
 	}
-	if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, 200, await tasks.list());
+	if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, 200, workerPool
+		? [...await tasks.list(), ...await workerPool.list(), ...(coordinator ? coordinator.listMessages() : [])]
+		: await tasks.list());
 	if (request.method === "POST" && url.pathname === "/api/tasks") {
 		let input: unknown;
 		try {
@@ -754,7 +795,11 @@ async function handleRequest(
 		if (input.requestId.length === 0 || input.requestId.length > 200)
 			return writeJson(response, 400, { error: "The request id is invalid." });
 		try {
-			const task = await tasks.create(input.request.trim(), "chat", input.requestId, input.conversationId, input.fileReferences);
+			const task = coordinator && (input.conversationId === undefined || input.conversationId === PersonalAgentCoordinator.conversationId)
+				? await coordinator.submit({ ...input, request: input.request.trim(), mode: input.mode ?? "chat" })
+				: workerPool
+				? await workerPool.create({ ...input, request: input.request.trim(), mode: "chat" }, { urgency: input.delivery === "steer" ? "urgent" : "normal" })
+				: await tasks.create(input.request.trim(), "chat", input.requestId, input.conversationId, input.fileReferences, input.delivery);
 			return writeJson(response, 202, task);
 		} catch (error) {
 			const message = errorText(error);
@@ -763,7 +808,9 @@ async function handleRequest(
 		}
 	}
 	if (request.method === "GET" && url.pathname === "/api/conversations")
-		return writeJson(response, 200, tasks.listConversations());
+		return writeJson(response, 200, workerPool
+			? [...tasks.listConversations(), ...(coordinator ? [{ conversationId: PersonalAgentCoordinator.conversationId, sessionId: PersonalAgentCoordinator.conversationId, preview: "任务总览", title: (await coordinator.overview()).title, cwd: process.cwd(), recency: new Date().toISOString(), tasks: [] }] : []), ...(await workerPool.list()).map((task) => ({ conversationId: task.conversationId, sessionId: task.conversationId, preview: task.request, title: task.conversationTitle ?? task.request.slice(0, 80), cwd: process.cwd(), recency: task.updatedAt, tasks: [] }))]
+			: tasks.listConversations());
 	if (request.method === "GET" && url.pathname === "/api/export")
 		return writeJson(response, 200, await tasks.exportSessions());
 	const conversationEvents = /^\/api\/conversations\/([^/]+)\/events$/u.exec(url.pathname);
@@ -787,7 +834,11 @@ async function handleRequest(
 			return writeJson(response, 400, { error: "Provide a conversation title." });
 		const title = normalizeConversationTitle(input.title);
 		if (title === undefined) return writeJson(response, 400, { error: "Titles must contain 1 to 80 characters." });
-		const renamed = await tasks.renameConversation(id, title);
+		const renamed = coordinator && id === PersonalAgentCoordinator.conversationId
+			? await coordinator.rename(title)
+			: workerPool && await workerPool.hasConversation(id)
+			? await workerPool.renameConversation(id, title)
+			: await tasks.renameConversation(id, title);
 		return renamed ? writeJson(response, 200, { title: renamed }) : writeJson(response, 404, { error: "Conversation not found." });
 	}
 	if (request.method === "DELETE" && conversationDelete) {
@@ -797,7 +848,9 @@ async function handleRequest(
 		} catch {
 			return writeJson(response, 400, { error: "Invalid conversation id." });
 		}
-		return await tasks.deleteConversation(id)
+		return await (coordinator && id === PersonalAgentCoordinator.conversationId
+			? coordinator.delete()
+			: workerPool && await workerPool.hasConversation(id) ? workerPool.deleteConversation(id) : tasks.deleteConversation(id))
 			? writeJson(response, 200, { deleted: true })
 			: writeJson(response, 404, { error: "Conversation not found." });
 	}
@@ -808,7 +861,9 @@ async function handleRequest(
 		} catch {
 			return writeJson(response, 400, { error: "Invalid conversation id." });
 		}
-		return await tasks.cancelConversation(id)
+		return await (coordinator && id === PersonalAgentCoordinator.conversationId
+			? true
+			: workerPool && await workerPool.hasConversation(id) ? workerPool.cancelConversation(id) : tasks.cancelConversation(id))
 			? writeJson(response, 202, { cancelled: true })
 			: writeJson(response, 404, { error: "Conversation not found." });
 	}
@@ -819,7 +874,11 @@ async function handleRequest(
 		} catch {
 			return writeJson(response, 400, { error: "Invalid conversation id." });
 		}
-		return await streamConversation(request, response, tasks, id);
+		return coordinator && id === PersonalAgentCoordinator.conversationId
+			? await streamCoordinatorConversation(request, response, coordinator)
+			: workerPool && await workerPool.hasConversation(id)
+			? await streamWorkerConversation(request, response, workerPool, id)
+			: await streamConversation(request, response, tasks, id);
 	}
 	const taskPath = /^\/api\/tasks\/([^/]+)(?:\/(events))?$/u.exec(url.pathname);
 	if (!taskPath) return writeJson(response, 404, { error: "Not found." });
@@ -829,9 +888,9 @@ async function handleRequest(
 	} catch {
 		return writeJson(response, 400, { error: "Invalid task id." });
 	}
-	const task = await tasks.get(id);
+	const task = coordinator ? (await coordinator.list()).find((item) => item.id === id) ?? (workerPool ? await workerPool.get(id) ?? await tasks.get(id) : await tasks.get(id)) : workerPool ? await workerPool.get(id) ?? await tasks.get(id) : await tasks.get(id);
 	if (!task) return writeJson(response, 404, { error: "Task not found." });
-	if (request.method === "GET" && taskPath[2] === "events") return await streamTask(request, response, tasks, task);
+	if (request.method === "GET" && taskPath[2] === "events") return await streamTask(request, response, tasks, task, workerPool);
 	if (request.method === "GET" && taskPath[2] === undefined) return writeJson(response, 200, task);
 	return writeJson(response, 405, { error: "Method not allowed." });
 }
@@ -847,6 +906,34 @@ function authorizedCompanion(request: IncomingMessage, token: string): boolean {
 	const received = Buffer.from(header.slice("Bearer ".length));
 	const expected = Buffer.from(token);
 	return received.length === expected.length && timingSafeEqual(received, expected);
+}
+
+function companionWaitTimeout(value: string | null): number {
+	if (value === null) return 20_000;
+	const parsed = Number(value);
+	return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= 20_000 ? parsed : 20_000;
+}
+
+function configuredWorkers(count: number, configuredDomains: string | undefined): readonly { readonly id: string; readonly domain: string }[] {
+	const domains = (configuredDomains ?? "general").split(",").map((domain) => domain.trim()).filter(Boolean);
+	if (domains.length === 0 || domains.some((domain) => !/^[a-z0-9][a-z0-9_-]{0,63}$/iu.test(domain)))
+		throw new Error("AGENT_WORKER_DOMAINS must contain comma-separated stable domain ids.");
+	return Array.from({ length: Math.min(count, 32) }, (_, index) => ({ id: `worker-${index + 1}`, domain: domains[index % domains.length]! }));
+}
+
+async function nextCompanionCommand(
+	workerPool: PersonalAgentWorkerPool,
+	coordinatorBroker: PcCommandBroker,
+	timeoutMs: number,
+	): Promise<PcCommand | undefined> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		const coordinatorCommand = await coordinatorBroker.next(Math.min(100, deadline - Date.now()));
+		if (coordinatorCommand) return coordinatorCommand;
+		const workerCommand = await workerPool.nextPcCommand(Math.min(250, deadline - Date.now()));
+		if (workerCommand) return workerCommand;
+	}
+	return undefined;
 }
 
 function isPcCommandResult(value: unknown): value is PcCommandResult {
@@ -1023,6 +1110,7 @@ function isCreateTaskRequest(value: unknown): value is CreateTaskRequest {
 		typeof value.requestId === "string" &&
 		(!("mode" in value) || value.mode === "chat" || value.mode === "research") &&
 		(!("conversationId" in value) || typeof value.conversationId === "string") &&
+		(!("delivery" in value) || value.delivery === undefined || value.delivery === "steer" || value.delivery === "followUp") &&
 		(!("fileReferences" in value) || value.fileReferences === undefined || isTaskFileReferences(value.fileReferences))
 	);
 }
@@ -1139,6 +1227,7 @@ async function streamTask(
 	response: ServerResponse,
 	tasks: DurableTaskService,
 	initial: ResearchTask,
+	workerPool?: PersonalAgentWorkerPool,
 ): Promise<void> {
 	response.writeHead(200, {
 		"Content-Type": "text/event-stream; charset=utf-8",
@@ -1167,12 +1256,91 @@ async function streamTask(
 	send(initial);
 	if (isTerminal(initial)) return cleanup();
 	poll = setInterval(() => {
-		void tasks.get(initial.id).then((current) => {
+		void (workerPool?.get(initial.id) ?? tasks.get(initial.id)).then((current) => {
 			if (!active || !current) return;
 			send(current);
 			if (isTerminal(current)) cleanup();
 		});
 	}, 750);
+}
+
+async function streamWorkerConversation(
+	request: IncomingMessage,
+	response: ServerResponse,
+	workerPool: PersonalAgentWorkerPool,
+	conversationId: string,
+): Promise<void> {
+	response.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+	let active = true;
+	let poll: NodeJS.Timeout | undefined;
+	let heartbeat: NodeJS.Timeout | undefined;
+	const seen = new Map<string, string>();
+	const cleanup = (): void => {
+		if (!active) return;
+		active = false;
+		if (poll) clearInterval(poll);
+		if (heartbeat) clearInterval(heartbeat);
+		response.off("close", cleanup);
+		response.end();
+	};
+	const send = (event: "snapshot" | "task", value: ResearchTask | readonly ResearchTask[]): void => {
+		if (active) response.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
+	};
+	response.once("close", cleanup);
+	const snapshot = await workerPool.listConversation(conversationId);
+	for (const task of snapshot) seen.set(task.id, JSON.stringify(task));
+	send("snapshot", snapshot);
+	poll = setInterval(() => {
+		void workerPool.listConversation(conversationId).then((current) => {
+			if (!active) return;
+			for (const task of current) {
+				const serialized = JSON.stringify(task);
+				if (seen.get(task.id) === serialized) continue;
+				seen.set(task.id, serialized);
+				send("task", task);
+			}
+		});
+	}, 750);
+	heartbeat = setInterval(() => { if (active) response.write(": keep-alive\n\n"); }, 15_000);
+}
+
+async function streamCoordinatorConversation(
+	request: IncomingMessage,
+	response: ServerResponse,
+	coordinator: PersonalAgentCoordinator,
+): Promise<void> {
+	response.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+	let active = true;
+	let poll: NodeJS.Timeout | undefined;
+	let heartbeat: NodeJS.Timeout | undefined;
+	const seen = new Map<string, string>();
+	const cleanup = (): void => {
+		if (!active) return;
+		active = false;
+		if (poll) clearInterval(poll);
+		if (heartbeat) clearInterval(heartbeat);
+		response.off("close", cleanup);
+		response.end();
+	};
+	const send = (event: "snapshot" | "task", value: ResearchTask | readonly ResearchTask[]): void => {
+		if (active) response.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
+	};
+	response.once("close", cleanup);
+	const snapshot = await coordinator.listConversation(PersonalAgentCoordinator.conversationId);
+	for (const task of snapshot) seen.set(task.id, JSON.stringify(task));
+	send("snapshot", snapshot);
+	poll = setInterval(() => {
+		void coordinator.listConversation(PersonalAgentCoordinator.conversationId).then((current) => {
+			if (!active) return;
+			for (const task of current) {
+				const serialized = JSON.stringify(task);
+				if (seen.get(task.id) === serialized) continue;
+				seen.set(task.id, serialized);
+				send("task", task);
+			}
+		});
+	}, 750);
+	heartbeat = setInterval(() => { if (active) response.write(": keep-alive\n\n"); }, 15_000);
 }
 
 async function streamConversation(

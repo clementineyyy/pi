@@ -61,6 +61,7 @@ test(
 				AGENT_MODEL_ID: "approval-browser-test-model",
 				AGENT_MODEL_API_KEY: "approval-browser-test-key",
 				AGENT_PC_COMPANION_TOKEN: "approval-browser-test-companion-token",
+				AGENT_PERMISSION_MODE: "approval",
 				AGENT_SESSION_ARCHIVE_DIR: sessionDir,
 			},
 			staticAssets: assets,

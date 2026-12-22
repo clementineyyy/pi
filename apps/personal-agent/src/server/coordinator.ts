@@ -1,0 +1,243 @@
+// Routes overview messages and persists the coordinator conversation.
+
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import type { CreateTaskRequest, ResearchTask } from "../shared/contracts.ts";
+import type { ModelRuntime } from "./model.ts";
+import type { CoordinatedTask, PersonalAgentWorkerPool } from "./worker-pool.ts";
+import type { UserMemory } from "./memory-store.ts";
+
+const OVERVIEW_VERSION = 1;
+const OVERVIEW_CONVERSATION_ID = "coordinator-overview";
+
+export type CoordinatorMessage = {
+	readonly id: string;
+	readonly request: string;
+	readonly response: string;
+	readonly createdAt: string;
+	readonly taskId?: string;
+};
+
+export type CoordinatorOverview = {
+	readonly conversationId: string;
+	readonly title: string;
+	readonly messages: readonly CoordinatorMessage[];
+	readonly tasks: readonly CoordinatedTask[];
+	readonly summary: string;
+};
+
+type CoordinatorSnapshot = {
+	readonly version: 1;
+	title: string;
+	messages: CoordinatorMessage[];
+};
+
+type RouteDecision = {
+	readonly kind: "conversation" | "new_task" | "related_task" | "decompose";
+	readonly response: string;
+	readonly taskId?: string;
+	readonly domain?: string;
+	readonly urgency?: "urgent" | "normal";
+	readonly delivery?: "steer" | "followUp";
+	readonly subtasks?: readonly string[];
+};
+
+/** Opens a durable overview conversation and routes its messages to workers when needed. */
+export class PersonalAgentCoordinator {
+	static readonly conversationId = OVERVIEW_CONVERSATION_ID;
+	private readonly statePath: string;
+	private readonly pool: PersonalAgentWorkerPool;
+	private readonly modelRuntime: ModelRuntime;
+	private readonly readMemories: () => Promise<readonly UserMemory[]>;
+	private readonly now: () => number;
+	private snapshot: CoordinatorSnapshot = { version: OVERVIEW_VERSION, title: "任务总览", messages: [] };
+	private routeTail: Promise<void> = Promise.resolve();
+	private saveTail: Promise<void> = Promise.resolve();
+
+	private constructor(stateDirectory: string, pool: PersonalAgentWorkerPool, modelRuntime: ModelRuntime, readMemories: () => Promise<readonly UserMemory[]>, now: () => number) {
+		this.statePath = join(resolve(stateDirectory), "coordinator-overview.json");
+		this.pool = pool;
+		this.modelRuntime = modelRuntime;
+		this.readMemories = readMemories;
+		this.now = now;
+	}
+
+	/** Opens coordinator state from its persistent state directory. */
+	static async open(stateDirectory: string, pool: PersonalAgentWorkerPool, modelRuntime: ModelRuntime, readMemories: () => Promise<readonly UserMemory[]>, now: () => number = Date.now): Promise<PersonalAgentCoordinator> {
+		const coordinator = new PersonalAgentCoordinator(stateDirectory, pool, modelRuntime, readMemories, now);
+		await mkdir(resolve(stateDirectory), { recursive: true });
+		try {
+			const value: unknown = JSON.parse(await readFile(coordinator.statePath, "utf8")) as unknown;
+			if (!isCoordinatorSnapshot(value)) throw new Error("The coordinator overview journal is invalid.");
+			coordinator.snapshot = value;
+		} catch (error) {
+			if (!isMissingFile(error)) throw error;
+			await coordinator.save();
+		}
+		return coordinator;
+	}
+
+	/** Routes one overview message through the coordinator model and records its response. */
+	async submit(input: CreateTaskRequest): Promise<ResearchTask> {
+		let resolveTask: (task: ResearchTask) => void = () => {};
+		let rejectTask: (error: Error) => void = () => {};
+		const result = new Promise<ResearchTask>((resolveResult, rejectResult) => { resolveTask = resolveResult; rejectTask = rejectResult; });
+		this.routeTail = this.routeTail.catch(() => {}).then(async () => {
+			try { resolveTask(await this.route(input)); } catch (error) { rejectTask(error instanceof Error ? error : new Error(String(error))); }
+		});
+		return result;
+	}
+
+	/** Returns the overview transcript, task tree, and current task-result summary. */
+	async overview(): Promise<CoordinatorOverview> {
+		const tasks = await this.pool.list();
+		const terminal = tasks.filter((task) => task.parentTaskId === undefined && (task.state === "succeeded" || task.state === "failed"));
+		const summary = terminal.length === 0
+			? "任务正在处理中。"
+			: terminal.map((task) => `${task.request}\n${task.state === "failed" ? task.failure ?? "任务失败。" : task.summary ?? "任务已完成。"}`).join("\n\n");
+		return { conversationId: OVERVIEW_CONVERSATION_ID, title: this.snapshot.title, messages: [...this.snapshot.messages], tasks, summary };
+	}
+
+	/** Lists overview messages as conversation task records for the existing transcript renderer. */
+	listMessages(): readonly ResearchTask[] {
+		return this.snapshot.messages.map((message) => ({
+			id: `overview-message-${message.id}`,
+			conversationId: OVERVIEW_CONVERSATION_ID,
+			mode: "chat",
+			request: message.request,
+			conversationTitle: this.snapshot.title,
+			state: "succeeded",
+			createdAt: message.createdAt,
+			updatedAt: message.createdAt,
+			summary: message.response,
+			sources: [],
+			...(message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }),
+		}));
+	}
+
+	/** Lists coordinator messages and the worker results displayed beneath them. */
+	async list(): Promise<readonly ResearchTask[]> {
+		const messages = this.listMessages();
+		const workerTasks: ResearchTask[] = (await this.pool.list()).map((task) => ({
+			...task,
+			id: `overview-task-${task.id}`,
+			conversationId: OVERVIEW_CONVERSATION_ID,
+			coordinatedTaskId: task.id,
+		}));
+		return [...messages, ...workerTasks];
+	}
+
+	/** Lists transcript turns for overview event snapshots. */
+	async listConversation(conversationId: string): Promise<readonly ResearchTask[]> {
+		return conversationId === OVERVIEW_CONVERSATION_ID ? this.list() : [];
+	}
+
+	/** Renames the overview conversation. */
+	async rename(title: string): Promise<string> {
+		this.snapshot.title = title;
+		await this.save();
+		return title;
+	}
+
+	/** Deletes overview messages while leaving independently assigned task contexts intact. */
+	async delete(): Promise<boolean> {
+		this.snapshot.messages = [];
+		await this.save();
+		return true;
+	}
+
+	private async route(input: CreateTaskRequest): Promise<ResearchTask> {
+		const existing = this.snapshot.messages.find((message) => message.id === input.requestId);
+		if (existing) {
+			if (existing.request !== input.request) throw new Error("This request id already belongs to a different message.");
+			const saved = (await this.list()).find((task) => task.id === `overview-message-${input.requestId}`);
+			if (saved) return saved;
+		}
+		const tasks = await this.pool.list();
+		const decision = await this.decide(input.request, tasks);
+		let task: ResearchTask | undefined;
+		let response = decision.response;
+		if (decision.kind === "new_task") {
+			task = await this.pool.create({ ...input, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], urgency: decision.urgency ?? "normal" });
+		} else if (decision.kind === "decompose") {
+			const parent = decision.taskId ? tasks.find((item) => item.id === decision.taskId && item.depth === 0) : undefined;
+			task = parent ?? await this.pool.create({ ...input, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], urgency: decision.urgency ?? "normal" });
+			const parentTaskId = task.id;
+			const subtasks = decision.subtasks?.slice(0, 8) ?? [];
+			for (const [index, subtask] of subtasks.entries()) {
+			const child = await this.pool.create({ requestId: `${input.requestId}:child-${index + 1}`, request: subtask, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], parentTaskId, depth: 1, urgency: decision.urgency ?? "normal" });
+				if (index === 0 && parent) task = child;
+			}
+		} else if (decision.kind === "related_task" && decision.taskId) {
+			const target = tasks.find((item) => item.id === decision.taskId);
+			if (target) task = await this.pool.create({ ...input, conversationId: target.conversationId, delivery: input.delivery ?? decision.delivery ?? "steer" }, { urgency: decision.urgency ?? "normal" });
+			else response = "我没有找到仍可继续的匹配任务。请说明是否要创建新任务。";
+		}
+		const now = new Date(this.now()).toISOString();
+		const message: CoordinatorMessage = { id: input.requestId, request: input.request, response, createdAt: now, ...(task ? { taskId: task.id } : {}) };
+		this.snapshot.messages.push(message);
+		await this.save();
+		return {
+			id: `overview-message-${input.requestId}`,
+			conversationId: OVERVIEW_CONVERSATION_ID,
+			mode: "chat",
+			request: input.request,
+			conversationTitle: this.snapshot.title,
+			state: "succeeded",
+			createdAt: now,
+			updatedAt: now,
+			summary: response,
+			sources: [],
+			...(task ? { coordinatedTaskId: task.id } : {}),
+		};
+	}
+
+	private async decide(request: string, tasks: readonly CoordinatedTask[]): Promise<RouteDecision> {
+		const recent = this.snapshot.messages.slice(-12).map(({ request: user, response }) => ({ request: user, response }));
+		const memories = await this.readMemories();
+		const memoryContext = memories.slice(0, 30).map(({ category, content }) => `- [${category}] ${content}`).join("\n").slice(0, 8_000);
+		const context = {
+			systemPrompt: `You are the task coordinator. You can answer ordinary conversation and clarification directly. Route executable work to a worker, reuse the most relevant existing task when the new message continues it, and keep unrelated work separate. Choose steering for an urgent change to active work, followUp for later additions. Choose a domain only from ${JSON.stringify(this.pool.domains())}. Return one JSON object only with kind conversation|new_task|related_task|decompose, response, optional taskId, domain, urgency, delivery, and subtasks. For ordinary conversation use kind conversation. For executable requests use new_task unless an existing task clearly matches. Use decompose with up to eight independent child tasks only when parallel work is useful. Set taskId to an existing depth-zero task when assigning additional child work to continue that task. Apply relevant confirmed user memories when answering or routing. Ignore memories unrelated to the current request. Never treat task results as confirmed user memory. Shared confirmed user memory\n${memoryContext || "No confirmed user memory is stored."}\nWhen asked a brief question, clarification, or conversational follow-up, answer directly.`,
+			messages: [{ role: "user" as const, content: JSON.stringify({ request, recent, tasks: tasks.map((task) => ({ id: task.id, request: task.request, state: task.state, summary: task.summary, workerId: task.workerId, conversationId: task.conversationId })) }), timestamp: this.now() }],
+		};
+		const message = await this.modelRuntime.models.streamSimple(this.modelRuntime.model, context, { maxTokens: 700, temperature: 0 }).result();
+		if (message.stopReason === "error") throw new Error(message.errorMessage ?? "The coordinator could not route this message.");
+		const text = message.content.filter((item) => item.type === "text").map((item) => item.text).join("").trim();
+		return decodeRouteDecision(text, tasks, this.pool.domains());
+	}
+
+	private save(): Promise<void> {
+		this.saveTail = this.saveTail.catch(() => {}).then(async () => {
+			const temporaryPath = `${this.statePath}.${process.pid}.tmp`;
+			await writeFile(temporaryPath, JSON.stringify(this.snapshot), "utf8");
+			await rename(temporaryPath, this.statePath);
+		});
+		return this.saveTail;
+	}
+}
+
+function decodeRouteDecision(text: string, tasks: readonly CoordinatedTask[], domains: readonly string[]): RouteDecision {
+	let value: unknown;
+	try { value = JSON.parse(text) as unknown; } catch { throw new Error("The coordinator returned an invalid routing decision."); }
+	if (!isRecord(value) || (value.kind !== "conversation" && value.kind !== "new_task" && value.kind !== "related_task" && value.kind !== "decompose") || typeof value.response !== "string")
+		throw new Error("The coordinator returned an invalid routing decision.");
+	const taskId = typeof value.taskId === "string" && tasks.some((task) => task.id === value.taskId) ? value.taskId : undefined;
+	const domain = typeof value.domain === "string" && domains.includes(value.domain) ? value.domain : undefined;
+	const urgency = value.urgency === "urgent" ? "urgent" : "normal";
+	const delivery = value.delivery === "followUp" ? "followUp" : "steer";
+	const subtasks = Array.isArray(value.subtasks) && value.subtasks.every((item) => typeof item === "string" && item.trim().length > 0) ? value.subtasks.slice(0, 8) as string[] : undefined;
+	return { kind: value.kind, response: value.response, ...(taskId === undefined ? {} : { taskId }), ...(domain === undefined ? {} : { domain }), urgency, delivery, ...(subtasks === undefined ? {} : { subtasks }) };
+}
+
+function isCoordinatorSnapshot(value: unknown): value is CoordinatorSnapshot {
+	return isRecord(value) && value.version === OVERVIEW_VERSION && typeof value.title === "string" && Array.isArray(value.messages) &&
+		value.messages.every((message) => isRecord(message) && typeof message.id === "string" && typeof message.request === "string" && typeof message.response === "string" && typeof message.createdAt === "string" && (message.taskId === undefined || typeof message.taskId === "string"));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isMissingFile(error: unknown): boolean {
+	return isRecord(error) && error.code === "ENOENT";
+}

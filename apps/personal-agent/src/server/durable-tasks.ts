@@ -18,6 +18,7 @@ import {
 	type ToolHookCall,
 	type TaskId,
 } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -35,6 +36,7 @@ import type {
 	ResearchTask,
 	TaskFileReference,
 	TaskMode,
+	TaskMessageDelivery,
 	TaskSource,
 	UpdateProactiveTaskRequest,
 } from "../shared/contracts.ts";
@@ -73,6 +75,7 @@ import { createMcpPackageAdapter, discoverMcpPackageToolSchemas, verifyMcpPackag
 import { loadImportedCapabilityPackage, parseCapabilityPackageArchive, writeImportedPackageDirectory } from "./capabilities/package-import.ts";
 import { fetchGitHubCapabilityPackageArchive, resolveGitHubCapabilityPackageRevision } from "./capabilities/github-package-source.ts";
 import { openMemoryStore } from "./memory-store.ts";
+import { createWorkerDelegationExtension, type WorkerTaskDelegation } from "./worker-delegation-tool.ts";
 import { createMemoryExtension } from "./memory-tools.ts";
 
 type PendingCapabilityPackageImport = {
@@ -118,6 +121,7 @@ function importedPackageRoot(sessionArchiveDir: string, packageId: string): stri
 type PersonalAgentTaskMetadata = {
 	request: string;
 	mode: TaskMode;
+	delivery?: TaskMessageDelivery;
 	submittedAt: string;
 	fileReferences?: TaskFileReference[];
 };
@@ -206,7 +210,7 @@ const PersonalAgentTaskMetadata = defineDocFamily<PersonalAgentTaskMetadata, str
 	scope: "conversation",
 	history: "latest",
 	fork: "initial",
-	initial: () => ({ request: "", mode: "chat", submittedAt: "", fileReferences: [] }),
+	initial: () => ({ request: "", mode: "chat", delivery: "steer", submittedAt: "", fileReferences: [] }),
 	checkpointWhen: () => true,
 });
 
@@ -295,6 +299,7 @@ export type DurableTaskServiceOptions = {
 	readonly storage?: Storage;
 	readonly storagePath?: string;
 	readonly sessionArchiveDir?: string;
+	readonly capabilityPackageDir?: string;
 	readonly memoryDir?: string;
 	readonly generatedCloudFilesDir?: string;
 	readonly pcCommandBroker?: PcCommandBroker;
@@ -314,6 +319,7 @@ export type DurableTaskServiceOptions = {
 	readonly capabilityPackageFetcher?: typeof fetch;
 	readonly schedulerIntervalMs?: number;
 	readonly proactiveTimeoutMs?: Partial<Record<TaskMode, number>>;
+	readonly workerTaskDelegation?: WorkerTaskDelegation;
 };
 
 /** Opens the persistent pi-durable runtime and its browser task adapter. */
@@ -323,15 +329,16 @@ export async function openDurableTaskService(
 	options: DurableTaskServiceOptions = {},
 ): Promise<DurableTaskService> {
 	const sessionArchiveDir = resolve(options.sessionArchiveDir ?? ".personal-agent-data/sessions");
+	const capabilityPackageDir = resolve(options.capabilityPackageDir ?? sessionArchiveDir);
 	const memoryStore = await openMemoryStore(resolve(options.memoryDir ?? resolve(sessionArchiveDir, "..", "memory")));
 	const clarificationStore = await openClarificationStore(resolve(sessionArchiveDir, "clarifications.jsonl"));
 	const deletedProactiveTasks = new Map(await readDeletedProactiveTasks(sessionArchiveDir));
 	const deletedProactiveTaskIds = new Set(deletedProactiveTasks.keys());
 	const configuredPackages = options.capabilityPackages ?? [];
 	const availablePackages = options.availableCapabilityPackages ?? [];
-	const packageStorePath = resolve(sessionArchiveDir, "installed-capability-packages.json");
+	const packageStorePath = resolve(capabilityPackageDir, "installed-capability-packages.json");
 	const persistedCapabilityPackageIds = await readInstalledPackageIds(packageStorePath);
-	const disabledCapabilityPackageStorePath = resolve(sessionArchiveDir, "disabled-capability-packages.json");
+	const disabledCapabilityPackageStorePath = resolve(capabilityPackageDir, "disabled-capability-packages.json");
 	const disabledCapabilityPackageIds = await readDisabledCapabilityPackageIds(disabledCapabilityPackageStorePath);
 	const packageById = new Map([...configuredPackages, ...availablePackages].map((item) => [item.manifest.id, item]));
 	for (const item of packageById.values()) {
@@ -340,7 +347,7 @@ export async function openDurableTaskService(
 	}
 	const installedPackages = [...configuredPackages];
 	for (const packageId of persistedCapabilityPackageIds) {
-		const installed = packageById.get(packageId) ?? await loadImportedCapabilityPackage(importedPackageRoot(sessionArchiveDir, packageId), packageId);
+		const installed = packageById.get(packageId) ?? await loadImportedCapabilityPackage(importedPackageRoot(capabilityPackageDir, packageId), packageId);
 		if (!installedPackages.some((item) => item.manifest.id === packageId)) installedPackages.push(installed);
 	}
 	const serviceOptions: DurableTaskServiceOptions = {
@@ -348,6 +355,7 @@ export async function openDurableTaskService(
 		capabilityPackages: installedPackages,
 		availableCapabilityPackages: availablePackages,
 		capabilityPackageStorePath: packageStorePath,
+		capabilityPackageDir,
 		persistedCapabilityPackageIds,
 		disabledCapabilityPackageIds,
 		disabledCapabilityPackageStorePath,
@@ -373,6 +381,8 @@ export async function openDurableTaskService(
 	});
 	const memoryExtension = createMemoryExtension(memoryStore, () => taskService?.recentUserStatements() ?? []);
 	registry.install(memoryExtension);
+	const workerDelegationExtension = options.workerTaskDelegation ? createWorkerDelegationExtension(options.workerTaskDelegation) : undefined;
+	if (workerDelegationExtension) registry.install(workerDelegationExtension);
 	registry.install(executionProgress.extension);
 	const clarificationExtension = createClarificationExtension({
 		store: clarificationStore,
@@ -458,7 +468,7 @@ export async function openDurableTaskService(
 	if (pcCompanionExtension) registry.install(pcCompanionExtension);
 	let harness: Harness | undefined;
 	try {
-		const storage = options.storage ?? new MemoryStorage();
+		const storage = options.storage ?? (options.storagePath ? await openNodeSqliteStorage(resolve(options.storagePath)) : new MemoryStorage());
 		harness = await Harness.open(
 			storage,
 			{
@@ -486,6 +496,7 @@ export async function openDurableTaskService(
 			promptInjectionExtension,
 			memoryStore,
 			memoryExtension,
+			workerDelegationExtension,
 			sessionIndex,
 			deletedProactiveTaskIds,
 			deletedProactiveTasks,
@@ -534,6 +545,7 @@ export class DurableTaskService {
 	private readonly promptInjectionExtension: ReturnType<typeof createPromptInjectionExtension>;
 	private readonly memoryStore: Awaited<ReturnType<typeof openMemoryStore>>;
 	private readonly memoryExtension: ReturnType<typeof createMemoryExtension>;
+	private readonly workerDelegationExtension: ReturnType<typeof createWorkerDelegationExtension> | undefined;
 	private readonly generatedCloudFileExtension: ReturnType<typeof createGeneratedCloudFileExtension> | undefined;
 	private capabilityExtension: ReturnType<typeof createCapabilityExtension>;
 	private capabilityPackages: InstalledCapabilityPackage[];
@@ -552,6 +564,7 @@ export class DurableTaskService {
 	private readonly schedulerIntervalMs: number;
 	private readonly proactiveTimeoutMs: Record<TaskMode, number>;
 	private readonly sessionArchiveDir: string;
+	private readonly capabilityPackageDir: string;
 	private readonly generatedCloudFilesDir: string | undefined;
 	private readonly sessionIndex: PersonalAgentSessionIndex;
 	private readonly deletedProactiveTaskIds: Set<string>;
@@ -589,6 +602,7 @@ export class DurableTaskService {
 		promptInjectionExtension: ReturnType<typeof createPromptInjectionExtension>,
 		memoryStore: Awaited<ReturnType<typeof openMemoryStore>>,
 		memoryExtension: ReturnType<typeof createMemoryExtension>,
+		workerDelegationExtension: ReturnType<typeof createWorkerDelegationExtension> | undefined,
 		sessionIndex: PersonalAgentSessionIndex,
 		deletedProactiveTaskIds: Set<string>,
 		deletedProactiveTasks: Map<string, DeletionRecord>,
@@ -610,10 +624,12 @@ export class DurableTaskService {
 		this.promptInjectionExtension = promptInjectionExtension;
 		this.memoryStore = memoryStore;
 		this.memoryExtension = memoryExtension;
+		this.workerDelegationExtension = workerDelegationExtension;
 		this.now = options.now ?? Date.now;
 		this.schedulerIntervalMs = options.schedulerIntervalMs ?? 1_000;
 		this.proactiveTimeoutMs = { chat: options.proactiveTimeoutMs?.chat ?? 120_000, research: options.proactiveTimeoutMs?.research ?? 300_000 };
 		this.sessionArchiveDir = resolve(options.sessionArchiveDir ?? ".personal-agent-data/sessions");
+		this.capabilityPackageDir = resolve(options.capabilityPackageDir ?? this.sessionArchiveDir);
 		this.generatedCloudFilesDir = options.generatedCloudFilesDir ? resolve(options.generatedCloudFilesDir) : undefined;
 		this.generatedCloudFileExtension = this.generatedCloudFilesDir
 			? createGeneratedCloudFileExtension(this.generatedCloudFilesDir, (registration) => this.recordGeneratedCloudFile(registration))
@@ -787,6 +803,7 @@ export class DurableTaskService {
 					...this.capabilityAdapterExtensions(),
 					this.capabilityExtension,
 					this.memoryExtension,
+					...(this.workerDelegationExtension ? [this.workerDelegationExtension] : []),
 				],
 				instructions: instructionsFor(false, this.hasCapabilityAdapterTool("public_web_search")),
 			},
@@ -858,6 +875,7 @@ export class DurableTaskService {
 					...this.capabilityAdapterExtensions(),
 					this.capabilityExtension,
 					this.memoryExtension,
+					...(this.workerDelegationExtension ? [this.workerDelegationExtension] : []),
 				],
 				instructions: instructionsFor(false, this.hasCapabilityAdapterTool("public_web_search")),
 			},
@@ -1254,6 +1272,7 @@ export class DurableTaskService {
 					...this.capabilityAdapterExtensions(),
 					this.capabilityExtension,
 					this.memoryExtension,
+					...(this.workerDelegationExtension ? [this.workerDelegationExtension] : []),
 				],
 				instructions: instructionsFor(false, this.hasCapabilityAdapterTool("public_web_search")),
 			},
@@ -1303,15 +1322,16 @@ export class DurableTaskService {
 		requestId: string,
 		requestedConversationId?: string,
 		fileReferences?: readonly TaskFileReference[],
+		delivery: TaskMessageDelivery = "steer",
 	): Promise<ResearchTask> {
 		const recoveredFileReferences = fileReferences ?? this.recoveredSubmissionFileReferences.get(requestId);
-		const signature = JSON.stringify([request, mode, requestedConversationId ?? null, recoveredFileReferences ?? []]);
+		const signature = JSON.stringify([request, mode, requestedConversationId ?? null, recoveredFileReferences ?? [], delivery]);
 		const active = this.activeRequests.get(requestId);
 		if (active) {
 			if (active.signature !== signature) throw new Error("This request id already belongs to a different message.");
 			return active.task;
 		}
-		const task = this.createTask(request, mode, requestId, requestedConversationId, recoveredFileReferences);
+		const task = this.createTask(request, mode, requestId, requestedConversationId, recoveredFileReferences, delivery);
 		this.activeRequests.set(requestId, { signature, task });
 		try {
 			return await task;
@@ -1326,6 +1346,7 @@ export class DurableTaskService {
 		requestId: string,
 		requestedConversationId: string | undefined,
 		fileReferences: readonly TaskFileReference[] | undefined,
+		delivery: TaskMessageDelivery,
 	): Promise<ResearchTask> {
 		const duplicate = await this.findRequest(requestId);
 		if (duplicate) {
@@ -1333,6 +1354,7 @@ export class DurableTaskService {
 			if (
 				task?.request === request &&
 				task.mode === mode &&
+				(duplicate.delivery ?? "steer") === delivery &&
 				(requestedConversationId === undefined || task.conversationId === requestedConversationId) &&
 				JSON.stringify(task.fileReferences ?? []) === JSON.stringify(fileReferences ?? [])
 			) {
@@ -1361,6 +1383,7 @@ export class DurableTaskService {
 					...this.capabilityAdapterExtensions(),
 					this.capabilityExtension,
 					this.memoryExtension,
+					...(this.workerDelegationExtension ? [this.workerDelegationExtension] : []),
 				],
 				instructions: instructionsFor(generateTitle, this.hasCapabilityAdapterTool("public_web_search")),
 			},
@@ -1383,13 +1406,14 @@ export class DurableTaskService {
 				const metadata = await tx.doc(PersonalAgentTaskMetadata, conversation.id, requestId, requestId);
 				metadata.request = request;
 				metadata.mode = mode;
+				metadata.delivery = delivery;
 				metadata.submittedAt = submittedAt;
 				metadata.fileReferences = [...(fileReferences ?? [])];
 				return conversation.submit(tx, {
 					type: "input",
 					content: formatTaskRequestForModel(request, fileReferences),
 					requestId,
-					whenBusy: "reject",
+					whenBusy: delivery,
 					entry: { kind: USER_ENTRY_KIND, data: { mode, submittedAt, requestId, request } },
 				});
 			}, BACKGROUND_CONTEXT);
@@ -1630,7 +1654,7 @@ export class DurableTaskService {
 	/** Checks installed GitHub packages for newer immutable commits without changing installed state. */
 	async listCapabilityPackageUpdates() {
 		const packages = this.capabilityPackages.filter((item) => !item.builtIn && !this.configuredCapabilityPackageIds.has(item.manifest.id) &&
-			item.packageRoot === importedPackageRoot(this.sessionArchiveDir, item.manifest.id) &&
+			item.packageRoot === importedPackageRoot(this.capabilityPackageDir, item.manifest.id) &&
 			item.source?.kind === "github" && item.source.url && item.source.commit);
 		return Promise.all(packages.map(async (item) => {
 			try {
@@ -1725,7 +1749,7 @@ export class DurableTaskService {
 			await verifyMcpPackageSteps(manifest, this.capabilityPackageFetcher);
 		}
 		const nextPackages: InstalledCapabilityPackage[] = [...installedWithoutCurrent];
-		const target = importedPackageRoot(this.sessionArchiveDir, packageId);
+		const target = importedPackageRoot(this.capabilityPackageDir, packageId);
 		const temporary = `${target}.${randomUUID()}.tmp`;
 		const backup = `${target}.${randomUUID()}.backup`;
 		const previousPackages = this.capabilityPackages;
@@ -1789,7 +1813,7 @@ export class DurableTaskService {
 	private installedGitHubPackageForUpdate(packageId: string): InstalledCapabilityPackage {
 		if (this.configuredCapabilityPackageIds.has(packageId)) throw new Error("Configured packages cannot be updated from this catalog.");
 		const item = this.capabilityPackages.find((candidate) => candidate.manifest.id === packageId);
-		if (!item || item.packageRoot !== importedPackageRoot(this.sessionArchiveDir, packageId) ||
+		if (!item || item.packageRoot !== importedPackageRoot(this.capabilityPackageDir, packageId) ||
 			item.source?.kind !== "github" || !item.source.url || !item.source.commit)
 			throw new Error("This installed package has no GitHub update source.");
 		return item;
@@ -1896,7 +1920,7 @@ export class DurableTaskService {
 				if (nextPackages.some((installed) => installed.manifest.capabilities.some((capability) => item.manifest.capabilities.some((candidate) => candidate.id === capability.id))))
 					throw new Error(`Installing ${item.manifest.id} would duplicate an installed capability ID.`);
 				if (item === pending.package) {
-					const target = importedPackageRoot(this.sessionArchiveDir, item.manifest.id);
+					const target = importedPackageRoot(this.capabilityPackageDir, item.manifest.id);
 					const temporary = `${target}.${randomUUID()}.tmp`;
 					temporaryDirectories.push(temporary);
 					await mkdir(temporary, { recursive: true });
@@ -2030,7 +2054,7 @@ export class DurableTaskService {
 		}
 		const nextPersistedIds = new Set([...this.persistedCapabilityPackageIds].filter((id) => id !== packageId));
 		await writeInstalledPackageIds(this.capabilityPackageStorePath, [...nextPersistedIds]);
-		await rm(importedPackageRoot(this.sessionArchiveDir, packageId), { recursive: true, force: true });
+		await rm(importedPackageRoot(this.capabilityPackageDir, packageId), { recursive: true, force: true });
 		await deleteCapabilityPackageSettings(resolve(this.sessionArchiveDir, "capability-package-settings"), packageId);
 		this.capabilityPackages = nextPackages;
 		this.capabilityExtension = nextExtension;
@@ -3091,7 +3115,7 @@ export class DurableTaskService {
 		return durableConversationId;
 	}
 
-	private async findRequest(requestId: string): Promise<{ readonly task: ResearchTask } | undefined> {
+	private async findRequest(requestId: string): Promise<{ readonly task: ResearchTask; readonly delivery: TaskMessageDelivery } | undefined> {
 		for (const record of await this.scanConversations()) {
 			if (await this.isConversationDeleted(String(record.id))) continue;
 			const conversation = await this.harness.conversation(record.id, BACKGROUND_CONTEXT);
@@ -3104,7 +3128,7 @@ export class DurableTaskService {
 			const metadata = await this.harness.snapshot(PersonalAgentTaskMetadata, record.id, requestId, BACKGROUND_CONTEXT);
 			if (!metadata) return undefined;
 			const task = await this.taskFromMetadata(conversation, requestId, metadata, submission);
-			return task ? { task } : undefined;
+			return task ? { task, delivery: metadata.delivery ?? "steer" } : undefined;
 		}
 		return undefined;
 	}

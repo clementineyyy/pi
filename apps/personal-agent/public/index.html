@@ -33,7 +33,8 @@
 					</nav>
 				</div>
 				<section class="history-section" aria-labelledby="history-title">
-					<div class="history-heading"><h2 id="history-title">最近对话</h2><button id="refresh-tasks" class="icon-button" type="button" aria-label="刷新对话历史" title="刷新"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.4 8A6.5 6.5 0 0 0 5 5.3L3.5 7M3.5 7V3.8M3.5 7h3.2M3.6 12A6.5 6.5 0 0 0 15 14.7l1.5-1.7M16.5 13v3.2M16.5 13h-3.2"/></svg></button></div>
+					<div class="history-heading"><h2 id="history-title">工作任务</h2><button id="refresh-tasks" class="icon-button" type="button" aria-label="刷新任务" title="刷新"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.4 8A6.5 6.5 0 0 0 5 5.3L3.5 7M3.5 7V3.8M3.5 7h3.2M3.6 12A6.5 6.5 0 0 0 15 14.7l1.5-1.7M16.5 13v3.2M16.5 13h-3.2"/></svg></button></div>
+					<div class="task-tree-tabs" role="tablist" aria-label="任务导航视图"><button id="task-tree-workers" type="button" role="tab" aria-selected="true">按 worker</button><button id="task-tree-flat" type="button" role="tab" aria-selected="false">全部任务</button></div>
 					<div id="task-list" class="history-list" aria-label="对话历史" aria-live="polite"><div class="history-loading"><span class="spinner" aria-hidden="true"></span><span>正在加载…</span></div></div>
 				</section>
 				<div class="sidebar-bottom">
@@ -50,7 +51,10 @@
 						<button class="mobile-menu icon-button" id="mobile-menu" type="button" aria-label="打开导航"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg></button>
 						<div class="model-menu"><span class="model-name">Cooky</span><span class="model-subtitle">Personal Agent</span><span class="connection-indicator" id="connection-status" role="status"><i aria-hidden="true"></i><span>连接中</span></span></div>
 						<div class="current-conversation-title" id="current-conversation-title" aria-label="当前对话标题" hidden></div>
-						<button class="topbar-more icon-button" id="open-settings" type="button" aria-label="运行设置" title="运行设置"><img src="/settings.svg" alt="" aria-hidden="true" /></button>
+						<div class="worker-menu-anchor">
+							<button class="topbar-more icon-button" id="worker-menu-trigger" type="button" aria-label="Worker 对话" title="Worker 对话" aria-expanded="false" aria-controls="worker-menu-popup"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="16" cy="10" r="1"/></svg></button>
+							<div class="worker-menu-popup" id="worker-menu-popup" role="group" aria-label="Worker 对话" hidden></div>
+						</div>
 					</header>
 					<div id="conversation-scroll" class="conversation-scroll">
 						<div id="conversation-content" class="conversation-content" aria-live="polite">
@@ -78,6 +82,8 @@
 							<textarea id="task-request" name="request" rows="1" maxlength="4000" placeholder="给 Cooky 发消息" required></textarea>
 							<div class="composer-toolbar">
 								<div class="composer-tools">
+									<label class="visually-hidden" for="message-delivery">消息处理方式</label>
+									<select class="message-delivery" id="message-delivery" aria-label="消息处理方式"><option value="steer">立即处理</option><option value="followUp">当前任务后处理</option></select>
 									<button class="composer-icon-button" id="plugin-picker" type="button" aria-label="选择插件" aria-expanded="false" aria-controls="plugin-menu" title="选择插件"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3v4m6-4v4M5 7h10v3a5 5 0 0 1-10 0V7Zm5 8v2"/></svg></button>
 									<div class="permission-mode-menu">
 										<button class="permission-mode-trigger is-auto-mode" id="permission-mode-trigger" type="button" aria-label="审批模式" aria-expanded="false" aria-controls="composer-permission-menu" title="审批模式"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5 16 5v4.7c0 3.6-2.5 6.2-6 7.8-3.5-1.6-6-4.2-6-7.8V5l6-2.5Z"/><path d="m7.5 9.7 1.7 1.7 3.5-3.6"/></svg><span id="permission-mode-trigger-label">Auto mode</span><svg class="permission-mode-chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
@@ -94,6 +100,10 @@
 						</form>
 						<p class="composer-disclaimer" id="form-message" role="status" aria-live="polite">Cooky 可能会犯错。重要信息请核对。</p>
 					</div>
+					<aside id="worker-context-panel" class="worker-context-panel" aria-label="Worker 对话上下文" hidden>
+						<header class="worker-context-header"><div class="worker-context-heading"><h2 id="worker-context-title"></h2><p id="worker-context-status"></p></div><button id="close-worker-context" class="icon-button" type="button" aria-label="关闭 Worker 上下文"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></header>
+						<div id="worker-context-content" class="worker-context-content" aria-live="polite"></div>
+					</aside>
 				</section>
 
 				<section id="proactive-view" class="view proactive-view" aria-label="定时任务" hidden>
