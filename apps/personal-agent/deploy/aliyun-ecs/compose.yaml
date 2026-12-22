@@ -6,7 +6,7 @@ services:
             dockerfile: apps/personal-agent/deploy/aliyun-ecs/Dockerfile
         restart: unless-stopped
         init: true
-        mem_limit: 320m
+        mem_limit: 768m
         environment:
             PORT: "4317"
             AGENT_HOST: 0.0.0.0
@@ -24,12 +24,17 @@ services:
             AGENT_SEARCH_MCP_TOKEN: ${AGENT_SEARCH_MCP_TOKEN:-}
             AGENT_SEARCH_MCP_KEYLESS: ${AGENT_SEARCH_MCP_KEYLESS:-false}
             AGENT_SEARCH_MCP_TOOL: ${AGENT_SEARCH_MCP_TOOL:-}
+            AGENT_STORAGE_PATH: /var/lib/personal-agent/state/coordinator.sqlite
+            AGENT_COORDINATOR_STATE_DIR: /var/lib/personal-agent/state/workers
+            AGENT_WORKER_COUNT: ${AGENT_WORKER_COUNT:-2}
+            AGENT_WORKER_DOMAINS: ${AGENT_WORKER_DOMAINS:-general}
             AGENT_SESSION_ARCHIVE_DIR: /var/lib/personal-agent/sessions
             AGENT_MEMORY_DIR: /var/lib/personal-agent/memory
             AGENT_SESSION_BACKUP_DIR: /var/lib/personal-agent/backups
         volumes:
             - ./:/run/personal-agent-config
             - /srv/personal-agent/sessions:/var/lib/personal-agent/sessions
+            - /srv/personal-agent/state:/var/lib/personal-agent/state
             - /srv/personal-agent/memory:/var/lib/personal-agent/memory
             - /srv/personal-agent/backups:/var/lib/personal-agent/backups
         networks:

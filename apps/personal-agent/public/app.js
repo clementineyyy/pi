@@ -1,4 +1,12 @@
 const taskList = document.querySelector("#task-list");
+const taskTreeWorkers = document.querySelector("#task-tree-workers");
+const taskTreeFlat = document.querySelector("#task-tree-flat");
+const workerMenuTrigger = document.querySelector("#worker-menu-trigger");
+const workerMenuPopup = document.querySelector("#worker-menu-popup");
+const workerContextPanel = document.querySelector("#worker-context-panel");
+const workerContextTitle = document.querySelector("#worker-context-title");
+const workerContextStatus = document.querySelector("#worker-context-status");
+const workerContextContent = document.querySelector("#worker-context-content");
 const sidebarResizer = document.querySelector("#sidebar-resizer");
 const conversationContent = document.querySelector("#conversation-content");
 const conversationScroll = document.querySelector("#conversation-scroll");
@@ -7,6 +15,7 @@ const taskForm = document.querySelector("#task-form");
 const requestInput = document.querySelector("#task-request");
 const formMessage = document.querySelector("#form-message");
 const submitButton = document.querySelector("#submit-task");
+const messageDelivery = document.querySelector("#message-delivery");
 const renameConversationDialog = document.querySelector("#rename-conversation-dialog");
 const renameConversationForm = document.querySelector("#rename-conversation-form");
 const renameConversationInput = document.querySelector("#rename-conversation-title");
@@ -77,6 +86,8 @@ const views = {
 };
 
 let tasks = [];
+let taskTreeView = "workers";
+let selectedWorkerContextTaskId;
 let proactiveTasks = [];
 let proactiveHistoryEntries = [];
 let proactiveHistoryRefreshing = false;
@@ -180,6 +191,7 @@ sidebarResizer.addEventListener("keydown", (event) => {
 window.addEventListener("resize", () => setSidebarWidth(Number(sidebarResizer.getAttribute("aria-valuenow"))));
 
 if (pendingSubmission) requestInput.value = pendingSubmission.request;
+if (pendingSubmission?.delivery) messageDelivery.value = pendingSubmission.delivery;
 if (pendingProactiveSubmission) {
 	proactiveRequestInput.value = pendingProactiveSubmission.request;
 	proactiveRunAtInput.value = pendingProactiveSubmission.runAt ? localDateTimeInputValue(pendingProactiveSubmission.runAt) : "";
@@ -1058,6 +1070,8 @@ function conversations() {
 }
 
 function renderHistory() {
+	renderWorkerConversationMenu();
+	if (!workerContextPanel.hidden) renderWorkerContext();
 	taskList.classList.remove("has-open-conversation-menu");
 	for (const popup of document.querySelectorAll(".conversation-menu-popup")) popup.remove();
 	taskList.replaceChildren();
@@ -1068,6 +1082,14 @@ function renderHistory() {
 	currentConversationTitle.textContent = currentTitle ?? "";
 	if (currentTitle !== undefined) currentConversationTitle.title = currentTitle;
 	else currentConversationTitle.removeAttribute("title");
+	if (taskTreeView === "flat") {
+		renderFlatTaskTree();
+		return;
+	}
+	if (tasks.some((task) => task.workerId || task.parentTaskId)) {
+		renderWorkerTaskTree();
+		return;
+	}
 	if (!items.length) {
 		const empty = document.createElement("p");
 		empty.className = "history-empty";
@@ -1095,6 +1117,191 @@ function renderHistory() {
 		row.append(button, createConversationMenu(conversation, title));
 		taskList.append(row);
 	}
+}
+
+function renderWorkerConversationMenu() {
+	workerMenuPopup.replaceChildren();
+	const workerTasks = tasks
+		.filter((task) => task.workerId && !task.parentTaskId)
+		.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+	if (workerTasks.length === 0) {
+		const empty = document.createElement("p");
+		empty.className = "worker-menu-empty";
+		empty.textContent = "Worker 对话会显示在这里";
+		workerMenuPopup.append(empty);
+		return;
+	}
+	const heading = document.createElement("p");
+	heading.className = "worker-menu-heading";
+	heading.textContent = `Worker 对话 · ${workerTasks.length}`;
+	workerMenuPopup.append(heading);
+	for (const task of workerTasks) {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = "worker-menu-item";
+		button.dataset.workerContextTaskId = task.id;
+		button.setAttribute("aria-current", task.id === selectedWorkerContextTaskId ? "true" : "false");
+		const title = document.createElement("span");
+		title.className = "worker-menu-item-title";
+		title.textContent = task.conversationTitle || task.request;
+		const state = document.createElement("span");
+		state.className = `worker-menu-item-state is-${task.state}`;
+		state.textContent = taskStateLabel(task.state);
+		button.append(title, state);
+		workerMenuPopup.append(button);
+	}
+}
+
+function taskStateLabel(state) {
+	if (state === "queued") return "排队中";
+	if (state === "running") return "运行中";
+	if (state === "failed") return "失败";
+	if (state === "cancelled") return "已停止";
+	return "已完成";
+}
+
+function openWorkerContext(taskId) {
+	selectedWorkerContextTaskId = taskId;
+	workerContextPanel.hidden = false;
+	document.querySelector("#chat-view").classList.add("has-worker-context");
+	workerMenuPopup.hidden = true;
+	workerMenuTrigger.setAttribute("aria-expanded", "false");
+	renderWorkerConversationMenu();
+	renderWorkerContext();
+}
+
+function closeWorkerContext() {
+	workerContextPanel.hidden = true;
+	document.querySelector("#chat-view").classList.remove("has-worker-context");
+	selectedWorkerContextTaskId = undefined;
+}
+
+function renderWorkerContext() {
+	const task = tasks.find((item) => item.id === selectedWorkerContextTaskId);
+	if (!task) {
+		workerContextPanel.hidden = true;
+		document.querySelector("#chat-view").classList.remove("has-worker-context");
+		selectedWorkerContextTaskId = undefined;
+		return;
+	}
+	const parent = task.parentTaskId ? tasks.find((item) => item.id === task.parentTaskId) : undefined;
+	workerContextTitle.textContent = task.conversationTitle || task.request;
+	workerContextStatus.textContent = `${parent ? "Subagent" : `Worker ${task.workerId ?? ""}`} · ${taskStateLabel(task.state)}`;
+	workerContextContent.replaceChildren();
+	if (parent) {
+		const breadcrumb = document.createElement("button");
+		breadcrumb.type = "button";
+		breadcrumb.className = "worker-context-parent";
+		breadcrumb.textContent = `← ${parent.conversationTitle || parent.request}`;
+		breadcrumb.addEventListener("click", () => openWorkerContext(parent.id));
+		workerContextContent.append(breadcrumb);
+	}
+	const request = createMessage("user", task.request, "", task.createdAt);
+	workerContextContent.append(request.row);
+	const response = document.createElement("section");
+	response.className = "worker-context-response";
+	if (task.state === "queued" || task.state === "running") {
+		renderProgressSteps(response, task);
+		const progress = document.createElement("p");
+		progress.className = "worker-context-progress-label";
+		progress.textContent = task.state === "queued" ? "Worker 等待执行。" : "Worker 正在处理任务。";
+		response.append(progress);
+	} else if (task.state === "failed") {
+		const failure = document.createElement("p");
+		failure.className = "worker-context-failure";
+		failure.textContent = task.failure || "Worker 任务未完成。";
+		response.append(failure);
+	} else {
+		response.append(renderMarkdown(task.summary || "Worker 没有返回结果。"));
+	}
+	workerContextContent.append(response);
+	const children = tasks.filter((item) => item.parentTaskId === task.id).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+	if (children.length > 0) {
+		const childSection = document.createElement("section");
+		childSection.className = "worker-context-children";
+		const heading = document.createElement("h3");
+		heading.textContent = `Subagent 对话 · ${children.length}`;
+		childSection.append(heading);
+		for (const child of children) {
+			const childButton = document.createElement("button");
+			childButton.type = "button";
+			childButton.className = "worker-context-child";
+			childButton.dataset.workerContextTaskId = child.id;
+			const childTitle = document.createElement("span");
+			childTitle.className = "worker-context-child-title";
+			childTitle.textContent = child.conversationTitle || child.request;
+			const childState = document.createElement("span");
+			childState.className = "worker-context-child-state";
+			childState.textContent = taskStateLabel(child.state);
+			childButton.append(childTitle, childState);
+			childSection.append(childButton);
+		}
+		workerContextContent.append(childSection);
+	}
+}
+
+function setTaskTreeView(view) {
+	taskTreeView = view;
+	taskTreeWorkers.setAttribute("aria-selected", String(view === "workers"));
+	taskTreeFlat.setAttribute("aria-selected", String(view === "flat"));
+	renderHistory();
+}
+
+function renderWorkerTaskTree() {
+	const groups = new Map();
+	for (const task of [...tasks].sort((left, right) => right.createdAt.localeCompare(left.createdAt))) {
+		const workerId = task.workerId || "queued";
+		const group = groups.get(workerId) ?? [];
+		group.push(task);
+		groups.set(workerId, group);
+	}
+	if (groups.size === 0) return renderEmptyTaskTree();
+	for (const [workerId, workerTasks] of groups) {
+		const heading = document.createElement("h3");
+		heading.className = "task-tree-worker-heading";
+		heading.textContent = workerId === "queued" ? "等待分配" : `Worker ${workerId}`;
+		taskList.append(heading);
+		for (const task of workerTasks) renderTaskTreeItem(task);
+	}
+}
+
+function renderFlatTaskTree() {
+	const flatTasks = [...tasks].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+	if (flatTasks.length === 0) return renderEmptyTaskTree();
+	for (const task of flatTasks) renderTaskTreeItem(task);
+}
+
+function renderEmptyTaskTree() {
+	const empty = document.createElement("p");
+	empty.className = "history-empty";
+	empty.textContent = "任务会显示在这里";
+	taskList.append(empty);
+}
+
+function renderTaskTreeItem(task) {
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = `history-item task-tree-item${task.conversationId === selectedConversationId ? " is-active" : ""}`;
+	button.setAttribute("aria-current", task.conversationId === selectedConversationId ? "page" : "false");
+	button.textContent = task.request;
+	button.title = task.request;
+	const meta = document.createElement("span");
+	meta.className = "history-item-meta";
+	const worker = task.workerId ? `Worker ${task.workerId}` : "排队中";
+	const state = task.state === "queued" || task.state === "running" ? "处理中" : task.state === "failed" ? "失败" : "已完成";
+	meta.textContent = `${worker} · ${state}`;
+	button.append(meta);
+	button.addEventListener("click", () => {
+		if (task.workerId || task.parentTaskId) openWorkerContext(task.id);
+		else openConversation(task.conversationId);
+	});
+	if (task.parentTaskId) {
+		const nested = document.createElement("span");
+		nested.className = "task-tree-parent-label";
+		nested.textContent = "子任务";
+		button.append(nested);
+	}
+	taskList.append(button);
 }
 
 function createConversationMenu(conversation, title) {
@@ -1260,6 +1467,7 @@ function renderConversation() {
 		conversationContent.append(createWelcome());
 		return;
 	}
+	if (selectedConversationId === "coordinator-overview") renderCoordinatorOverviewSummary();
 	for (const task of conversation.turns) {
 		const userMessage = createMessage("user", task.request, "", task.createdAt);
 		conversationContent.append(userMessage.row);
@@ -1291,6 +1499,17 @@ function renderConversation() {
 			if (capabilityUsage) answer.append(capabilityUsage);
 			answer.append(renderMarkdown(task.summary || "Cooky 没有返回内容。"));
 			assistantMessage.body.append(answer);
+			if (task.coordinatedTaskId) {
+				const taskDetail = document.createElement("button");
+				taskDetail.type = "button";
+				taskDetail.className = "open-coordinated-task";
+				taskDetail.textContent = "打开任务上下文";
+				taskDetail.addEventListener("click", () => {
+					const assignedTask = tasks.find((item) => item.id === task.coordinatedTaskId);
+					if (assignedTask) openConversation(assignedTask.conversationId);
+				});
+				assistantMessage.body.append(taskDetail);
+			}
 			renderSources(assistantMessage.body, task.sources, task.id);
 		}
 		assistantMessage.footer.prepend(messageTimestamp(task.updatedAt));
@@ -1304,6 +1523,25 @@ function renderConversation() {
 	requestAnimationFrame(() => {
 		conversationScroll.scrollTop = conversationScroll.scrollHeight;
 	});
+}
+
+function renderCoordinatorOverviewSummary() {
+	const roots = tasks.filter((task) => task.workerId && !task.parentTaskId && task.conversationId !== "coordinator-overview");
+	const summary = document.createElement("section");
+	summary.className = "coordinator-overview-summary";
+	summary.setAttribute("aria-label", "任务总览状态");
+	const title = document.createElement("strong");
+	title.textContent = "任务总览";
+	const status = document.createElement("p");
+	const activeCount = roots.filter((task) => task.state === "queued" || task.state === "running").length;
+	status.textContent = activeCount > 0 ? `${activeCount} 项任务处理中，${roots.length} 项已接收。` : `${roots.length} 项任务已完成。`;
+	summary.append(title, status);
+	for (const task of roots) {
+		const result = document.createElement("p");
+		result.textContent = `${task.request} ${task.state === "failed" ? task.failure ?? "执行失败。" : task.state === "succeeded" ? task.summary ?? "已完成。" : "处理中。"}`;
+		summary.append(result);
+	}
+	conversationContent.append(summary);
 }
 
 function renderCapabilityUsage(task) {
@@ -1635,13 +1873,11 @@ function updateCharacterCount() {
 	charCount.textContent = `${requestInput.value.length} / 4000`;
 	requestInput.style.height = "auto";
 	requestInput.style.height = `${Math.min(requestInput.scrollHeight, 220)}px`;
-	const conversationBusy = conversationsForId(selectedConversationId ?? "").some(
-		(task) => task.state === "queued" || task.state === "running",
-	);
-	submitButton.disabled = requestInput.value.trim().length === 0 || conversationBusy || pendingSubmission !== undefined;
+	submitButton.disabled = requestInput.value.trim().length === 0 || pendingSubmission !== undefined;
 }
 
 function openConversation(conversationId, historyMode = "push") {
+	closeWorkerContext();
 	conversationSelectionInitialized = true;
 	conversationNavigationVersion++;
 	selectedConversationId = conversationId;
@@ -1703,7 +1939,8 @@ function readPendingSubmission() {
 			typeof value.requestId === "string" &&
 			typeof value.request === "string" &&
 			(value.mode === "chat" || value.mode === "research") &&
-			(value.conversationId === undefined || typeof value.conversationId === "string")
+			(value.conversationId === undefined || typeof value.conversationId === "string") &&
+			(value.delivery === undefined || value.delivery === "steer" || value.delivery === "followUp")
 		) return value;
 	} catch {
 		// Ignore malformed local storage and allow the normal chat UI to load.
@@ -2632,6 +2869,7 @@ taskForm.addEventListener("submit", async (event) => {
 		requestId: crypto.randomUUID(),
 		request,
 		mode: searchEnabled ? "research" : "chat",
+		delivery: messageDelivery.value,
 		...(selectedConversationId ? { conversationId: selectedConversationId } : {}),
 	};
 	if (!persistPendingSubmission(submission)) return;
@@ -2655,9 +2893,39 @@ renameConversationForm.addEventListener("submit", (event) => {
 });
 cancelConversationTitleButton.addEventListener("click", () => renameConversationDialog.close());
 document.querySelector("#refresh-tasks").addEventListener("click", loadTasks);
-document.querySelector("#open-settings").addEventListener("click", () => {
-	showView("settings");
-	void loadConfiguration();
+taskTreeWorkers.addEventListener("click", () => setTaskTreeView("workers"));
+taskTreeFlat.addEventListener("click", () => setTaskTreeView("flat"));
+workerMenuTrigger.addEventListener("click", () => {
+	workerMenuPopup.hidden = !workerMenuPopup.hidden;
+	workerMenuTrigger.setAttribute("aria-expanded", String(!workerMenuPopup.hidden));
+});
+workerMenuPopup.addEventListener("click", (event) => {
+	const button = event.target.closest("[data-worker-context-task-id]");
+	if (button) openWorkerContext(button.dataset.workerContextTaskId);
+});
+workerContextContent.addEventListener("click", (event) => {
+	const button = event.target.closest("[data-worker-context-task-id]");
+	if (button) openWorkerContext(button.dataset.workerContextTaskId);
+});
+document.querySelector("#close-worker-context").addEventListener("click", () => {
+	closeWorkerContext();
+});
+document.addEventListener("click", (event) => {
+	if (!event.target.closest(".worker-menu-anchor")) {
+		workerMenuPopup.hidden = true;
+		workerMenuTrigger.setAttribute("aria-expanded", "false");
+	}
+});
+document.addEventListener("keydown", (event) => {
+	if (event.key !== "Escape") return;
+	if (!workerMenuPopup.hidden) {
+		workerMenuPopup.hidden = true;
+		workerMenuTrigger.setAttribute("aria-expanded", "false");
+		workerMenuTrigger.focus();
+	} else if (!workerContextPanel.hidden) {
+		closeWorkerContext();
+		workerMenuTrigger.focus();
+	}
 });
 document.querySelector("#edit-model-settings").addEventListener("click", () => void openConnectionSettingsDialog("model"));
 document.querySelector("#edit-permission-model-settings").addEventListener("click", () => void openConnectionSettingsDialog("classifier"));

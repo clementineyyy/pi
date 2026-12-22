@@ -179,6 +179,38 @@ function revisionCount(path: string, documentId: DocumentId): number {
 }
 
 describe("Pico SqliteStorage", () => {
+	it("erases a conversation subtree and its entries", async () => {
+		const { storage } = await createSqliteStorage();
+		await createRoot(storage);
+		const conversationId = await storage.mintId<ConversationId>();
+		const entryId = await storage.mintId<EntryId>();
+		await commitWrites(
+			storage,
+			[
+				{
+					type: "conversation",
+					value: {
+						id: conversationId,
+						parent: { conversationId: ROOT_CONVERSATION_ID, at: idFromNumber<EntryId>(1) },
+					},
+				},
+				{ type: "entry", value: entry(entryId, conversationId, "private transcript") },
+			],
+			context,
+		);
+
+		const erased = await storage.eraseConversation!(conversationId, context);
+		expect(erased).toEqual({
+			conversations: [conversationId],
+			entries: [entryId],
+			tasks: [],
+			submissions: [],
+			documents: [],
+		});
+		expect(await storage.conversation(conversationId, context)).toBeUndefined();
+		expect(await storage.entry(entryId, context)).toBeUndefined();
+	});
+
 	it("persists records, sequence allocation, and global ID allocation across reopen", async () => {
 		const { storage, path } = await createSqliteStorage();
 		expect(await createRoot(storage)).toBe(1);

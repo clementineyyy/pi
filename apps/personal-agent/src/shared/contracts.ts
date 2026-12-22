@@ -2,6 +2,7 @@
 
 export type TaskState = "queued" | "running" | "succeeded" | "failed";
 export type TaskMode = "chat" | "research";
+export type TaskMessageDelivery = "steer" | "followUp";
 
 export type TaskSource = {
 	readonly title: string;
@@ -31,6 +32,11 @@ export type TaskFileReference = {
 export type ResearchTask = {
 	readonly id: string;
 	readonly conversationId: string;
+	readonly workerId?: string;
+	readonly parentTaskId?: string;
+	readonly coordinatedTaskId?: string;
+	readonly depth?: 0 | 1;
+	readonly urgency?: "urgent" | "normal";
 	readonly mode: TaskMode;
 	readonly request: string;
 	readonly conversationTitle?: string;
@@ -63,6 +69,7 @@ export type CreateTaskRequest = {
 	readonly request: string;
 	readonly mode?: TaskMode;
 	readonly conversationId?: string;
+	readonly delivery?: TaskMessageDelivery;
 	readonly fileReferences?: readonly TaskFileReference[];
 };
 

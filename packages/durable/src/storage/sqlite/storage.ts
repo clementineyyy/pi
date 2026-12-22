@@ -19,6 +19,7 @@ import type {
 	EntryId,
 	EntryQuery,
 	EntryRecord,
+	ErasedConversation,
 	Id,
 	JsonObject,
 	Page,
@@ -50,6 +51,9 @@ type RevisionRow = {
 	readonly content: string;
 };
 type MetadataRow = { readonly next_id: string; readonly next_seq: number };
+type StoredRecordRow = { readonly id: number; readonly record: string };
+
+const placeholders = (count: number): string => Array.from({ length: count }, () => "?").join(", ");
 
 export type SqliteStorageOptions = {
 	/**
@@ -283,6 +287,130 @@ export class SqliteStorage implements Storage {
 			limit,
 			start.order,
 		);
+	}
+
+	/** Erases a quiescent conversation subtree and all records scoped to it in one transaction. */
+	async eraseConversation(id: ConversationId, _context: Context): Promise<ErasedConversation> {
+		this.assertOpen();
+		if (id === 1) throw new StorageRequestError("The root conversation cannot be erased");
+		return this.db.transaction(async (transaction) => {
+			const conversationRows = await transaction.all<StoredRecordRow>(
+				`SELECT id, record FROM ${this.schema.tables.conversations}`,
+			);
+			const conversations = conversationRows.map((row) => parseJson<ConversationRecord>(row.record));
+			if (!conversations.some((conversation) => conversation.id === id))
+				throw new StorageRequestError(`Unknown conversation: ${id}`);
+			const taskRows = await transaction.all<StoredRecordRow>(`SELECT id, record FROM ${this.schema.tables.tasks}`);
+			const tasks = taskRows.map((row) => parseJson<StoredTask>(row.record));
+			const conversationIds = new Set<ConversationId>([id]);
+			const taskIds = new Set<TaskId>();
+			let changed = true;
+			while (changed) {
+				changed = false;
+				for (const conversation of conversations) {
+					if (conversationIds.has(conversation.id)) continue;
+					if (conversation.parent !== undefined && conversationIds.has(conversation.parent.conversationId)) {
+						conversationIds.add(conversation.id);
+						changed = true;
+					}
+				}
+				for (const task of tasks) {
+					if (taskIds.has(task.id)) continue;
+					if (conversationIds.has(task.conversationId) || (task.owner !== undefined && taskIds.has(task.owner))) {
+						taskIds.add(task.id);
+						changed = true;
+					}
+				}
+				for (const conversation of conversations) {
+					if (
+						!conversationIds.has(conversation.id) &&
+						conversation.owner !== undefined &&
+						taskIds.has(conversation.owner.taskId)
+					) {
+						conversationIds.add(conversation.id);
+						changed = true;
+					}
+				}
+			}
+			for (const task of tasks) {
+				if (taskIds.has(task.id) && task.state.status !== "terminal")
+					throw new StorageRequestError(`Task ${task.id} is not settled`);
+			}
+			const conversationValues = [...conversationIds];
+			const taskValues = [...taskIds];
+			const submissionRows = await transaction.all<StoredRecordRow>(
+				`SELECT id, record FROM ${this.schema.tables.submissions} WHERE conversation_id IN (${placeholders(conversationValues.length)})`,
+				...conversationValues,
+			);
+			const submissions = submissionRows.map((row) => parseJson<SubmissionRecord>(row.record));
+			for (const submission of submissions) {
+				if (submission.status === "queued" || submission.status === "placed")
+					throw new StorageRequestError(`Submission ${submission.id} is not settled`);
+			}
+			const entryRows = await transaction.all<StoredRecordRow>(
+				`SELECT id FROM ${this.schema.tables.entries} WHERE conversation_id IN (${placeholders(conversationValues.length)})`,
+				...conversationValues,
+			);
+			const documentClauses = [
+				`(scope_kind = 'conversation' AND owner_id IN (${placeholders(conversationValues.length)}))`,
+			];
+			const documentParams: SqliteValue[] = [...conversationValues];
+			if (taskValues.length > 0) {
+				documentClauses.push(`(scope_kind = 'task' AND owner_id IN (${placeholders(taskValues.length)}))`);
+				documentParams.push(...taskValues);
+			}
+			const documentRows = await transaction.all<StoredRecordRow>(
+				`SELECT id FROM ${this.schema.tables.documents} WHERE ${documentClauses.join(" OR ")}`,
+				...documentParams,
+			);
+			const entryIds = entryRows.map((row) => idFromNumber<EntryId>(row.id));
+			const documentIds = documentRows.map((row) => idFromNumber<DocumentId>(row.id));
+			if (documentIds.length > 0) {
+				await transaction.run(
+					`DELETE FROM ${this.schema.tables.documentRevisions} WHERE document_id IN (${placeholders(documentIds.length)})`,
+					...documentIds,
+				);
+				await transaction.run(
+					`DELETE FROM ${this.schema.tables.documents} WHERE id IN (${placeholders(documentIds.length)})`,
+					...documentIds,
+				);
+			}
+			await transaction.run(
+				`DELETE FROM ${this.schema.tables.entries} WHERE conversation_id IN (${placeholders(conversationValues.length)})`,
+				...conversationValues,
+			);
+			await transaction.run(
+				`DELETE FROM ${this.schema.tables.submissions} WHERE conversation_id IN (${placeholders(conversationValues.length)})`,
+				...conversationValues,
+			);
+			if (taskValues.length > 0)
+				await transaction.run(
+					`DELETE FROM ${this.schema.tables.tasks} WHERE id IN (${placeholders(taskValues.length)})`,
+					...taskValues,
+				);
+			await transaction.run(
+				`DELETE FROM ${this.schema.tables.conversations} WHERE id IN (${placeholders(conversationValues.length)})`,
+				...conversationValues,
+			);
+			const allIds = [
+				...conversationValues,
+				...entryIds,
+				...taskValues,
+				...submissions.map((submission) => submission.id),
+				...documentIds,
+			];
+			await transaction.run(
+				`DELETE FROM ${this.schema.tables.recordIds} WHERE id IN (${placeholders(allIds.length)})`,
+				...allIds,
+			);
+			return {
+				conversations: conversationValues,
+				entries: entryIds,
+				tasks: taskValues,
+				submissions: submissions.map((submission) => submission.id),
+				documents: documentIds,
+			};
+		});
 	}
 
 	entry(id: EntryId, context: Context): Promise<{ readonly entry: EntryRecord; readonly commitSeq: Seq } | undefined>;
