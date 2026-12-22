@@ -2236,6 +2236,48 @@ export class DurableTaskService {
 	/** Clears all confirmed user memories. */
 	clearMemories() { return this.memoryStore.clear(); }
 
+	/** Erases every conversation, memory, clarification, and installed package owned by this workspace. */
+	async clearAccountData(): Promise<void> {
+		if (this.schedulerTimer) clearInterval(this.schedulerTimer);
+		this.schedulerTimer = undefined;
+		try {
+			await this.schedulerWork;
+			const conversationIds = this.sessionIndex.list().map((conversation) => conversation.conversationId);
+			for (const conversationId of conversationIds) await this.deleteConversation(conversationId);
+			await Promise.allSettled([...this.activeRequests.values()].map((request) => request.task));
+			await this.memoryStore.clear();
+			await this.clarificationStore.clear();
+			await rm(resolve(this.sessionArchiveDir, "deleted-proactive-tasks.jsonl"), { force: true });
+			await rm(resolve(this.capabilityPackageStorePath), { force: true });
+			await rm(resolve(this.disabledCapabilityPackageStorePath), { force: true });
+			await rm(resolve(this.capabilityPackageDir, "capability-packages"), { recursive: true, force: true });
+			await rm(resolve(this.sessionArchiveDir, "capability-package-settings"), { recursive: true, force: true });
+			this.deletedProactiveTaskIds.clear();
+			this.deletedProactiveTasks.clear();
+			this.completedConversationDeletions.clear();
+			this.sessionArchives.clear();
+			this.durableConversationIds.clear();
+			this.recoveredSubmissionTimes.clear();
+			this.recoveredSubmissionFileReferences.clear();
+			this.activeProactiveTasks.clear();
+			this.activeRequests.clear();
+			this.searchConfigurationGeneration++;
+			this.searchConfiguration = undefined;
+			this.searchExtension = undefined;
+			this.searchExtensionPromise = undefined;
+			if (this.searchRetryTimer) clearInterval(this.searchRetryTimer);
+			this.searchRetryTimer = undefined;
+			this.persistedCapabilityPackageIds.clear();
+			this.disabledCapabilityPackageIds.clear();
+			this.capabilityPackages = this.capabilityPackages.filter((item) => this.configuredCapabilityPackageIds.has(item.manifest.id));
+			this.capabilityPackages.push(publicSearchCapabilityPackage(undefined));
+			this.capabilityExtension = this.createCapabilityExtension(this.capabilityPackages);
+			this.refreshCapabilityExtensions();
+		} finally {
+			this.startScheduler();
+		}
+	}
+
 	private async exportMemoryFiles(): Promise<readonly { readonly path: string; readonly content: string }[]> {
 		return (await this.memoryStore.exportFiles()).map((file) => ({ path: `memory/${file.path}`, content: file.content }));
 	}

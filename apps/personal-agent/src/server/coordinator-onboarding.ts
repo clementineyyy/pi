@@ -1,6 +1,6 @@
 // Persists first-use names and language preferences for the main conversation.
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 export type CoordinatorOnboarding = {
@@ -39,6 +39,13 @@ export class CoordinatorOnboardingStore {
 	/** Returns the saved preferences, if first-use setup has been completed. */
 	current(): CoordinatorOnboarding | undefined {
 		return this.#value;
+	}
+
+	/** Removes the saved first-use profile so the next main conversation starts onboarding again. */
+	async clear(): Promise<void> {
+		await this.#saveTail.catch(() => {});
+		this.#value = undefined;
+		await rm(this.#path, { force: true });
 	}
 
 	/** Saves first-use settings once and returns the persisted greeting. */

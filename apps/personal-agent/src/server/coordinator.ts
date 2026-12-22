@@ -168,6 +168,14 @@ export class PersonalAgentCoordinator {
 		return true;
 	}
 
+	/** Clears the overview transcript and first-use profile for account deletion. */
+	async clearAccountData(): Promise<void> {
+		await this.routeTail;
+		this.snapshot = { version: OVERVIEW_VERSION, title: "任务总览", messages: [] };
+		await this.save();
+		await this.onboarding.clear();
+	}
+
 	private async route(input: CreateTaskRequest): Promise<ResearchTask> {
 		const existing = this.snapshot.messages.find((message) => message.id === input.requestId);
 		if (existing) {

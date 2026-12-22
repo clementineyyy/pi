@@ -24,6 +24,7 @@ export type ModelRuntime = {
 	updateSearchSettings(endpoint: string, token?: string): void;
 	updatePermissionMode(mode: ExecutionPermissionMode): RuntimeConfiguration;
 	updatePermissionClassifierSettings(modelId: string, endpoint: string, apiKey?: string): RuntimeConfiguration;
+	clearPersonalSettings(): RuntimeConfiguration;
 };
 
 /** Creates a pi model runtime whose current provider can be replaced without restarting the service. */
@@ -176,6 +177,19 @@ export function createModelRuntime(
 				permissionClassifierModelEndpoint: publicEndpoint(currentPermissionClassifierModel?.baseUrl ?? ""),
 				permissionClassifierCredentialConfigured: Boolean(currentPermissionClassifierModel && key),
 			};
+			return currentConfiguration;
+		},
+		clearPersonalSettings: () => {
+			envValues.clear();
+			versions.length = 0;
+			classifierVersions.length = 0;
+			currentSearchEndpoint = "";
+			currentSearchToken = "";
+			currentPermissionMode = "auto";
+			currentModel = installModel("", "", "");
+			currentPermissionClassifierModel = undefined;
+			currentPermissionClassifierApiKey = "";
+			currentConfiguration = readConfiguration();
 			return currentConfiguration;
 		},
 		sanitizeError: (message) => {

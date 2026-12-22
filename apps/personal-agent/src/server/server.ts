@@ -16,7 +16,7 @@ import { isStableId } from "./capabilities/manifest.ts";
 import { isCapabilityPackageSettings } from "./capabilities/package-settings.ts";
 import { loadCapabilityMarkets } from "./capabilities/market-catalog.ts";
 import { fetchGitHubCapabilityPackage } from "./capabilities/github-package-source.ts";
-import { writeRuntimeEnvironmentSettings } from "./model-settings-store.ts";
+import { clearRuntimeEnvironmentSettings, clearRuntimeEnvironmentValues, writeRuntimeEnvironmentSettings } from "./model-settings-store.ts";
 import { PersonalAgentWorkerPool } from "./worker-pool.ts";
 import { PersonalAgentCoordinator } from "./coordinator.ts";
 import { CoordinatorOnboardingStore, type CoordinatorOnboardingInput } from "./coordinator-onboarding.ts";
@@ -24,6 +24,9 @@ import { CoordinatorOnboardingStore, type CoordinatorOnboardingInput } from "./c
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_PACKAGE_IMPORT_REQUEST_BYTES = 23 * 1024 * 1024;
 const CREDENTIAL_PROXY_PLACEHOLDER = "credential-proxy-placeholder";
+const ACCOUNT_DELETE_CONFIRMATION = "注销账户";
+
+type AccountResetGate = { inProgress: boolean };
 
 export type PersonalAgentServerOptions = {
 	readonly hostname?: string;
@@ -96,8 +99,9 @@ export async function startPersonalAgentServer(
 		throw error;
 	}
 	const authorize = options.authorize ?? loopbackOnly;
+	const accountReset: AccountResetGate = { inProgress: false };
 	const server = createServer((request, response) => {
-		void handleRequest(request, response, tasks, modelRuntime, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile, credentialProxyOnly, options.taskServiceOptions?.capabilityPackageFetcher ?? fetch, workerPool, coordinator, onboarding).catch(
+		void handleRequest(request, response, tasks, modelRuntime, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile, credentialProxyOnly, options.taskServiceOptions?.capabilityPackageFetcher ?? fetch, workerPool, coordinator, onboarding, accountReset, env).catch(
 			(error: unknown) => {
 				if (response.headersSent) {
 					response.destroy(error instanceof Error ? error : undefined);
@@ -150,6 +154,8 @@ async function handleRequest(
 	workerPool: PersonalAgentWorkerPool | undefined,
 	coordinator: PersonalAgentCoordinator | undefined,
 	onboarding: CoordinatorOnboardingStore,
+	accountReset: AccountResetGate,
+	runtimeEnvironment: NodeJS.ProcessEnv,
 ): Promise<void> {
 	const url = new URL(request.url ?? "/", "http://localhost");
 	if (
@@ -233,6 +239,27 @@ async function handleRequest(
 		return writeJson(response, 404, { error: "Not found." });
 	}
 	if (!(await authorize(request))) return writeJson(response, 401, { error: "Sign in to use this personal agent." });
+	if (accountReset.inProgress) return writeJson(response, 503, { error: "Account data deletion is in progress." });
+	if (request.method === "DELETE" && url.pathname === "/api/account") {
+		let input: unknown;
+		try { input = await readRequest(request); } catch (error) { return writeJson(response, 400, { error: errorText(error) }); }
+		if (!isAccountDeleteRequest(input)) return writeJson(response, 400, { error: "Enter the account deletion confirmation phrase." });
+		accountReset.inProgress = true;
+		try {
+			await clearRuntimeEnvironmentSettings(modelEnvironmentFile);
+			if (coordinator) await coordinator.clearAccountData();
+			else await onboarding.clear();
+			await workerPool?.clearAccountData();
+			await tasks.clearAccountData();
+			modelRuntime.clearPersonalSettings();
+			clearRuntimeEnvironmentValues(runtimeEnvironment);
+			return writeJson(response, 200, { deleted: true });
+		} catch {
+			return writeJson(response, 500, { error: "Some account data could not be deleted. Retry or contact the service administrator." });
+		} finally {
+			accountReset.inProgress = false;
+		}
+	}
 	if (request.method === "GET" && url.pathname === "/api/memories") return writeJson(response, 200, await tasks.listMemories());
 	if (request.method === "GET" && url.pathname === "/api/coordinator/overview") {
 		if (coordinator) return writeJson(response, 200, await coordinator.overview());
@@ -1475,6 +1502,10 @@ function isMemoryDecision(value: unknown): value is { readonly decision: "save" 
 
 function isMemoryCreate(value: unknown): value is { readonly category: string; readonly content: string; readonly createdAt?: string } {
 	return isRecord(value) && typeof value.category === "string" && value.category.length <= 72 && typeof value.content === "string" && value.content.trim().length > 0 && value.content.length <= 4_000 && (value.createdAt === undefined || typeof value.createdAt === "string" && isIsoDateTime(value.createdAt));
+}
+
+function isAccountDeleteRequest(value: unknown): value is { readonly confirmation: typeof ACCOUNT_DELETE_CONFIRMATION } {
+	return isRecord(value) && value.confirmation === ACCOUNT_DELETE_CONFIRMATION;
 }
 
 function isMemoryUpdate(value: unknown): value is { readonly category?: string; readonly content?: string; readonly createdAt?: string; readonly markdown?: string } {

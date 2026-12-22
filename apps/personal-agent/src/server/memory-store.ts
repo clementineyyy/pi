@@ -124,6 +124,8 @@ export async function openMemoryStore(directory: string) {
 		},
 		async clear() {
 			for (const category of await categoryDirectories(root)) await rm(join(root, category), { recursive: true, force: true });
+			proposals = [];
+			await rm(pendingPath, { force: true });
 		},
 		async summary() {
 			const categories = new Set(await categoryDirectories(root));

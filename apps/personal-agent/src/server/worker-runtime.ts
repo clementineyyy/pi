@@ -27,6 +27,7 @@ type WorkerRequest =
 	| { readonly type: "rename"; readonly id: number; readonly conversationId: string; readonly title: string }
 	| { readonly type: "deleteConversation"; readonly id: number; readonly conversationId: string }
 	| { readonly type: "cancelConversation"; readonly id: number; readonly conversationId: string }
+	| { readonly type: "clearAccountData"; readonly id: number }
 	| { readonly type: "list"; readonly id: number }
 	| { readonly type: "stop"; readonly id: number };
 
@@ -42,6 +43,7 @@ type WorkerRequestInput =
 	| { readonly type: "rename"; readonly conversationId: string; readonly title: string }
 	| { readonly type: "deleteConversation"; readonly conversationId: string }
 	| { readonly type: "cancelConversation"; readonly conversationId: string }
+	| { readonly type: "clearAccountData" }
 	| { readonly type: "list" }
 	| { readonly type: "stop" };
 
@@ -130,6 +132,11 @@ export class PersonalAgentWorker {
 	async cancelConversation(conversationId: string): Promise<boolean> {
 		const value = await this.request({ type: "cancelConversation", conversationId });
 		return isRecord(value) && value.cancelled === true;
+	}
+
+	/** Clears all stored user data in this isolated worker process. */
+	async clearAccountData(): Promise<void> {
+		await this.request({ type: "clearAccountData" });
 	}
 
 	/** Waits for a PC command queued by this worker's governed task service. */
@@ -392,6 +399,14 @@ async function handleWorkerRequest(request: WorkerRequest, port: number): Promis
 			});
 			return await readWorkerResponse(request.id, response);
 		}
+		if (request.type === "clearAccountData") {
+			const response = await fetch(`${origin}/api/account`, {
+				method: "DELETE",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ confirmation: "注销账户" }),
+			});
+			return await readWorkerResponse(request.id, response);
+		}
 		const path = request.type === "get" ? `/api/tasks/${encodeURIComponent(request.taskId)}` : "/api/tasks";
 		const response = await fetch(`${origin}${path}`);
 		if (request.type === "get" && response.status === 404) return { type: "reply", id: request.id, ok: true, value: null };
@@ -436,6 +451,7 @@ async function waitForWorkerEvent(child: ChildProcess, timeoutMs: number): Promi
 function workerRequest(value: unknown): WorkerRequest | undefined {
 	if (!isRecord(value) || !Number.isSafeInteger(value.id) || typeof value.id !== "number" || value.id < 1) return undefined;
 	if (value.type === "stop" || value.type === "list") return { type: value.type, id: value.id };
+	if (value.type === "clearAccountData") return { type: "clearAccountData", id: value.id };
 	if (value.type === "get" && typeof value.taskId === "string") return { type: "get", id: value.id, taskId: value.taskId };
 	if (value.type === "rename" && typeof value.conversationId === "string" && typeof value.title === "string")
 		return { type: "rename", id: value.id, conversationId: value.conversationId, title: value.title };

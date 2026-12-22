@@ -1,7 +1,7 @@
 // Persists clarification requests and replies as append-only JSONL events.
 
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 export type ClarificationRequest = {
@@ -139,6 +139,14 @@ export class ClarificationStore {
 	/** Returns all pending clarifications in their original creation order. */
 	pendingAll(): readonly Extract<Clarification, { readonly state: "pending" }>[] {
 		return [...this.clarifications.values()].filter((item): item is Extract<Clarification, { readonly state: "pending" }> => item.state === "pending");
+	}
+
+	/** Removes all clarification content during account deletion. */
+	clear(): Promise<void> {
+		return this.serialize(async () => {
+			this.clarifications.clear();
+			await rm(this.path, { force: true });
+		});
 	}
 
 	private async serialize<T>(operation: () => Promise<T>): Promise<T> {

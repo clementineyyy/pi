@@ -9,6 +9,7 @@ import type { WorkerChildResult } from "./worker-delegation-tool.ts";
 import { isTaskFileReferences } from "./task-file-references.ts";
 import { PersonalAgentWorker } from "./worker-runtime.ts";
 import { nextWorkerAssignment, type WorkerAssignment } from "./worker-scheduling.ts";
+import { clearRuntimeEnvironmentValues } from "./model-settings-store.ts";
 
 const POOL_VERSION = 1;
 
@@ -233,6 +234,34 @@ export class PersonalAgentWorkerPool {
 		for (const [id, item] of this.tasks) if (item.publicConversationId === conversationId) this.tasks.delete(id);
 		await this.save();
 		return true;
+	}
+
+	/** Removes all assigned worker conversations and the queue journal during account deletion. */
+	async clearAccountData(): Promise<void> {
+		if (this.schedulerTimer) clearInterval(this.schedulerTimer);
+		this.schedulerTimer = undefined;
+		try {
+			await Promise.allSettled([this.refreshWork, this.pumpWork].filter((work): work is Promise<void> => work !== undefined));
+			await this.refresh();
+			const workerClears = await Promise.allSettled([...this.slots.values()].map((slot) => slot.worker.clearAccountData()));
+			const failedClear = workerClears.find((result): result is PromiseRejectedResult => result.status === "rejected");
+			if (failedClear) throw failedClear.reason;
+			if (this.env) clearRuntimeEnvironmentValues(this.env);
+			this.tasks.clear();
+			this.pcCommandWorkers.clear();
+			this.pcProcessWorkers.clear();
+			this.approvalWorkers.clear();
+			await this.save();
+		} finally {
+			if (!this.closed) {
+				this.schedulerTimer = setInterval(() => {
+					void this.refresh().then(() => this.pump()).catch((error: unknown) => {
+						console.error("Personal agent worker pool refresh failed:", error);
+					});
+				}, this.schedulerIntervalMs);
+				this.schedulerTimer.unref();
+			}
+		}
 	}
 
 	/** Cancels all active work in an assigned worker conversation. */

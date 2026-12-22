@@ -70,6 +70,11 @@ const capabilitySettingsDialog = document.querySelector("#capability-settings-di
 const capabilitySettingsFrame = document.querySelector("#capability-settings-frame");
 const closeCapabilitySettingsButton = document.querySelector("#close-capability-settings");
 const capabilitySettingsStatus = document.querySelector("#capability-settings-status");
+const accountDeleteDialog = document.querySelector("#account-delete-dialog");
+const accountDeleteConfirmationInput = document.querySelector("#account-delete-confirmation");
+const accountDeleteSubmitButton = document.querySelector("#confirm-account-delete");
+const accountDeleteError = document.querySelector("#account-delete-error");
+let accountDeleteSubmitting = false;
 let capabilitySettingsNonce;
 let capabilitySettingsFrameLoadVersion = 0;
 let capabilitySettingsFrameReady = false;
@@ -3108,6 +3113,51 @@ document.querySelector("#edit-permission-model-settings").addEventListener("clic
 document.querySelector("#edit-search-settings").addEventListener("click", () => void openConnectionSettingsDialog("search"));
 document.querySelector("#cancel-model-settings").addEventListener("click", () => document.querySelector("#model-settings-dialog").close());
 document.querySelector("#model-settings-form").addEventListener("submit", saveConnectionSettings);
+document.querySelector("#open-account-delete").addEventListener("click", () => {
+	accountDeleteSubmitting = false;
+	accountDeleteConfirmationInput.value = "";
+	accountDeleteConfirmationInput.disabled = false;
+	accountDeleteSubmitButton.disabled = true;
+	document.querySelector("#cancel-account-delete").disabled = false;
+	accountDeleteError.textContent = "";
+	accountDeleteDialog.showModal();
+	accountDeleteConfirmationInput.focus();
+});
+document.querySelector("#cancel-account-delete").addEventListener("click", () => accountDeleteDialog.close());
+accountDeleteDialog.addEventListener("cancel", (event) => {
+	if (accountDeleteSubmitting) event.preventDefault();
+});
+accountDeleteConfirmationInput.addEventListener("input", () => {
+	accountDeleteSubmitButton.disabled = accountDeleteConfirmationInput.value.trim() !== "注销账户";
+	accountDeleteError.textContent = "";
+});
+document.querySelector("#account-delete-form").addEventListener("submit", async (event) => {
+	event.preventDefault();
+	if (accountDeleteConfirmationInput.value.trim() !== "注销账户") return;
+	accountDeleteSubmitting = true;
+	accountDeleteSubmitButton.disabled = true;
+	accountDeleteConfirmationInput.disabled = true;
+	document.querySelector("#cancel-account-delete").disabled = true;
+	accountDeleteSubmitButton.textContent = "正在删除…";
+	accountDeleteError.textContent = "";
+	try {
+		await readJson(await fetch("/api/account", {
+			method: "DELETE",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify({ confirmation: accountDeleteConfirmationInput.value.trim() }),
+		}));
+		localStorage.clear();
+		sessionStorage.clear();
+		location.replace("/?conversation=coordinator-overview");
+	} catch (error) {
+		accountDeleteSubmitting = false;
+		accountDeleteConfirmationInput.disabled = false;
+		document.querySelector("#cancel-account-delete").disabled = false;
+		accountDeleteError.textContent = error instanceof Error ? error.message : "注销账户失败，请重试。";
+		accountDeleteSubmitButton.textContent = "永久注销账户";
+		accountDeleteSubmitButton.disabled = accountDeleteConfirmationInput.value.trim() !== "注销账户";
+	}
+});
 document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => {
 	if (button.dataset.view === "proactive") navigateProactive("home");
 	else showView(button.dataset.view);

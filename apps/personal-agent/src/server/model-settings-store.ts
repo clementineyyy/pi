@@ -17,6 +17,17 @@ export type RuntimeEnvironmentUpdate = {
 };
 
 const pendingWrites = new Map<string, Promise<void>>();
+const personalSettingNames = [
+	"AGENT_MODEL_ID",
+	"AGENT_MODEL_ENDPOINT",
+	"AGENT_MODEL_API_KEY",
+	"AGENT_SEARCH_MCP_URL",
+	"AGENT_SEARCH_MCP_TOKEN",
+	"AGENT_PERMISSION_MODE",
+	"AGENT_PERMISSION_MODEL_ID",
+	"AGENT_PERMISSION_MODEL_ENDPOINT",
+	"AGENT_PERMISSION_MODEL_API_KEY",
+] as const;
 
 /** Persists connection settings atomically while preserving unrelated environment variables. */
 export function writeRuntimeEnvironmentSettings(path: string, update: RuntimeEnvironmentUpdate): Promise<void> {
@@ -27,6 +38,39 @@ export function writeRuntimeEnvironmentSettings(path: string, update: RuntimeEnv
 	return write.finally(() => {
 		if (pendingWrites.get(target) === write) pendingWrites.delete(target);
 	});
+}
+
+/** Removes only the user-editable model, search, and permission settings from the private environment file. */
+export function clearRuntimeEnvironmentSettings(path: string): Promise<void> {
+	const target = resolve(path);
+	const previousWrite = pendingWrites.get(target) ?? Promise.resolve();
+	const write = previousWrite.catch(() => {}).then(async () => {
+		let contents: string;
+		try { contents = await readFile(target, "utf8"); }
+		catch (error) {
+			if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+			throw error;
+		}
+		const declaration = new RegExp(`^\\s*(?:export\\s+)?(?:${personalSettingNames.join("|")})\\s*=`, "u");
+		const lines = contents.split(/\r?\n/u).filter((line) => !declaration.test(line));
+		const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
+		try {
+			await writeFile(temporary, lines.join(contents.includes("\r\n") ? "\r\n" : "\n"), { encoding: "utf8", flag: "wx", mode: 0o600 });
+			await rename(temporary, target);
+		} catch (error) {
+			await rm(temporary, { force: true });
+			throw error;
+		}
+	});
+	pendingWrites.set(target, write);
+	return write.finally(() => {
+		if (pendingWrites.get(target) === write) pendingWrites.delete(target);
+	});
+}
+
+/** Blanks user-editable settings so child workers cannot inherit values from the parent environment. */
+export function clearRuntimeEnvironmentValues(env: NodeJS.ProcessEnv): void {
+	for (const name of personalSettingNames) env[name] = "";
 }
 
 async function persistRuntimeEnvironmentSettings(target: string, update: RuntimeEnvironmentUpdate): Promise<void> {
