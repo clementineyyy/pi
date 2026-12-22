@@ -15,7 +15,6 @@ const taskForm = document.querySelector("#task-form");
 const requestInput = document.querySelector("#task-request");
 const formMessage = document.querySelector("#form-message");
 const submitButton = document.querySelector("#submit-task");
-const messageDelivery = document.querySelector("#message-delivery");
 const renameConversationDialog = document.querySelector("#rename-conversation-dialog");
 const renameConversationForm = document.querySelector("#rename-conversation-form");
 const renameConversationInput = document.querySelector("#rename-conversation-title");
@@ -200,7 +199,6 @@ sidebarResizer.addEventListener("keydown", (event) => {
 window.addEventListener("resize", () => setSidebarWidth(Number(sidebarResizer.getAttribute("aria-valuenow"))));
 
 if (pendingSubmission) requestInput.value = pendingSubmission.request;
-if (pendingSubmission?.delivery) messageDelivery.value = pendingSubmission.delivery;
 if (pendingProactiveSubmission) {
 	proactiveRequestInput.value = pendingProactiveSubmission.request;
 	proactiveRunAtInput.value = pendingProactiveSubmission.runAt ? localDateTimeInputValue(pendingProactiveSubmission.runAt) : "";
@@ -1474,7 +1472,7 @@ function renderConversation() {
 	const conversation = conversations().find((item) => item.id === selectedConversationId);
 	if (!conversation) {
 		if (selectedConversationId === "coordinator-overview" && coordinatorOverview) {
-			if (coordinatorOverview.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding.greeting);
+			if (coordinatorOverview.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding);
 			else if (coordinatorOverview.messages.length === 0) renderFirstRunOnboarding();
 			else conversationContent.append(createWelcome());
 			return;
@@ -1483,7 +1481,7 @@ function renderConversation() {
 		return;
 	}
 	if (selectedConversationId === "coordinator-overview") {
-		if (coordinatorOverview?.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding.greeting);
+		if (coordinatorOverview?.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding);
 		renderCoordinatorOverviewSummary();
 	}
 	for (const task of conversation.turns) {
@@ -1543,8 +1541,8 @@ function renderConversation() {
 	});
 }
 
-function renderCoordinatorGreeting(greeting) {
-	const message = createMessage("assistant", greeting, "coordinator-greeting");
+function renderCoordinatorGreeting(onboarding) {
+	const message = createMessage("assistant", onboarding.greeting, "coordinator-greeting", onboarding.createdAt);
 	conversationContent.append(message.row);
 }
 
@@ -2097,7 +2095,7 @@ function readPendingSubmission() {
 			(value.mode === "chat" || value.mode === "research") &&
 			(value.conversationId === undefined || typeof value.conversationId === "string") &&
 			(value.delivery === undefined || value.delivery === "steer" || value.delivery === "followUp")
-		) return value;
+		) return { requestId: value.requestId, request: value.request, mode: value.mode, ...(value.conversationId === undefined ? {} : { conversationId: value.conversationId }) };
 	} catch {
 		// Ignore malformed local storage and allow the normal chat UI to load.
 	}
@@ -3046,7 +3044,6 @@ taskForm.addEventListener("submit", async (event) => {
 		requestId: crypto.randomUUID(),
 		request,
 		mode: searchEnabled ? "research" : "chat",
-		delivery: messageDelivery.value,
 		...(selectedConversationId ? { conversationId: selectedConversationId } : {}),
 	};
 	if (!persistPendingSubmission(submission)) return;

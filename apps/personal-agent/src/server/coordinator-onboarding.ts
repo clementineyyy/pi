@@ -1,6 +1,6 @@
 // Persists first-use names and language preferences for the main conversation.
 
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 export type CoordinatorOnboarding = {
@@ -8,9 +8,12 @@ export type CoordinatorOnboarding = {
 	readonly userName: string;
 	readonly languages: readonly string[];
 	readonly greeting: string;
+	readonly createdAt: string;
 };
 
-export type CoordinatorOnboardingInput = Omit<CoordinatorOnboarding, "greeting">;
+export type CoordinatorOnboardingInput = Omit<CoordinatorOnboarding, "greeting" | "createdAt">;
+
+type SavedCoordinatorOnboarding = Omit<CoordinatorOnboarding, "createdAt"> & { readonly createdAt?: string };
 
 /** Opens the persistent first-use settings for the main conversation. */
 export class CoordinatorOnboardingStore {
@@ -28,8 +31,10 @@ export class CoordinatorOnboardingStore {
 		await mkdir(resolve(stateDirectory), { recursive: true });
 		try {
 			const value: unknown = JSON.parse(await readFile(store.#path, "utf8")) as unknown;
-			if (!isCoordinatorOnboarding(value)) throw new Error("The main conversation preferences are invalid.");
-			store.#value = value;
+			if (!isSavedCoordinatorOnboarding(value)) throw new Error("The main conversation preferences are invalid.");
+			const createdAt = value.createdAt ?? new Date((await stat(store.#path)).mtimeMs).toISOString();
+			store.#value = { ...value, createdAt };
+			if (!value.createdAt) await store.save(store.#value);
 		} catch (error) {
 			if (!isMissingFile(error)) throw error;
 		}
@@ -56,21 +61,26 @@ export class CoordinatorOnboardingStore {
 		const languages = input.languages.map((language) => language.trim()).filter(Boolean);
 		const languageText = languages.length > 0 ? languages.join("、") : "使用中文交流";
 		const greeting = `好，以后我叫 ${agentName}${userName ? `，称呼你为 ${userName}` : ""}。我会按“${languageText}”和你交流。这些偏好已经保存在主对话里，之后会继续沿用。第一次想从什么开始？可以聊聊手头的项目、要整理的事情，也可以先随便聊聊。`;
-		const onboarding = { agentName, userName, languages, greeting };
+		const onboarding = { agentName, userName, languages, greeting, createdAt: new Date().toISOString() };
 		this.#value = onboarding;
+		await this.save(onboarding);
+		return onboarding;
+	}
+
+	private save(value: CoordinatorOnboarding): Promise<void> {
 		this.#saveTail = this.#saveTail.catch(() => {}).then(async () => {
 			const temporaryPath = `${this.#path}.${process.pid}.tmp`;
-			await writeFile(temporaryPath, JSON.stringify(onboarding), "utf8");
+			await writeFile(temporaryPath, JSON.stringify(value), "utf8");
 			await rename(temporaryPath, this.#path);
 		});
-		await this.#saveTail;
-		return onboarding;
+		return this.#saveTail;
 	}
 }
 
-function isCoordinatorOnboarding(value: unknown): value is CoordinatorOnboarding {
+function isSavedCoordinatorOnboarding(value: unknown): value is SavedCoordinatorOnboarding {
 	return isRecord(value) && typeof value.agentName === "string" && typeof value.userName === "string" &&
-		Array.isArray(value.languages) && value.languages.every((language) => typeof language === "string") && typeof value.greeting === "string";
+		Array.isArray(value.languages) && value.languages.every((language) => typeof language === "string") && typeof value.greeting === "string" &&
+		(value.createdAt === undefined || typeof value.createdAt === "string" && Number.isFinite(Date.parse(value.createdAt)));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -202,7 +202,6 @@ a { color: inherit; }
 .composer-toolbar, .composer-tools, .composer-actions { display: flex; align-items: center; }
 .composer-toolbar { min-height: 38px; justify-content: space-between; gap: 12px; }
 .composer-tools { position: relative; gap: 7px; }
-.message-delivery { max-width: 172px; min-height: 34px; border: 1px solid #e7e7eb; border-radius: 999px; padding: 0 9px; background: #fff; color: #5c5e64; font: inherit; font-size: 11px; }
 .composer-icon-button, .plugin-chip { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 7px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: #5c5e64; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
 .composer-icon-button { width: 44px; padding: 0; }
 .composer-icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.55; }
@@ -691,7 +690,6 @@ a { color: inherit; }
 	.model-subtitle { display: none; }
 	.conversation-scroll { padding-right: 12px; padding-left: 12px; }
 	.composer-tools { gap: 3px; }
-	.message-delivery { max-width: 126px; padding: 0 6px; font-size: 10px; }
 	.plugin-chip { gap: 5px; padding: 0 8px; font-size: 10px; }
 	.plugin-chip-state { display: none; }
 	.char-count { font-size: 9px; }
