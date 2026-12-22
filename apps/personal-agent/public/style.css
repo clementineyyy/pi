@@ -657,7 +657,7 @@ a { color: inherit; }
 	.composer-icon-button { width: 44px; }
 	.send-button { width: 44px; height: 44px; }
 	.composer-disclaimer { font-size: 9px; }
-	.secondary-view { width: min(100% - 32px, 600px); padding-top: 26px; }
+	.secondary-view { width: min(calc(100% - 56px), 900px); padding-top: 26px; }
 	.settings-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 390px) {
