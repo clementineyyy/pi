@@ -20,6 +20,7 @@ const staticAssets = {
 	"plugins.svg": await readFile(new URL("../../public/plugins.svg", import.meta.url), "utf8"),
 	"settings.svg": await readFile(new URL("../../public/settings.svg", import.meta.url), "utf8"),
 	"permission-classifier.svg": await readFile(new URL("../../public/permission-classifier.svg", import.meta.url), "utf8"),
+	"account-danger.svg": await readFile(new URL("../../public/account-danger.svg", import.meta.url), "utf8"),
 	"delete.svg": await readFile(new URL("../../public/delete.svg", import.meta.url), "utf8"),
 	"edit.svg": await readFile(new URL("../../public/edit.svg", import.meta.url), "utf8"),
 	"memory-suggestion.svg": await readFile(new URL("../../public/memory-suggestion.svg", import.meta.url), "utf8"),

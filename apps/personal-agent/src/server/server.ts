@@ -38,7 +38,7 @@ export type PersonalAgentServerOptions = {
 	readonly authorize?: (request: IncomingMessage) => boolean | Promise<boolean>;
 	readonly pcCommandBroker?: PcCommandBroker;
 	readonly pcCompanionToken?: string;
-	readonly staticAssets?: Readonly<Partial<Record<"index.html" | "app.js" | "markdown-it.min.js" | "style.css" | "schedule.svg" | "plugins.svg" | "settings.svg" | "permission-classifier.svg" | "delete.svg" | "edit.svg" | "memory-suggestion.svg" | "pi-logo.jpg", string | Uint8Array>>>;
+	readonly staticAssets?: Readonly<Partial<Record<"index.html" | "app.js" | "markdown-it.min.js" | "style.css" | "schedule.svg" | "plugins.svg" | "settings.svg" | "permission-classifier.svg" | "account-danger.svg" | "delete.svg" | "edit.svg" | "memory-suggestion.svg" | "pi-logo.jpg", string | Uint8Array>>>;
 	readonly onBackgroundError?: (error: unknown) => void;
 };
 
@@ -1462,7 +1462,7 @@ function serveStatic(
 	assets: NonNullable<PersonalAgentServerOptions["staticAssets"]>,
 ): boolean {
 	const file = pathname === "/" || pathname === "/index.html" ? "index.html" : pathname.slice(1);
-	if (file !== "index.html" && file !== "app.js" && file !== "markdown-it.min.js" && file !== "style.css" && file !== "schedule.svg" && file !== "plugins.svg" && file !== "settings.svg" && file !== "permission-classifier.svg" && file !== "delete.svg" && file !== "edit.svg" && file !== "memory-suggestion.svg" && file !== "pi-logo.jpg") return false;
+	if (file !== "index.html" && file !== "app.js" && file !== "markdown-it.min.js" && file !== "style.css" && file !== "schedule.svg" && file !== "plugins.svg" && file !== "settings.svg" && file !== "permission-classifier.svg" && file !== "account-danger.svg" && file !== "delete.svg" && file !== "edit.svg" && file !== "memory-suggestion.svg" && file !== "pi-logo.jpg") return false;
 	const body = assets[file];
 	if (body === undefined) {
 		writeJson(response, 404, { error: "The browser UI assets have not been loaded by this host." });
