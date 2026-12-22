@@ -59,10 +59,11 @@ a { color: inherit; }
 .task-tree-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 0 5px 6px; }
 .task-tree-tabs button { min-height: 30px; border: 0; border-radius: 6px; background: transparent; color: var(--foreground-subtle); font-size: 11px; cursor: pointer; }
 .task-tree-tabs button[aria-selected="true"] { background: var(--surface-hover); color: var(--foreground); }
-.task-tree-worker-heading { margin: 12px 10px 3px; color: var(--foreground-subtle); font-size: 10px; font-weight: 600; }
-.history-item.task-tree-item { min-height: auto; padding: 8px 10px; overflow-wrap: anywhere; white-space: normal; }
-.history-item.task-tree-item .history-item-meta { display: block; }
-.task-tree-parent-label { display: block; margin-top: 4px; color: var(--foreground-subtle); font-size: 10px; }
+.history-item.task-tree-item { display: flex; min-height: 36px; align-items: center; padding: 7px 10px; white-space: normal; }
+.task-tree-item-content { display: flex; min-width: 0; align-items: center; gap: 7px; }
+.task-tree-item-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-tree-spinner { width: 12px; height: 12px; flex: 0 0 12px; border: 1.5px solid #e8c3d4; border-top-color: #c23f83; border-radius: 50%; animation: task-tree-spin 850ms linear infinite; }
+@keyframes task-tree-spin { to { transform: rotate(360deg); } }
 .open-coordinated-task { margin-top: 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--foreground); font: inherit; font-size: 12px; cursor: pointer; }
 .coordinator-overview-summary { display: grid; gap: 6px; margin: 16px 0 24px 36px; padding: 13px 15px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--foreground-subtle); font-size: 13px; }
 .coordinator-overview-summary strong { color: var(--foreground); font-size: 14px; }

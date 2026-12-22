@@ -1255,27 +1255,26 @@ function setTaskTreeView(view) {
 }
 
 function renderWorkerTaskTree() {
-	const groups = new Map();
-	for (const task of [...tasks].filter((item) => item.conversationId !== "coordinator-overview").sort((left, right) => right.createdAt.localeCompare(left.createdAt))) {
-		const workerId = task.workerId || "queued";
-		const group = groups.get(workerId) ?? [];
-		group.push(task);
-		groups.set(workerId, group);
+	const workers = new Map();
+	const assignedTasks = [...tasks]
+		.filter((task) => task.conversationId !== "coordinator-overview" && task.workerId)
+		.sort((left, right) => Number(right.state === "queued" || right.state === "running") - Number(left.state === "queued" || left.state === "running") || right.updatedAt.localeCompare(left.updatedAt));
+	for (const task of assignedTasks) {
+		const workerTasks = workers.get(task.workerId) ?? [];
+		workerTasks.push(task);
+		workers.set(task.workerId, workerTasks);
 	}
-	if (groups.size === 0) return renderEmptyTaskTree();
-	for (const [workerId, workerTasks] of groups) {
-		const heading = document.createElement("h3");
-		heading.className = "task-tree-worker-heading";
-		heading.textContent = workerId === "queued" ? "等待分配" : `Worker ${workerId}`;
-		taskList.append(heading);
-		for (const task of workerTasks) renderTaskTreeItem(task);
+	if (workers.size === 0) return renderEmptyTaskTree();
+	for (const [workerId, workerTasks] of workers) {
+		const representative = workerTasks.find((task) => !task.parentTaskId) ?? workerTasks[0];
+		if (representative) renderTaskTreeItem(representative, `Worker ${workerId}`, workerTasks.some((task) => task.state === "queued" || task.state === "running"));
 	}
 }
 
 function renderFlatTaskTree() {
 	const flatTasks = [...tasks].filter((task) => task.conversationId !== "coordinator-overview").sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 	if (flatTasks.length === 0) return renderEmptyTaskTree();
-	for (const task of flatTasks) renderTaskTreeItem(task);
+	for (const task of flatTasks) renderTaskTreeItem(task, taskSummaryTitle(task), task.state === "queued" || task.state === "running");
 }
 
 function renderEmptyTaskTree() {
@@ -1285,29 +1284,35 @@ function renderEmptyTaskTree() {
 	taskList.append(empty);
 }
 
-function renderTaskTreeItem(task) {
+function taskSummaryTitle(task) {
+	const title = task.conversationTitle || task.summary?.split(/[\r\n。！？.!?]/u, 1)[0]?.trim() || "新任务";
+	return Array.from(title).slice(0, 80).join("");
+}
+
+function renderTaskTreeItem(task, title, isRunning = task.state === "queued" || task.state === "running") {
 	const button = document.createElement("button");
 	button.type = "button";
 	button.className = `history-item task-tree-item${task.conversationId === selectedConversationId ? " is-active" : ""}`;
 	button.setAttribute("aria-current", task.conversationId === selectedConversationId ? "page" : "false");
-	button.textContent = task.request;
-	button.title = task.request;
-	const meta = document.createElement("span");
-	meta.className = "history-item-meta";
-	const worker = task.workerId ? `Worker ${task.workerId}` : "排队中";
-	const state = task.state === "queued" || task.state === "running" ? "处理中" : task.state === "failed" ? "失败" : "已完成";
-	meta.textContent = `${worker} · ${state}`;
-	button.append(meta);
+	button.setAttribute("aria-label", `${title}${isRunning ? " · 正在处理" : ""}`);
+	button.title = title;
+	const content = document.createElement("span");
+	content.className = "task-tree-item-content";
+	if (isRunning) {
+		const spinner = document.createElement("span");
+		spinner.className = "task-tree-spinner";
+		spinner.setAttribute("aria-hidden", "true");
+		content.append(spinner);
+	}
+	const label = document.createElement("span");
+	label.className = "task-tree-item-title";
+	label.textContent = title;
+	content.append(label);
+	button.append(content);
 	button.addEventListener("click", () => {
 		if (task.workerId || task.parentTaskId) openWorkerContext(task.id);
 		else openConversation(task.conversationId);
 	});
-	if (task.parentTaskId) {
-		const nested = document.createElement("span");
-		nested.className = "task-tree-parent-label";
-		nested.textContent = "子任务";
-		button.append(nested);
-	}
 	taskList.append(button);
 }
 
