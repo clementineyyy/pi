@@ -209,9 +209,12 @@ test(
 		const secondCreatedTurn = await secondTurn.json() as { readonly id: string };
 		await waitForResearchTask(origin, secondCreatedTurn.id, "succeeded");
 		await browser.navigate(origin);
+		await browser.waitFor(`document.readyState === "complete" && new URL(location.href).searchParams.get("conversation") === "coordinator-overview"`);
 		await browser.waitFor(`document.querySelector("#task-list")?.textContent.includes("First turn to delete")`);
 		assert.equal(await browser.evaluate<boolean>(`[...document.querySelectorAll("#task-list .history-item")].filter((item) => item.textContent.includes("First turn to delete")).length === 1`), true);
-		await browser.click("#task-list .history-item-menu .proactive-task-menu-trigger");
+		await browser.evaluate(`[...document.querySelectorAll("#task-list .history-item-row")]
+			.find((row) => row.querySelector(".history-item")?.textContent.includes("First turn to delete"))
+			.querySelector(".proactive-task-menu-trigger").click()`);
 		await browser.waitFor(`document.querySelector(".conversation-menu-popup[role=menu]:not([hidden])") !== null`);
 		const popupPosition = await browser.evaluate<{ readonly besideTrigger: boolean; readonly top: number; readonly bottom: number; readonly height: number; readonly position: string; readonly inlineTop: string; readonly trigger: { readonly left: number; readonly right: number } }>(`(() => {
 			const trigger = document.querySelector("#task-list .history-item-menu .proactive-task-menu-trigger").getBoundingClientRect();
@@ -224,7 +227,7 @@ test(
 		await browser.evaluate(`[...document.querySelectorAll(".conversation-menu-popup [role=menuitem]")]
 			.find((item) => item.textContent.includes("永久删除")).click()`);
 		await browser.waitFor(`!document.querySelector("#task-list")?.textContent.includes("First turn to delete")`);
-		assert.equal(new URL(await browser.evaluate<string>("location.href")).searchParams.has("conversation"), false);
+		assert.equal(new URL(await browser.evaluate<string>("location.href")).searchParams.get("conversation"), "coordinator-overview");
 		const remainingTasks = await fetch(`${origin}/api/tasks`).then((response) => response.json()) as readonly { readonly conversationId: string }[];
 		assert.equal(remainingTasks.some((item) => item.conversationId === createdTurn.conversationId), false);
 	},
