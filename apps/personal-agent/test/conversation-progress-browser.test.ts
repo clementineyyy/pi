@@ -33,7 +33,7 @@ test(
 		await browser.waitFor("document.querySelector('.assistant-progress') !== null");
 		await browser.evaluate(`document.querySelector('#task-request').value = 'Add one more detail'; document.querySelector('#task-request').dispatchEvent(new Event('input', { bubbles: true }));`);
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector('#submit-task')?.disabled ?? true`), false, "the user can send another message while this conversation is running");
-		assert.equal(await browser.evaluate<string>(`document.querySelector('#message-delivery')?.value ?? ''`), "steer");
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector('#message-delivery') === null`), true, "the user does not choose steering or follow-up delivery");
 		assert.equal(await browser.evaluate<boolean>(`document.querySelector('.assistant-progress')?.open ?? true`), false);
 		assert.match(await browser.evaluate<string>(`document.querySelector('.assistant-progress-summary')?.textContent ?? ''`), /PowerShell/u);
 
