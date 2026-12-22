@@ -1604,7 +1604,7 @@ function renderFirstRunOnboarding() {
 		customLabel = "其他偏好";
 	}
 	if (onboardingStep < 2) {
-		const otherChoice = createOnboardingChoice(customLabel, Boolean(customValue) || (onboardingStep === 0 && onboardingDraft.agentName === ""), () => {
+		const otherChoice = createOnboardingChoice(customLabel, Boolean(customValue) || (onboardingStep === 0 && onboardingDraft.agentName === "") || (onboardingStep === 1 && onboardingDraft.userName === "custom"), () => {
 			if (onboardingStep === 0) onboardingDraft.agentName = "";
 			else onboardingDraft.userName = "custom";
 			renderConversation();
@@ -1617,7 +1617,7 @@ function renderFirstRunOnboarding() {
 	custom.maxLength = 80;
 	custom.placeholder = onboardingStep === 2 ? "输入其他语言或交流偏好" : "输入名字";
 	custom.value = customValue;
-	custom.hidden = onboardingStep === 0 ? onboardingDraft.agentName === "" : onboardingStep === 1 ? onboardingDraft.userName === "custom" : false;
+	custom.hidden = onboardingStep === 0 ? onboardingDraft.agentName !== "" : onboardingStep === 1 ? onboardingDraft.userName !== "custom" : false;
 	custom.addEventListener("input", () => {
 		if (onboardingStep === 0) { onboardingDraft.agentNameOther = custom.value; onboardingDraft.agentName = ""; }
 		else if (onboardingStep === 1) { onboardingDraft.userNameOther = custom.value; onboardingDraft.userName = "custom"; }
