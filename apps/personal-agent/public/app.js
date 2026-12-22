@@ -3059,6 +3059,10 @@ requestInput.addEventListener("keydown", (event) => {
 	}
 });
 document.querySelector("#new-chat").addEventListener("click", () => newConversation());
+document.querySelector(".brand").addEventListener("click", (event) => {
+	event.preventDefault();
+	openConversation("coordinator-overview");
+});
 renameConversationForm.addEventListener("submit", (event) => {
 	event.preventDefault();
 	void saveConversationTitle();

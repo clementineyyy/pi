@@ -115,6 +115,10 @@ test("the first main conversation visit completes and restores onboarding", { sk
 	const origin = `http://127.0.0.1:${address.port}/?conversation=coordinator-overview`;
 	await browser.navigate(origin);
 	await browser.waitFor("document.querySelector('.first-run-onboarding') !== null");
+	await browser.click("#new-chat");
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('#welcome-state') !== null"), true);
+	await browser.click(".brand");
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('#welcome-state') === null && document.querySelector('.first-run-onboarding') !== null"), true);
 	assert.match(await browser.evaluate<string>("document.querySelector('.first-run-onboarding')?.textContent ?? ''"), /怎么称呼自己/u);
 	assert.equal(await browser.evaluate<string>("getComputedStyle(document.querySelector('.onboarding-primary')).backgroundColor"), "rgb(217, 79, 154)");
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('.onboarding-custom-input').hidden"), true);
