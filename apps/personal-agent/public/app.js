@@ -99,8 +99,8 @@ let editingConnectionKind = "model";
 const initialQuery = new URLSearchParams(location.search);
 const requestedView = initialQuery.get("view");
 let activeView = requestedView === "settings" || requestedView === "plugins" || requestedView === "proactive" || requestedView === "memories" ? requestedView : requestedView === "capabilities" ? "plugins" : "chat";
-let selectedConversationId = initialQuery.get("conversation");
-let conversationSelectionInitialized = selectedConversationId !== null;
+let selectedConversationId = initialQuery.get("conversation") ?? (initialQuery.has("task") ? null : activeView === "chat" ? "coordinator-overview" : null);
+let conversationSelectionInitialized = selectedConversationId !== null || initialQuery.has("task");
 const initialProactiveTask = initialQuery.get("proactiveTask");
 let proactiveScreen = initialProactiveTask === "create" ? "create" : initialProactiveTask === "history" ? "history" : initialProactiveTask ? "detail" : "home";
 let selectedProactiveTaskId = proactiveScreen === "detail" ? initialProactiveTask : undefined;
@@ -1086,7 +1086,7 @@ function renderHistory() {
 		renderFlatTaskTree();
 		return;
 	}
-	if (tasks.some((task) => task.workerId || task.parentTaskId)) {
+	if (tasks.some((task) => task.workerId || task.parentTaskId || task.conversationId === "coordinator-overview")) {
 		renderWorkerTaskTree();
 		return;
 	}
@@ -1249,7 +1249,7 @@ function setTaskTreeView(view) {
 
 function renderWorkerTaskTree() {
 	const groups = new Map();
-	for (const task of [...tasks].sort((left, right) => right.createdAt.localeCompare(left.createdAt))) {
+	for (const task of [...tasks].filter((item) => item.conversationId !== "coordinator-overview").sort((left, right) => right.createdAt.localeCompare(left.createdAt))) {
 		const workerId = task.workerId || "queued";
 		const group = groups.get(workerId) ?? [];
 		group.push(task);
@@ -1266,7 +1266,7 @@ function renderWorkerTaskTree() {
 }
 
 function renderFlatTaskTree() {
-	const flatTasks = [...tasks].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+	const flatTasks = [...tasks].filter((task) => task.conversationId !== "coordinator-overview").sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 	if (flatTasks.length === 0) return renderEmptyTaskTree();
 	for (const task of flatTasks) renderTaskTreeItem(task);
 }
@@ -3041,7 +3041,7 @@ window.addEventListener("popstate", () => {
 	conversationSelectionInitialized = true;
 	const nextView = query.get("view");
 	activeView = nextView === "settings" || nextView === "plugins" || nextView === "proactive" || nextView === "memories" ? nextView : nextView === "capabilities" ? "plugins" : "chat";
-	selectedConversationId = query.get("conversation");
+	selectedConversationId = query.get("conversation") ?? (activeView === "chat" && !query.has("task") ? "coordinator-overview" : null);
 	const task = query.get("proactiveTask");
 	proactiveScreen = task === "create" ? "create" : task === "history" ? "history" : task ? "detail" : "home";
 	selectedProactiveTaskId = proactiveScreen === "detail" ? task : undefined;
