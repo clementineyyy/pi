@@ -116,6 +116,7 @@ test("the first main conversation visit completes and restores onboarding", { sk
 	await browser.navigate(origin);
 	await browser.waitFor("document.querySelector('.first-run-onboarding') !== null");
 	assert.match(await browser.evaluate<string>("document.querySelector('.first-run-onboarding')?.textContent ?? ''"), /怎么称呼自己/u);
+	assert.equal(await browser.evaluate<string>("getComputedStyle(document.querySelector('.onboarding-primary')).backgroundColor"), "rgb(217, 79, 154)");
 	await browser.click(".onboarding-actions .onboarding-primary");
 	await browser.click(".onboarding-actions .onboarding-primary");
 	await browser.click(".onboarding-actions .onboarding-primary");

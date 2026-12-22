@@ -159,15 +159,15 @@ a { color: inherit; }
 .onboarding-card { width: min(100%, 520px); padding: 19px 21px 16px; border: 1px solid #e3e3e7; border-radius: 15px; background: #fff; box-shadow: 0 3px 10px rgb(30 30 35 / 6%); text-align: left; }
 .onboarding-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; border-bottom: 1px solid #e7e7eb; }
 .onboarding-tab { min-height: 37px; padding: 0 4px 9px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #777980; font: inherit; font-size: 12px; cursor: pointer; }
-.onboarding-tab[aria-selected="true"] { border-bottom-color: #4468d9; color: #303136; font-weight: 600; }
+.onboarding-tab[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
 .onboarding-prompt { margin: 14px 0 11px; color: #5f6066; font-size: 12px; line-height: 1.6; }
 .onboarding-options { display: grid; gap: 8px; }
 .onboarding-choice { display: flex; width: 100%; min-height: 39px; align-items: center; gap: 10px; padding: 7px 11px; border: 1px solid #dedee2; border-radius: 8px; background: #fff; color: #3d3e43; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-.onboarding-choice:hover { border-color: #b9c6f3; }
-.onboarding-choice.is-selected { border-color: #4569d7; background: #f5f8ff; }
+.onboarding-choice:hover { border-color: var(--control-focus-border); }
+.onboarding-choice.is-selected { border-color: var(--accent); background: var(--accent-soft); }
 .onboarding-choice-indicator { display: grid; width: 15px; height: 15px; flex: 0 0 15px; place-items: center; border: 1px solid #c9cbd0; border-radius: 50%; background: #fff; }
 .onboarding-choice.is-multiple .onboarding-choice-indicator { border-radius: 4px; }
-.onboarding-choice.is-selected .onboarding-choice-indicator { border-color: #4569d7; background: #4569d7; }
+.onboarding-choice.is-selected .onboarding-choice-indicator { border-color: var(--accent); background: var(--accent); }
 .onboarding-choice.is-selected .onboarding-choice-indicator::after { width: 5px; height: 8px; border: solid #fff; border-width: 0 1.5px 1.5px 0; content: ""; transform: rotate(45deg) translate(-1px, -1px); }
 .onboarding-custom-input { width: 100%; min-height: 38px; margin-top: 8px; padding: 8px 10px; border: 1px solid #dedee2; border-radius: 8px; color: #303136; font: inherit; font-size: 12px; }
 .onboarding-custom-input[hidden] { display: none; }
@@ -176,7 +176,7 @@ a { color: inherit; }
 .onboarding-actions button { min-height: 35px; padding: 0 14px; border-radius: 7px; font: inherit; font-size: 12px; cursor: pointer; }
 .onboarding-secondary { border: 1px solid transparent; background: #fff; color: #696a70; }
 .onboarding-secondary:disabled { color: #b7b8bd; cursor: default; }
-.onboarding-primary { border: 1px solid #315fd0; background: #315fd0; color: #fff; }
+.onboarding-primary { border: 1px solid var(--accent); background: var(--accent); color: #fff; }
 .onboarding-primary:disabled { opacity: .55; cursor: progress; }
 .coordinator-greeting { margin-top: 30px; }
 .suggestion-grid { display: grid; width: min(100%, 620px); grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; text-align: left; }
