@@ -36,18 +36,20 @@ test("the worker task tree switches views and opens child context from the overv
 	t.after(async () => { await browser?.close(); await close(server); });
 	const address = server.address() as AddressInfo;
 	browser = await startChromium(chromium!);
-	await browser.navigate(`http://127.0.0.1:${address.port}/?conversation=coordinator-overview`);
+	await browser.navigate(`http://127.0.0.1:${address.port}/`);
 	await browser.waitFor("document.querySelector('#task-list .task-tree-item') !== null");
+	assert.match(await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''"), /The combined result is ready/u);
 	const overview = await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''");
 	assert.match(overview, /The combined result is ready/u);
 	await browser.click(".open-coordinated-task");
 	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "root-conversation");
 	await browser.evaluate("history.back()");
-	await browser.waitFor("new URLSearchParams(location.search).get('conversation') === 'coordinator-overview'");
+	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('The combined result is ready.') === true");
 	await browser.click("#task-tree-workers");
 	const grouped = await browser.evaluate<string>("document.querySelector('#task-list')?.textContent ?? ''");
 	assert.match(grouped, /Worker worker-1/u);
 	assert.match(grouped, /Worker worker-2/u);
+	assert.doesNotMatch(grouped, /Compare both systems/u);
 	// #39: worker titles open a separate context without replacing the main conversation.
 	await browser.click("#worker-menu-trigger");
 	const workerMenu = await browser.evaluate<string>("document.querySelector('#worker-menu-popup')?.textContent ?? ''");
@@ -66,7 +68,7 @@ test("the worker task tree switches views and opens child context from the overv
 	await browser.click(".worker-context-parent");
 	await browser.click("#task-tree-flat");
 	const flatItems = await browser.evaluate<number>("document.querySelectorAll('#task-list .task-tree-item').length");
-	assert.equal(flatItems, 3);
+	assert.equal(flatItems, 2);
 	await browser.click("#task-list .task-tree-item");
 	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "coordinator-overview");
 	await browser.waitFor("document.querySelector('#worker-context-title')?.textContent === 'Check the first system'");
@@ -75,6 +77,10 @@ test("the worker task tree switches views and opens child context from the overv
 	assert.match(childContext, /First system checked/u);
 	const selectedSubagent = await browser.evaluate<string>("document.querySelector('#worker-context-status')?.textContent ?? ''");
 	assert.match(selectedSubagent, /Subagent · 已完成/u);
+	await browser.click(".brand");
+	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "coordinator-overview");
+	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('The combined result is ready.') === true");
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('#worker-context-panel')?.hidden ?? true"), true);
 });
 
 async function sendAsset(response: import("node:http").ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css", contentType: string): Promise<void> {
