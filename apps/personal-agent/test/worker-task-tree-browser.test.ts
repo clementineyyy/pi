@@ -120,6 +120,8 @@ test("the first main conversation visit completes and restores onboarding", { sk
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('.onboarding-custom-input').hidden"), true);
 	await browser.evaluate("[...document.querySelectorAll('.onboarding-choice')].find((choice) => choice.textContent.trim() === '其他').click()");
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('.onboarding-custom-input').hidden"), false);
+	await browser.focus(".onboarding-custom-input");
+	assert.equal(await browser.evaluate<string>("getComputedStyle(document.querySelector('.onboarding-custom-input')).borderColor"), "rgb(238, 181, 208)");
 	await browser.click(".onboarding-options .onboarding-choice");
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('.onboarding-custom-input').hidden"), true);
 	await browser.click(".onboarding-actions .onboarding-primary");

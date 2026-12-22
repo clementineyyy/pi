@@ -170,6 +170,7 @@ a { color: inherit; }
 .onboarding-choice.is-selected .onboarding-choice-indicator { border-color: var(--accent); background: var(--accent); }
 .onboarding-choice.is-selected .onboarding-choice-indicator::after { width: 5px; height: 8px; border: solid #fff; border-width: 0 1.5px 1.5px 0; content: ""; transform: rotate(45deg) translate(-1px, -1px); }
 .onboarding-custom-input { width: 100%; min-height: 38px; margin-top: 8px; padding: 8px 10px; border: 1px solid #dedee2; border-radius: 8px; color: #303136; font: inherit; font-size: 12px; }
+.onboarding-custom-input:focus { border-color: var(--control-focus-border); outline: 2px solid var(--control-focus-ring); }
 .onboarding-custom-input[hidden] { display: none; }
 .onboarding-error { min-height: 16px; margin: 6px 0 0; color: #b8324e; font-size: 11px; }
 .onboarding-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
