@@ -1461,8 +1461,20 @@ async function deleteConversation(conversationId, button) {
 	try {
 		await readJson(await fetch(`/api/conversations/${encodeURIComponent(conversationId)}`, { method: "DELETE" }));
 		tasks = tasks.filter((task) => (task.conversationId || task.id) !== conversationId);
+		allConversationEntries = allConversationEntries.filter((item) => item.conversationId !== conversationId);
+		mainConversationEntries = mainConversationEntries.filter((item) => item.conversationId !== conversationId);
 		pendingApprovals = pendingApprovals.filter((approval) => approval.conversationId !== conversationId);
-		if (selectedConversationId === conversationId) newConversation("replace");
+		if (selectedConversationId === conversationId) {
+			closeWorkerContext();
+			eventStream?.close();
+			eventStream = undefined;
+			streamedConversationId = undefined;
+			clearInterval(pollTimer);
+			selectedConversationId = null;
+			conversationNavigationVersion++;
+			updateUrlState("replace");
+			renderConversation();
+		}
 		renderHistory();
 	} catch (error) {
 		button.disabled = false;
@@ -2258,6 +2270,10 @@ async function loadCoordinatorOverview() {
 		if (response.status === 404) {
 			coordinatorOverview = undefined;
 			loaded = true;
+			if (selectedConversationId === requestedId) {
+				selectedConversationId = null;
+				updateUrlState("replace");
+			}
 		} else {
 			coordinatorOverview = await readJson(response);
 			const value = coordinatorOverview;
@@ -2270,7 +2286,7 @@ async function loadCoordinatorOverview() {
 		coordinatorOverview = undefined;
 	} finally {
 		if (loaded) coordinatorOverviewLoaded = true;
-		if (loaded && selectedConversationId === requestedId) renderConversation();
+		if (loaded && (selectedConversationId === requestedId || selectedConversationId === null)) renderConversation();
 	}
 }
 
@@ -3137,6 +3153,22 @@ taskForm.addEventListener("submit", async (event) => {
 	const request = requestInput.value.trim();
 	if (!request) return requestInput.focus();
 	formMessage.textContent = "";
+	if (!selectedConversationId) {
+		try {
+			const created = await readJson(await fetch("/api/coordinator/conversations", { method: "POST", headers: { Accept: "application/json" } }));
+			const entry = { conversationId: created.conversationId, title: created.title || "新对话", recency: new Date().toISOString() };
+			mainConversationEntries.push(entry);
+			allConversationEntries.push(entry);
+			selectedConversationId = created.conversationId;
+			coordinatorOverview = created;
+			coordinatorOverviewLoaded = true;
+			conversationSelectionInitialized = true;
+			conversationNavigationVersion++;
+			updateUrlState("push");
+			renderHistory();
+			connectConversationStream(created.conversationId);
+		} catch { /* legacy task service accepts messages without an explicit conversation id */ }
+	}
 	const submission = {
 		requestId: crypto.randomUUID(),
 		request,

@@ -69,3 +69,21 @@ test("new main conversations persist independently from the original transcript"
 	assert.equal((await fresh.overview()).messages.length, 1);
 	assert.equal((await (await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding, Date.now, fresh.conversationId)).overview()).messages.length, 1);
 });
+
+test("deleting a main conversation removes its persisted transcript", async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-coordinator-main-delete-"));
+	t.after(async () => rm(directory, { recursive: true, force: true }));
+	const onboarding = await CoordinatorOnboardingStore.open(directory);
+	const pool = { domains: () => ["general"], list: async () => [] } as unknown as PersonalAgentWorkerPool;
+	const modelRuntime = {
+		model: {},
+		models: {
+			streamSimple: () => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: JSON.stringify({ kind: "conversation", response: "收到。" }) }] }) }),
+		},
+	} as unknown as ModelRuntime;
+	const coordinator = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding, Date.now, "main-conversation-delete-id");
+	await coordinator.submit({ requestId: "delete-request", conversationId: coordinator.conversationId, request: "This should be removed." });
+	assert.equal(await coordinator.delete(), true);
+	const restored = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding, Date.now, coordinator.conversationId);
+	assert.equal((await restored.overview()).messages.length, 0);
+});

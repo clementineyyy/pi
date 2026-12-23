@@ -1,6 +1,6 @@
 // Routes overview messages and persists the coordinator conversation.
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { CreateTaskRequest, ResearchTask } from "../shared/contracts.ts";
 import type { ModelRuntime } from "./model.ts";
@@ -165,8 +165,10 @@ export class PersonalAgentCoordinator {
 
 	/** Deletes overview messages while leaving independently assigned task contexts intact. */
 	async delete(): Promise<boolean> {
+		await this.routeTail;
+		await this.saveTail.catch(() => {});
 		this.snapshot.messages = [];
-		await this.save();
+		await rm(this.statePath, { force: true });
 		return true;
 	}
 
