@@ -3,6 +3,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
+import { readdir } from "node:fs/promises";
 import { timingSafeEqual } from "node:crypto";
 import type { CreateProactiveTaskRequest, CreateTaskRequest, ProactiveTask, ProactiveSourceEventRequest, ResearchTask, RuntimeConfiguration, UpdateProactiveTaskRequest } from "../shared/contracts.ts";
 import { createModelRuntime, publicEndpoint, type ModelRuntime } from "./model.ts";
@@ -90,9 +91,18 @@ export async function startPersonalAgentServer(
 		: undefined;
 	let onboarding: CoordinatorOnboardingStore;
 	let coordinator: PersonalAgentCoordinator | undefined;
+	const coordinators = new Map<string, PersonalAgentCoordinator>();
 	try {
 		onboarding = await CoordinatorOnboardingStore.open(coordinatorStateDirectory);
 		coordinator = workerPool ? await PersonalAgentCoordinator.open(coordinatorStateDirectory, workerPool, modelRuntime, () => tasks.listMemories(), onboarding) : undefined;
+		if (coordinator) coordinators.set(coordinator.conversationId, coordinator);
+		if (workerPool) for (const file of await readdir(coordinatorStateDirectory)) {
+			const match = /^main-conversation-([a-f0-9-]+)\.json$/u.exec(file);
+			if (match) {
+				const id = `main-conversation-${match[1]}`;
+				coordinators.set(id, await PersonalAgentCoordinator.open(coordinatorStateDirectory, workerPool, modelRuntime, () => tasks.listMemories(), onboarding, Date.now, id));
+			}
+		}
 	} catch (error) {
 		await workerPool?.close();
 		if (ownsTaskService) await tasks.close();
@@ -101,7 +111,7 @@ export async function startPersonalAgentServer(
 	const authorize = options.authorize ?? loopbackOnly;
 	const accountReset: AccountResetGate = { inProgress: false };
 	const server = createServer((request, response) => {
-		void handleRequest(request, response, tasks, modelRuntime, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile, credentialProxyOnly, options.taskServiceOptions?.capabilityPackageFetcher ?? fetch, workerPool, coordinator, onboarding, accountReset, env).catch(
+		void handleRequest(request, response, tasks, modelRuntime, authorize, options.staticAssets ?? {}, pcCommandBroker, approvalBroker, pcCompanionToken, env.AGENT_CAPABILITY_MARKETS, modelEnvironmentFile, credentialProxyOnly, options.taskServiceOptions?.capabilityPackageFetcher ?? fetch, workerPool, coordinator, coordinators, onboarding, accountReset, env).catch(
 			(error: unknown) => {
 				if (response.headersSent) {
 					response.destroy(error instanceof Error ? error : undefined);
@@ -153,6 +163,7 @@ async function handleRequest(
 	capabilityPackageFetcher: typeof fetch,
 	workerPool: PersonalAgentWorkerPool | undefined,
 	coordinator: PersonalAgentCoordinator | undefined,
+	coordinators: Map<string, PersonalAgentCoordinator>,
 	onboarding: CoordinatorOnboardingStore,
 	accountReset: AccountResetGate,
 	runtimeEnvironment: NodeJS.ProcessEnv,
@@ -261,8 +272,17 @@ async function handleRequest(
 		}
 	}
 	if (request.method === "GET" && url.pathname === "/api/memories") return writeJson(response, 200, await tasks.listMemories());
+	if (request.method === "POST" && url.pathname === "/api/coordinator/conversations") {
+		if (!workerPool) return writeJson(response, 503, { error: "The coordinator is not configured." });
+		const id = `main-conversation-${crypto.randomUUID()}`;
+		const created = await PersonalAgentCoordinator.open(runtimeEnvironment.AGENT_COORDINATOR_STATE_DIR ?? resolve(process.cwd(), "state", "coordinator"), workerPool, modelRuntime, () => tasks.listMemories(), onboarding, Date.now, id);
+		coordinators.set(id, created);
+		return writeJson(response, 201, await created.overview());
+	}
 	if (request.method === "GET" && url.pathname === "/api/coordinator/overview") {
-		if (coordinator) return writeJson(response, 200, await coordinator.overview());
+		const id = url.searchParams.get("conversationId") ?? PersonalAgentCoordinator.conversationId;
+		const selected = coordinators.get(id);
+		if (selected) return writeJson(response, 200, await selected.overview());
 		const messages = await tasks.listConversation(PersonalAgentCoordinator.conversationId);
 		const savedOnboarding = onboarding.current();
 		return writeJson(response, 200, {
@@ -844,8 +864,9 @@ async function handleRequest(
 		if (input.requestId.length === 0 || input.requestId.length > 200)
 			return writeJson(response, 400, { error: "The request id is invalid." });
 		try {
-			const task = coordinator && (input.conversationId === undefined || input.conversationId === PersonalAgentCoordinator.conversationId)
-				? await coordinator.submit({ ...input, request: input.request.trim(), mode: input.mode ?? "chat" })
+			const selectedCoordinator = input.conversationId ? coordinators.get(input.conversationId) : coordinator;
+			const task = selectedCoordinator
+				? await selectedCoordinator.submit({ ...input, request: input.request.trim(), mode: input.mode ?? "chat" })
 				: workerPool
 				? await workerPool.create({ ...input, request: input.request.trim(), mode: "chat" }, { urgency: input.delivery === "steer" ? "urgent" : "normal" })
 				: await tasks.create(input.request.trim(), "chat", input.requestId, input.conversationId, input.fileReferences, input.delivery);
@@ -858,7 +879,7 @@ async function handleRequest(
 	}
 	if (request.method === "GET" && url.pathname === "/api/conversations")
 		return writeJson(response, 200, workerPool
-			? [...tasks.listConversations(), ...(coordinator ? [{ conversationId: PersonalAgentCoordinator.conversationId, sessionId: PersonalAgentCoordinator.conversationId, preview: "任务总览", title: (await coordinator.overview()).title, cwd: process.cwd(), recency: new Date().toISOString(), tasks: [] }] : []), ...(await workerPool.list()).map((task) => ({ conversationId: task.conversationId, sessionId: task.conversationId, preview: task.request, title: task.conversationTitle ?? task.request.slice(0, 80), cwd: process.cwd(), recency: task.updatedAt, tasks: [] }))]
+			? [...tasks.listConversations(), ...await Promise.all([...coordinators.values()].map(async (item) => ({ conversationId: item.conversationId, sessionId: item.conversationId, preview: "主对话", title: (await item.overview()).title, cwd: process.cwd(), recency: new Date().toISOString(), tasks: [] }))), ...(await workerPool.list()).map((task) => ({ conversationId: task.conversationId, sessionId: task.conversationId, preview: task.request, title: task.conversationTitle ?? task.request.slice(0, 80), cwd: process.cwd(), recency: task.updatedAt, tasks: [] }))]
 			: tasks.listConversations());
 	if (request.method === "GET" && url.pathname === "/api/export")
 		return writeJson(response, 200, await tasks.exportSessions());
@@ -885,6 +906,7 @@ async function handleRequest(
 		if (title === undefined) return writeJson(response, 400, { error: "Titles must contain 1 to 80 characters." });
 		const renamed = coordinator && id === PersonalAgentCoordinator.conversationId
 			? await coordinator.rename(title)
+			: coordinators.has(id) ? await coordinators.get(id)!.rename(title)
 			: workerPool && await workerPool.hasConversation(id)
 			? await workerPool.renameConversation(id, title)
 			: await tasks.renameConversation(id, title);
@@ -899,6 +921,7 @@ async function handleRequest(
 		}
 		return await (coordinator && id === PersonalAgentCoordinator.conversationId
 			? coordinator.delete()
+			: coordinators.has(id) ? coordinators.get(id)!.delete()
 			: workerPool && await workerPool.hasConversation(id) ? workerPool.deleteConversation(id) : tasks.deleteConversation(id))
 			? writeJson(response, 200, { deleted: true })
 			: writeJson(response, 404, { error: "Conversation not found." });
@@ -912,6 +935,7 @@ async function handleRequest(
 		}
 		return await (coordinator && id === PersonalAgentCoordinator.conversationId
 			? true
+			: coordinators.has(id) ? true
 			: workerPool && await workerPool.hasConversation(id) ? workerPool.cancelConversation(id) : tasks.cancelConversation(id))
 			? writeJson(response, 202, { cancelled: true })
 			: writeJson(response, 404, { error: "Conversation not found." });
@@ -923,8 +947,8 @@ async function handleRequest(
 		} catch {
 			return writeJson(response, 400, { error: "Invalid conversation id." });
 		}
-		return coordinator && id === PersonalAgentCoordinator.conversationId
-			? await streamCoordinatorConversation(request, response, coordinator)
+		return coordinators.has(id)
+			? await streamCoordinatorConversation(request, response, coordinators.get(id)!)
 			: workerPool && await workerPool.hasConversation(id)
 			? await streamWorkerConversation(request, response, workerPool, id)
 			: await streamConversation(request, response, tasks, id);
@@ -1383,11 +1407,12 @@ async function streamCoordinatorConversation(
 		if (active) response.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
 	};
 	response.once("close", cleanup);
-	const snapshot = await coordinator.listConversation(PersonalAgentCoordinator.conversationId);
+	const conversationId = coordinator.conversationId;
+	const snapshot = await coordinator.listConversation(conversationId);
 	for (const task of snapshot) seen.set(task.id, JSON.stringify(task));
 	send("snapshot", snapshot);
 	poll = setInterval(() => {
-		void coordinator.listConversation(PersonalAgentCoordinator.conversationId).then((current) => {
+		void coordinator.listConversation(conversationId).then((current) => {
 			if (!active) return;
 			for (const task of current) {
 				const serialized = JSON.stringify(task);

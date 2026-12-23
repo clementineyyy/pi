@@ -92,6 +92,8 @@ const views = {
 let tasks = [];
 let coordinatorOverview;
 let coordinatorOverviewLoaded = false;
+let mainConversationEntries = [];
+let allConversationEntries = [];
 let onboardingStep = 0;
 const onboardingDraft = { agentName: "Cooky", userName: "", languages: ["中文为主"], agentNameOther: "", userNameOther: "", otherLanguage: "" };
 let taskTreeView = "workers";
@@ -1094,7 +1096,7 @@ function renderHistory() {
 		renderFlatTaskTree();
 		return;
 	}
-	if (tasks.some((task) => task.workerId || task.parentTaskId || task.conversationId === "coordinator-overview")) {
+	if (mainConversationEntries.length || tasks.some((task) => task.workerId || task.parentTaskId || task.conversationId === "coordinator-overview")) {
 		renderWorkerTaskTree();
 		return;
 	}
@@ -1256,6 +1258,14 @@ function setTaskTreeView(view) {
 }
 
 function renderWorkerTaskTree() {
+	const mainEntries = mainConversationEntries.filter((item) => item.conversationId === "coordinator-overview" || item.conversationId.startsWith("main-conversation-"));
+	if (mainEntries.length) {
+		const heading = document.createElement("div");
+		heading.className = "task-tree-worker-heading";
+		heading.textContent = "主对话";
+		taskList.append(heading);
+		for (const item of mainEntries.sort((a, b) => b.recency.localeCompare(a.recency))) renderConversationTreeItem(item);
+	}
 	const workers = new Map();
 	const assignedTasks = [...tasks]
 		.filter((task) => task.conversationId !== "coordinator-overview" && task.workerId)
@@ -1267,9 +1277,28 @@ function renderWorkerTaskTree() {
 	}
 	if (workers.size === 0) return renderEmptyTaskTree();
 	for (const [workerId, workerTasks] of workers) {
-		const representative = workerTasks.find((task) => !task.parentTaskId) ?? workerTasks[0];
-		if (representative) renderTaskTreeItem(representative, `Worker ${workerId}`, workerTasks.some((task) => task.state === "queued" || task.state === "running"));
+		const heading = document.createElement("div");
+		heading.className = "task-tree-worker-heading";
+		heading.textContent = `Worker ${workerId}`;
+		taskList.append(heading);
+		const entries = allConversationEntries.filter((item) => workerTasks.some((task) => task.conversationId === item.conversationId));
+		if (entries.length) for (const item of entries) renderConversationTreeItem(item);
+		else { const representative = workerTasks.find((task) => !task.parentTaskId) ?? workerTasks[0]; if (representative) renderTaskTreeItem(representative, taskSummaryTitle(representative), workerTasks.some((task) => task.state === "queued" || task.state === "running")); }
 	}
+}
+
+function renderConversationTreeItem(item) {
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = `history-item task-tree-item history-child-item${item.conversationId === selectedConversationId ? " is-active" : ""}`;
+	button.setAttribute("aria-current", item.conversationId === selectedConversationId ? "page" : "false");
+	button.textContent = item.title;
+	button.title = item.title;
+	button.addEventListener("click", () => openConversation(item.conversationId));
+	const row = document.createElement("div");
+	row.className = "history-item-row";
+	row.append(button, createConversationMenu({ id: item.conversationId }, item.title));
+	taskList.append(row);
 }
 
 function renderFlatTaskTree() {
@@ -1480,7 +1509,11 @@ function renderConversation() {
 	conversationContent.replaceChildren();
 	const conversation = conversations().find((item) => item.id === selectedConversationId);
 	if (!conversation) {
-		if (selectedConversationId === "coordinator-overview" && coordinatorOverview) {
+		if (selectedConversationId?.startsWith("main-conversation-") && coordinatorOverview?.messages.length === 0) {
+			conversationContent.append(createWelcome());
+			return;
+		}
+		if ((selectedConversationId === "coordinator-overview" || selectedConversationId?.startsWith("main-conversation-")) && coordinatorOverview) {
 			if (coordinatorOverview.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding);
 			else if (coordinatorOverview.messages.length === 0) renderFirstRunOnboarding();
 			else conversationContent.append(createWelcome());
@@ -1489,7 +1522,7 @@ function renderConversation() {
 		conversationContent.append(createWelcome());
 		return;
 	}
-	if (selectedConversationId === "coordinator-overview") {
+	if (selectedConversationId === "coordinator-overview" || selectedConversationId.startsWith("main-conversation-")) {
 		if (coordinatorOverview?.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding);
 		renderCoordinatorOverviewSummary();
 	}
@@ -2055,10 +2088,29 @@ function openConversation(conversationId, historyMode = "push") {
 	renderHistory();
 	updateCharacterCount();
 	connectConversationStream(conversationId);
-	if (conversationId === "coordinator-overview" && !coordinatorOverviewLoaded) void loadCoordinatorOverview();
+	if (conversationId === "coordinator-overview" || conversationId.startsWith("main-conversation-")) void loadCoordinatorOverview();
 }
 
-function newConversation(historyMode = "push") {
+async function newConversation(historyMode = "push") {
+	try {
+		const created = await readJson(await fetch("/api/coordinator/conversations", { method: "POST", headers: { Accept: "application/json" } }));
+		mainConversationEntries.push({ conversationId: created.conversationId, title: created.title || "新主对话", recency: new Date().toISOString() });
+		coordinatorOverview = created;
+		coordinatorOverviewLoaded = true;
+		selectedConversationId = created.conversationId;
+		conversationSelectionInitialized = true;
+		conversationNavigationVersion++;
+		showView("chat", "restore");
+		updateUrlState(historyMode);
+		renderHistory();
+		renderConversation();
+		formMessage.textContent = "";
+		requestInput.value = "";
+		updateCharacterCount();
+		requestInput.focus();
+		connectConversationStream(created.conversationId);
+		return;
+	} catch { /* keep the composer available when the coordinator API is not configured */ }
 	conversationSelectionInitialized = true;
 	conversationNavigationVersion++;
 	selectedConversationId = null;
@@ -2142,7 +2194,12 @@ async function loadTasks() {
 	try {
 		const body = await readJson(await fetch("/api/tasks", { headers: { Accept: "application/json" } }));
 		tasks = Array.isArray(body) ? body : Array.isArray(body.tasks) ? body.tasks : [];
-		if (!coordinatorOverviewLoaded && (selectedConversationId === "coordinator-overview" || tasks.some((task) => task.conversationId === "coordinator-overview")))
+		try {
+			const entries = await readJson(await fetch("/api/conversations", { headers: { Accept: "application/json" } }));
+			allConversationEntries = entries.map((item) => ({ conversationId: item.conversationId, title: item.title || "主对话", recency: item.recency || "" }));
+			mainConversationEntries = allConversationEntries.filter((item) => item.conversationId === "coordinator-overview" || item.conversationId.startsWith("main-conversation-"));
+		} catch { mainConversationEntries = []; allConversationEntries = []; }
+		if (selectedConversationId === "coordinator-overview" || selectedConversationId.startsWith("main-conversation-") || !coordinatorOverviewLoaded && tasks.some((task) => task.conversationId === "coordinator-overview"))
 			await loadCoordinatorOverview();
 		setConnection(true, "服务已连接");
 		if (!conversationSelectionInitialized) {
@@ -2175,20 +2232,25 @@ async function loadTasks() {
 
 async function loadCoordinatorOverview() {
 	let loaded = false;
+	const requestedId = selectedConversationId || "coordinator-overview";
 	try {
-		const response = await fetch("/api/coordinator/overview", { headers: { Accept: "application/json" } });
+		const response = await fetch(`/api/coordinator/overview?conversationId=${encodeURIComponent(requestedId)}`, { headers: { Accept: "application/json" } });
 		if (response.status === 404) {
 			coordinatorOverview = undefined;
 			loaded = true;
 		} else {
 			coordinatorOverview = await readJson(response);
+			const value = coordinatorOverview;
+			const existing = tasks.filter((task) => task.conversationId !== value.conversationId);
+			const messages = value.messages.map((message) => ({ id: `overview-message-${message.id}`, conversationId: value.conversationId, mode: "chat", request: message.request, conversationTitle: value.title, state: "succeeded", createdAt: message.createdAt, updatedAt: message.createdAt, summary: message.response, sources: [] }));
+			tasks = [...existing, ...messages];
 			loaded = true;
 		}
 	} catch {
 		coordinatorOverview = undefined;
 	} finally {
 		if (loaded) coordinatorOverviewLoaded = true;
-		if (loaded && selectedConversationId === "coordinator-overview") renderConversation();
+		if (loaded && selectedConversationId === requestedId) renderConversation();
 	}
 }
 

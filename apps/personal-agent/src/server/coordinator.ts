@@ -54,12 +54,14 @@ export class PersonalAgentCoordinator {
 	private readonly readMemories: () => Promise<readonly UserMemory[]>;
 	private readonly onboarding: CoordinatorOnboardingStore;
 	private readonly now: () => number;
-	private snapshot: CoordinatorSnapshot = { version: OVERVIEW_VERSION, title: "任务总览", messages: [] };
+	readonly conversationId: string;
+	private snapshot: CoordinatorSnapshot = { version: OVERVIEW_VERSION, title: "主对话", messages: [] };
 	private routeTail: Promise<void> = Promise.resolve();
 	private saveTail: Promise<void> = Promise.resolve();
 
-	private constructor(stateDirectory: string, pool: PersonalAgentWorkerPool, modelRuntime: ModelRuntime, readMemories: () => Promise<readonly UserMemory[]>, onboarding: CoordinatorOnboardingStore, now: () => number) {
-		this.statePath = join(resolve(stateDirectory), "coordinator-overview.json");
+	private constructor(stateDirectory: string, pool: PersonalAgentWorkerPool, modelRuntime: ModelRuntime, readMemories: () => Promise<readonly UserMemory[]>, onboarding: CoordinatorOnboardingStore, conversationId: string, now: () => number) {
+		this.conversationId = conversationId;
+		this.statePath = join(resolve(stateDirectory), `${conversationId}.json`);
 		this.pool = pool;
 		this.modelRuntime = modelRuntime;
 		this.readMemories = readMemories;
@@ -68,8 +70,8 @@ export class PersonalAgentCoordinator {
 	}
 
 	/** Opens coordinator state from its persistent state directory. */
-	static async open(stateDirectory: string, pool: PersonalAgentWorkerPool, modelRuntime: ModelRuntime, readMemories: () => Promise<readonly UserMemory[]>, onboarding: CoordinatorOnboardingStore, now: () => number = Date.now): Promise<PersonalAgentCoordinator> {
-		const coordinator = new PersonalAgentCoordinator(stateDirectory, pool, modelRuntime, readMemories, onboarding, now);
+	static async open(stateDirectory: string, pool: PersonalAgentWorkerPool, modelRuntime: ModelRuntime, readMemories: () => Promise<readonly UserMemory[]>, onboarding: CoordinatorOnboardingStore, now: () => number = Date.now, conversationId = OVERVIEW_CONVERSATION_ID): Promise<PersonalAgentCoordinator> {
+		const coordinator = new PersonalAgentCoordinator(stateDirectory, pool, modelRuntime, readMemories, onboarding, conversationId, now);
 		await mkdir(resolve(stateDirectory), { recursive: true });
 		try {
 			const value: unknown = JSON.parse(await readFile(coordinator.statePath, "utf8")) as unknown;
@@ -106,7 +108,7 @@ export class PersonalAgentCoordinator {
 			: terminal.map((task) => `${task.request}\n${task.state === "failed" ? task.failure ?? "任务失败。" : task.summary ?? "任务已完成。"}`).join("\n\n");
 		const onboarding = this.onboarding.current();
 		return {
-			conversationId: OVERVIEW_CONVERSATION_ID,
+			conversationId: this.conversationId,
 			title: this.snapshot.title,
 			messages: [...this.snapshot.messages],
 			tasks,
@@ -124,7 +126,7 @@ export class PersonalAgentCoordinator {
 	listMessages(): readonly ResearchTask[] {
 		return this.snapshot.messages.map((message) => ({
 			id: `overview-message-${message.id}`,
-			conversationId: OVERVIEW_CONVERSATION_ID,
+			conversationId: this.conversationId,
 			mode: "chat",
 			request: message.request,
 			conversationTitle: this.snapshot.title,
@@ -151,7 +153,7 @@ export class PersonalAgentCoordinator {
 
 	/** Lists transcript turns for overview event snapshots. */
 	async listConversation(conversationId: string): Promise<readonly ResearchTask[]> {
-		return conversationId === OVERVIEW_CONVERSATION_ID ? this.list() : [];
+		return conversationId === this.conversationId ? this.list() : [];
 	}
 
 	/** Renames the overview conversation. */
@@ -171,7 +173,7 @@ export class PersonalAgentCoordinator {
 	/** Clears the overview transcript and first-use profile for account deletion. */
 	async clearAccountData(): Promise<void> {
 		await this.routeTail;
-		this.snapshot = { version: OVERVIEW_VERSION, title: "任务总览", messages: [] };
+		this.snapshot = { version: OVERVIEW_VERSION, title: "主对话", messages: [] };
 		await this.save();
 		await this.onboarding.clear();
 	}
@@ -188,10 +190,10 @@ export class PersonalAgentCoordinator {
 		let task: ResearchTask | undefined;
 		let response = decision.response;
 		if (decision.kind === "new_task") {
-			task = await this.pool.create({ ...input, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], urgency: decision.urgency ?? "normal" });
+			task = await this.pool.create({ ...input, conversationId: undefined, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], urgency: decision.urgency ?? "normal" });
 		} else if (decision.kind === "decompose") {
 			const parent = decision.taskId ? tasks.find((item) => item.id === decision.taskId && item.depth === 0) : undefined;
-			task = parent ?? await this.pool.create({ ...input, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], urgency: decision.urgency ?? "normal" });
+			task = parent ?? await this.pool.create({ ...input, conversationId: undefined, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], urgency: decision.urgency ?? "normal" });
 			const parentTaskId = task.id;
 			const subtasks = decision.subtasks?.slice(0, 8) ?? [];
 			for (const [index, subtask] of subtasks.entries()) {
@@ -204,12 +206,15 @@ export class PersonalAgentCoordinator {
 			else response = "我没有找到仍可继续的匹配任务。请说明是否要创建新任务。";
 		}
 		const now = new Date(this.now()).toISOString();
+		if (this.snapshot.messages.length === 0 && this.snapshot.title === "主对话") {
+			this.snapshot.title = Array.from(input.request.split(/[\r\n。！？.!?]/u, 1)[0]!.trim()).slice(0, 80).join("") || "主对话";
+		}
 		const message: CoordinatorMessage = { id: input.requestId, request: input.request, response, createdAt: now, ...(task ? { taskId: task.id } : {}) };
 		this.snapshot.messages.push(message);
 		await this.save();
 		return {
 			id: `overview-message-${input.requestId}`,
-			conversationId: OVERVIEW_CONVERSATION_ID,
+			conversationId: this.conversationId,
 			mode: "chat",
 			request: input.request,
 			conversationTitle: this.snapshot.title,
