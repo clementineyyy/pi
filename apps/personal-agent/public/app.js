@@ -1077,6 +1077,7 @@ function conversations() {
 }
 
 function renderHistory() {
+	updatePluginMenuSearchSelection();
 	renderWorkerConversationMenu();
 	if (!workerContextPanel.hidden) renderWorkerContext();
 	taskList.classList.remove("has-open-conversation-menu");
@@ -2028,6 +2029,12 @@ function setSearchEnabled(enabled) {
 		pluginEnable.setAttribute("aria-pressed", String(enabled));
 		pluginEnable.textContent = enabled ? "已在对话中启用" : "在对话中启用";
 	}
+	updatePluginMenuSearchSelection();
+}
+
+function updatePluginMenuSearchSelection() {
+	const check = document.querySelector("#plugin-menu-search .plugin-menu-check");
+	check.hidden = !searchEnabled;
 }
 
 function updateCharacterCount() {
