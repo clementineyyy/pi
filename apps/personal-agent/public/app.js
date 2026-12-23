@@ -1592,8 +1592,7 @@ function renderConversation() {
 				taskDetail.className = "open-coordinated-task";
 				taskDetail.textContent = "打开任务上下文";
 				taskDetail.addEventListener("click", () => {
-					const assignedTask = tasks.find((item) => item.id === task.coordinatedTaskId);
-					if (assignedTask) openConversation(assignedTask.conversationId);
+					openWorkerContext(task.coordinatedTaskId);
 				});
 				assistantMessage.body.append(taskDetail);
 			}
