@@ -144,19 +144,9 @@ export class PersonalAgentCoordinator {
 		}));
 	}
 
-	/** Lists coordinator replies and completed worker results in the order they belong in the main transcript. */
+	/** Lists coordinator replies in their persisted conversation order. */
 	async list(): Promise<readonly ResearchTask[]> {
-		const messages = this.listMessages();
-		const completedWorkerTasks: ResearchTask[] = this.tasksForMessages(await this.pool.list())
-			.filter((task) => task.state === "succeeded" || task.state === "failed")
-			.map((task) => ({
-			...task,
-			id: `overview-task-${task.id}`,
-			conversationId: this.conversationId,
-			createdAt: task.updatedAt,
-			coordinatedTaskId: task.id,
-		}));
-		return [...messages, ...completedWorkerTasks].sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+		return this.listMessages();
 	}
 
 	private tasksForMessages(tasks: readonly CoordinatedTask[]): readonly CoordinatedTask[] {

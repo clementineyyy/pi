@@ -112,8 +112,5 @@ test("the main transcript omits active worker execution records", async (t) => {
 
 	workerTasks = [{ ...activeWorker, state: "succeeded", updatedAt: "2026-12-23T13:24:00.000Z", summary: "已整理国内个人 AI 助手发展报告。", steps: [] } as CoordinatedTask];
 	const completedTranscript = await coordinator.listConversation(PersonalAgentCoordinator.conversationId);
-	assert.deepEqual(completedTranscript.map((task) => task.summary), [
-		"好的，我来帮你调研国内 personal agent 发展现状，并整理成一份报告。",
-		"已整理国内个人 AI 助手发展报告。",
-	]);
+	assert.deepEqual(completedTranscript.map((task) => task.summary), ["好的，我来帮你调研国内 personal agent 发展现状，并整理成一份报告。"]);
 });

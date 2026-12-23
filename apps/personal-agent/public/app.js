@@ -2285,7 +2285,7 @@ async function loadCoordinatorOverview() {
 			coordinatorOverview = await readJson(response);
 			const value = coordinatorOverview;
 			const existing = tasks.filter((task) => task.conversationId !== value.conversationId);
-			const messages = value.messages.map((message) => ({ id: `overview-message-${message.id}`, conversationId: value.conversationId, mode: "chat", request: message.request, conversationTitle: value.title, state: "succeeded", createdAt: message.createdAt, updatedAt: message.createdAt, summary: message.response, sources: [] }));
+			const messages = value.messages.map((message) => ({ id: `overview-message-${message.id}`, conversationId: value.conversationId, mode: "chat", request: message.request, conversationTitle: value.title, state: "succeeded", createdAt: message.createdAt, updatedAt: message.createdAt, summary: message.response, sources: [], ...(message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }) }));
 			tasks = [...existing, ...messages];
 			loaded = true;
 		}

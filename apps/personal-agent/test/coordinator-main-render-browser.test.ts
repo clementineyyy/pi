@@ -1,0 +1,73 @@
+// Browser regression for stable task-context links and isolated worker output in the main conversation.
+
+import assert from "node:assert/strict";
+import { createServer, type Server } from "node:http";
+import { readFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { test } from "node:test";
+import { findChromium, startChromium, type ChromiumPage } from "./chromium.ts";
+
+const chromium = findChromium();
+
+test("main replies keep task-context links and never render worker transcripts", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
+	const message = { id: "overview-message-main-request", conversationId: "coordinator-overview", mode: "chat", request: "Research personal agents.", conversationTitle: "Research personal agents", state: "succeeded", createdAt: "2026-12-23T13:21:00.000Z", updatedAt: "2026-12-23T13:21:00.000Z", summary: "Here is the coordinator acknowledgement.", sources: [], coordinatedTaskId: "worker-task-1" };
+	const worker = { id: "worker-task-1", conversationId: "worker-conversation-1", workerId: "worker-1", depth: 0, urgency: "normal", mode: "chat", request: "Research personal agents.", conversationTitle: "Research personal agents", state: "succeeded", createdAt: "2026-12-23T13:21:00.000Z", updatedAt: "2026-12-23T13:24:00.000Z", summary: "Worker-only final report content.", sources: [], steps: [] };
+	const overviewMessage = { id: "main-request", request: message.request, response: message.summary, createdAt: message.createdAt, taskId: worker.id };
+	const server = createServer(async (request, response) => {
+		const url = new URL(request.url ?? "/", "http://localhost");
+		if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) return sendAsset(response, "index.html", "text/html; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/app.js") return sendAsset(response, "app.js", "text/javascript; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/markdown-it.min.js") return sendAsset(response, "markdown-it.min.js", "text/javascript; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, [message, worker]);
+		if (request.method === "GET" && url.pathname === "/api/conversations") return writeJson(response, [
+			{ conversationId: "coordinator-overview", sessionId: "coordinator-overview", title: "Research personal agents", preview: "Main", cwd: "", recency: message.createdAt, tasks: [] },
+			{ conversationId: worker.conversationId, sessionId: worker.conversationId, title: worker.conversationTitle, preview: "Worker", cwd: "", recency: worker.updatedAt, tasks: [] },
+		]);
+		if (request.method === "GET" && url.pathname === "/api/coordinator/overview") return writeJson(response, { conversationId: "coordinator-overview", title: "Research personal agents", messages: [overviewMessage], tasks: [worker], summary: "" });
+		if (request.method === "GET" && url.pathname === "/api/conversations/coordinator-overview/events") {
+			response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+			return;
+		}
+		if (request.method === "GET" && ["/api/proactive-tasks", "/api/approvals", "/api/clarifications"].includes(url.pathname)) return writeJson(response, []);
+		response.writeHead(404).end();
+	});
+	await listen(server);
+	let browser: ChromiumPage | undefined;
+	t.after(async () => { await browser?.close(); await close(server); });
+	const address = server.address() as AddressInfo;
+	const origin = `http://127.0.0.1:${address.port}/?conversation=coordinator-overview`;
+	browser = await startChromium(chromium!);
+	await browser.navigate(origin);
+	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('Here is the coordinator acknowledgement.') === true");
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('.open-coordinated-task') !== null"), true);
+	assert.doesNotMatch(await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''"), /Worker-only final report content/u);
+	await browser.click(".open-coordinated-task");
+	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "coordinator-overview");
+	assert.equal(await browser.evaluate<string>("document.querySelector('#worker-context-title')?.textContent ?? ''"), worker.conversationTitle);
+	await browser.navigate(origin);
+	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('Here is the coordinator acknowledgement.') === true");
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('#worker-context-panel')?.hidden === true"), true);
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('.open-coordinated-task') !== null"), true);
+	assert.doesNotMatch(await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''"), /Worker-only final report content/u);
+});
+
+async function sendAsset(response: import("node:http").ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css", contentType: string): Promise<void> {
+	const source = await readFile(fileName === "markdown-it.min.js" ? new URL("../../../node_modules/markdown-it/dist/markdown-it.min.js", import.meta.url) : new URL(`../public/${fileName}`, import.meta.url), "utf8");
+	response.writeHead(200, { "Content-Type": contentType });
+	response.end(fileName === "index.html" ? source.replace(/<link[^>]+fonts\.googleapis\.com[^>]*>/gu, "") : source);
+}
+
+function writeJson(response: import("node:http").ServerResponse, value: unknown): void {
+	response.writeHead(200, { "Content-Type": "application/json" });
+	response.end(JSON.stringify(value));
+}
+
+async function listen(server: Server): Promise<void> {
+	await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); }); });
+}
+
+async function close(server: Server): Promise<void> {
+	if (!server.listening) return;
+	await new Promise<void>((resolve, reject) => { server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); });
+}

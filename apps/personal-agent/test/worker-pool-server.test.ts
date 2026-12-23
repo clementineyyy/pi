@@ -67,17 +67,17 @@ test("the HTTP task API creates and restores tasks through its worker pool", { t
 	const conversations = await fetch(`${origin}/api/conversations`).then((response) => response.json()) as { readonly conversationId: string }[];
 	assert.ok(conversations.some((conversation) => conversation.conversationId === created.conversationId));
 	const firstSnapshot = await readEventSnapshot(`${origin}/api/conversations/coordinator-overview/events`);
-	assert.ok(firstSnapshot.some((task) => task.id === "overview-task-server-worker-task" && task.summary === completed.summary));
+	assert.equal(firstSnapshot.some((task) => task.id === "overview-task-server-worker-task"), false);
 	await service.close();
 	service = await startPersonalAgentServer(options);
 	const restoredOrigin = `http://127.0.0.1:${service.port}`;
 	const restored = await waitForTask(restoredOrigin, "server-worker-task");
 	assert.equal(restored.summary, completed.summary);
 	const restoredSnapshot = await readEventSnapshot(`${restoredOrigin}/api/conversations/coordinator-overview/events`);
-	assert.ok(restoredSnapshot.some((task) => task.id === "overview-task-server-worker-task" && task.summary === completed.summary));
+	assert.equal(restoredSnapshot.some((task) => task.id === "overview-task-server-worker-task"), false);
 });
 
-test("the overview event stream publishes completed worker results without active execution state", { timeout: 30_000 }, async (t) => {
+test("the overview stream omits worker execution while worker context reports the result", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-overview-events-"));
 	const modelFixture = createDelayedWorkerModelServer();
 	await listen(modelFixture.server);
@@ -109,18 +109,13 @@ test("the overview event stream publishes completed worker results without activ
 	assert.ok(initialData);
 	const snapshot = JSON.parse(initialData.slice("data: ".length)) as ResearchTask[];
 	assert.equal(snapshot.some((task) => task.id === "overview-task-live-overview-task"), false);
-	modelFixture.releaseWorker();
-	let completed: ResearchTask | undefined;
-	while (!completed) {
-		const block = await readEventBlock(stream);
-		if (!/^event: task$/mu.test(block)) continue;
-		const data = block.split("\n").find((line) => line.startsWith("data: "));
-		if (!data) continue;
-		const task = JSON.parse(data.slice("data: ".length)) as ResearchTask;
-		if (task.id === "overview-task-live-overview-task" && task.state === "succeeded") completed = task;
-	}
-	assert.equal(completed.summary, "The delayed worker completed the task.");
 	await stream.reader.cancel();
+	modelFixture.releaseWorker();
+	const completed = await waitForTask(origin, "live-overview-task");
+	assert.equal(completed.state, "succeeded");
+	assert.equal(completed.summary, "The delayed worker completed the task.");
+	const workerSnapshot = await readEventSnapshot(`${origin}/api/conversations/${encodeURIComponent(completed.conversationId)}/events`);
+	assert.equal(workerSnapshot.find((task) => task.id === completed.id)?.summary, completed.summary);
 });
 
 test("the worker pool proxies PC companion commands and approvals to their owning worker", { timeout: 30_000 }, async (t) => {
