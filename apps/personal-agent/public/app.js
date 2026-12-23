@@ -2166,7 +2166,10 @@ function updateTask(updated) {
 	else tasks[index] = updated;
 	const conversationId = updated.conversationId || updated.id;
 	const entry = allConversationEntries.find((item) => item.conversationId === conversationId);
-	if (entry) entry.recency = updated.updatedAt;
+	if (entry) {
+		entry.recency = updated.updatedAt;
+		if (updated.conversationTitle) entry.title = updated.conversationTitle;
+	}
 	renderHistory();
 	if ((updated.conversationId || updated.id) === selectedConversationId) {
 		renderConversation();

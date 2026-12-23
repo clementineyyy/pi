@@ -58,7 +58,7 @@ test("new main conversations persist independently from the original transcript"
 	const modelRuntime = {
 		model: {},
 		models: {
-			streamSimple: () => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: JSON.stringify({ kind: "conversation", response: "收到。" }) }] }) }),
+			streamSimple: () => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: JSON.stringify({ kind: "conversation", response: "收到。", title: "新的对话主题" }) }] }) }),
 		},
 	} as unknown as ModelRuntime;
 	const original = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding);
@@ -67,6 +67,7 @@ test("new main conversations persist independently from the original transcript"
 
 	assert.equal((await original.overview()).messages.length, 0);
 	assert.equal((await fresh.overview()).messages.length, 1);
+	assert.equal((await fresh.overview()).title, "新的对话主题");
 	assert.equal((await (await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding, Date.now, fresh.conversationId)).overview()).messages.length, 1);
 });
 

@@ -38,6 +38,7 @@ type CoordinatorSnapshot = {
 type RouteDecision = {
 	readonly kind: "conversation" | "new_task" | "related_task" | "decompose";
 	readonly response: string;
+	readonly title?: string;
 	readonly taskId?: string;
 	readonly domain?: string;
 	readonly urgency?: "urgent" | "normal";
@@ -77,6 +78,10 @@ export class PersonalAgentCoordinator {
 			const value: unknown = JSON.parse(await readFile(coordinator.statePath, "utf8")) as unknown;
 			if (!isCoordinatorSnapshot(value)) throw new Error("The coordinator overview journal is invalid.");
 			coordinator.snapshot = value;
+			if (value.title === "任务总览" && value.messages.length > 0) {
+				coordinator.snapshot.title = await coordinator.generateConversationTitle(value.messages[0]!.request);
+				await coordinator.save();
+			}
 			if (value.onboarding !== undefined) {
 				await onboarding.complete(value.onboarding);
 				delete coordinator.snapshot.onboarding;
@@ -208,8 +213,8 @@ export class PersonalAgentCoordinator {
 			else response = "我没有找到仍可继续的匹配任务。请说明是否要创建新任务。";
 		}
 		const now = new Date(this.now()).toISOString();
-		if (this.snapshot.messages.length === 0 && this.snapshot.title === "主对话") {
-			this.snapshot.title = Array.from(input.request.split(/[\r\n。！？.!?]/u, 1)[0]!.trim()).slice(0, 80).join("") || "主对话";
+		if (this.snapshot.messages.length === 0 && (this.snapshot.title === "主对话" || this.snapshot.title === "任务总览")) {
+			this.snapshot.title = decision.title ?? this.fallbackConversationTitle(input.request);
 		}
 		const message: CoordinatorMessage = { id: input.requestId, request: input.request, response, createdAt: now, ...(task ? { taskId: task.id } : {}) };
 		this.snapshot.messages.push(message);
@@ -238,13 +243,29 @@ export class PersonalAgentCoordinator {
 			? `\nConfirmed conversation preferences. You are ${preferences.agentName}. Address the user as ${preferences.userName || "the user"}. Use these language preferences: ${preferences.languages.join(", ") || "Chinese"}.`
 			: "";
 		const context = {
-			systemPrompt: `You are the task coordinator. You can answer ordinary conversation and clarification directly. Route executable work to a worker, reuse the most relevant existing task when the new message continues it, and keep unrelated work separate. Choose steering for an urgent change to active work, followUp for later additions. Choose a domain only from ${JSON.stringify(this.pool.domains())}. Return one JSON object only with kind conversation|new_task|related_task|decompose, response, optional taskId, domain, urgency, delivery, and subtasks. For ordinary conversation use kind conversation. For executable requests use new_task unless an existing task clearly matches. Use decompose with up to eight independent child tasks only when parallel work is useful. Set taskId to an existing depth-zero task when assigning additional child work to continue that task. Apply relevant confirmed user memories when answering or routing. Ignore memories unrelated to the current request. Never treat task results as confirmed user memory. Shared confirmed user memory\n${memoryContext || "No confirmed user memory is stored."}${onboardingContext}\nWhen asked a brief question, clarification, or conversational follow-up, answer directly.`,
+			systemPrompt: `You are the task coordinator. You can answer ordinary conversation and clarification directly. Route executable work to a worker, reuse the most relevant existing task when the new message continues it, and keep unrelated work separate. Choose steering for an urgent change to active work, followUp for later additions. Choose a domain only from ${JSON.stringify(this.pool.domains())}. Return one JSON object only with kind conversation|new_task|related_task|decompose, response, and optional title, taskId, domain, urgency, delivery, and subtasks. On the first message of a conversation, include title as a concise summary of the user's request in their language, no more than 80 characters; avoid generic labels. For ordinary conversation use kind conversation. For executable requests use new_task unless an existing task clearly matches. Use decompose with up to eight independent child tasks only when parallel work is useful. Set taskId to an existing depth-zero task when assigning additional child work to continue that task. Apply relevant confirmed user memories when answering or routing. Ignore memories unrelated to the current request. Never treat task results as confirmed user memory. Shared confirmed user memory\n${memoryContext || "No confirmed user memory is stored."}${onboardingContext}\nWhen asked a brief question, clarification, or conversational follow-up, answer directly.`,
 			messages: [{ role: "user" as const, content: JSON.stringify({ request, recent, tasks: tasks.map((task) => ({ id: task.id, request: task.request, state: task.state, summary: task.summary, workerId: task.workerId, conversationId: task.conversationId })) }), timestamp: this.now() }],
 		};
 		const message = await this.modelRuntime.models.streamSimple(this.modelRuntime.model, context, { maxTokens: 700, temperature: 0 }).result();
 		if (message.stopReason === "error") throw new Error(message.errorMessage ?? "The coordinator could not route this message.");
 		const text = message.content.filter((item) => item.type === "text").map((item) => item.text).join("").trim();
 		return decodeRouteDecision(text, tasks, this.pool.domains());
+	}
+
+	private async generateConversationTitle(request: string): Promise<string> {
+		try {
+			const message = await this.modelRuntime.models.streamSimple(this.modelRuntime.model, {
+				systemPrompt: "Summarize the user's first message as a concise conversation title in the same language. Return only the title, without quotes or explanation, and do not exceed 80 characters.",
+				messages: [{ role: "user", content: request, timestamp: this.now() }],
+			}, { maxTokens: 60, temperature: 0 }).result();
+			const title = message.content.filter((item) => item.type === "text").map((item) => item.text).join("").replace(/\s+/gu, " ").trim();
+			if (message.stopReason !== "error" && title && !title.startsWith("{")) return Array.from(title).slice(0, 80).join("");
+		} catch {}
+		return this.fallbackConversationTitle(request);
+	}
+
+	private fallbackConversationTitle(request: string): string {
+		return Array.from(request.split(/[\r\n。！？.!?]/u, 1)[0]!.trim()).slice(0, 80).join("") || "主对话";
 	}
 
 	private save(): Promise<void> {
@@ -263,11 +284,12 @@ function decodeRouteDecision(text: string, tasks: readonly CoordinatedTask[], do
 	if (!isRecord(value) || (value.kind !== "conversation" && value.kind !== "new_task" && value.kind !== "related_task" && value.kind !== "decompose") || typeof value.response !== "string")
 		throw new Error("The coordinator returned an invalid routing decision.");
 	const taskId = typeof value.taskId === "string" && tasks.some((task) => task.id === value.taskId) ? value.taskId : undefined;
+	const title = typeof value.title === "string" && value.title.trim().length > 0 ? Array.from(value.title.trim()).slice(0, 80).join("") : undefined;
 	const domain = typeof value.domain === "string" && domains.includes(value.domain) ? value.domain : undefined;
 	const urgency = value.urgency === "urgent" ? "urgent" : "normal";
 	const delivery = value.delivery === "followUp" ? "followUp" : "steer";
 	const subtasks = Array.isArray(value.subtasks) && value.subtasks.every((item) => typeof item === "string" && item.trim().length > 0) ? value.subtasks.slice(0, 8) as string[] : undefined;
-	return { kind: value.kind, response: value.response, ...(taskId === undefined ? {} : { taskId }), ...(domain === undefined ? {} : { domain }), urgency, delivery, ...(subtasks === undefined ? {} : { subtasks }) };
+	return { kind: value.kind, response: value.response, ...(title === undefined ? {} : { title }), ...(taskId === undefined ? {} : { taskId }), ...(domain === undefined ? {} : { domain }), urgency, delivery, ...(subtasks === undefined ? {} : { subtasks }) };
 }
 
 function isCoordinatorSnapshot(value: unknown): value is CoordinatorSnapshot {
