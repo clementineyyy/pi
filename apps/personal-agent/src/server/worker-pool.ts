@@ -28,6 +28,7 @@ export type WorkerPoolOptions = {
 
 export type CoordinatedTask = ResearchTask & {
 	readonly workerId?: string;
+	readonly workerName?: string;
 	readonly parentTaskId?: string;
 	readonly depth: 0 | 1;
 	readonly urgency: "urgent" | "normal";
@@ -37,6 +38,7 @@ type PoolTaskRecord = {
 	readonly input: CreateTaskRequest;
 	readonly domain: string;
 	readonly urgency: "urgent" | "normal";
+	readonly workerName?: string;
 	readonly acceptedAt: string;
 	readonly parentTaskId?: string;
 	readonly depth: 0 | 1;
@@ -120,7 +122,7 @@ export class PersonalAgentWorkerPool {
 	/** Accepts an independent task or routes a message to the worker that owns its conversation. */
 	async create(
 		input: CreateTaskRequest,
-		options: { readonly domain?: string; readonly urgency?: "urgent" | "normal"; readonly parentTaskId?: string; readonly depth?: 0 | 1; readonly returnedThroughWorker?: boolean } = {},
+		options: { readonly domain?: string; readonly urgency?: "urgent" | "normal"; readonly workerName?: string; readonly parentTaskId?: string; readonly depth?: 0 | 1; readonly returnedThroughWorker?: boolean } = {},
 	): Promise<CoordinatedTask> {
 		if (this.closed) throw new Error("The worker pool is closed.");
 		if (options.depth === 1) {
@@ -142,6 +144,7 @@ export class PersonalAgentWorkerPool {
 				const slot = this.slots.get(owner.workerId);
 				if (!slot) throw new Error("The worker assigned to this conversation is unavailable.");
 				const task = await slot.worker.assign({ ...input, conversationId: workerConversationId });
+				const workerName = options.workerName ?? owner.workerName;
 				const record: PoolTaskRecord = {
 					input,
 					domain: owner.domain,
@@ -150,6 +153,7 @@ export class PersonalAgentWorkerPool {
 					state: "assigned",
 					publicConversationId: owner.publicConversationId,
 					workerId: owner.workerId,
+					...(workerName === undefined ? {} : { workerName }),
 					workerConversationId: owner.workerConversationId,
 					task,
 					...(owner.parentTaskId === undefined ? {} : { parentTaskId: owner.parentTaskId }),
@@ -165,6 +169,7 @@ export class PersonalAgentWorkerPool {
 			input,
 			domain: options.domain ?? "general",
 			urgency: options.urgency ?? "normal",
+			...(options.workerName === undefined ? {} : { workerName: options.workerName }),
 			acceptedAt: new Date(this.now()).toISOString(),
 			state: "queued",
 			publicConversationId: `task-${input.requestId}`,
@@ -529,6 +534,7 @@ export class PersonalAgentWorkerPool {
 			...(coordinatorChildren.length > 0 && mergeTask?.task?.summary ? { summary: mergeTask.task.summary } : {}),
 			conversationId: record.publicConversationId,
 			...(record.workerId === undefined ? {} : { workerId: record.workerId }),
+			...(record.workerName === undefined ? {} : { workerName: record.workerName }),
 			...(record.parentTaskId === undefined ? {} : { parentTaskId: record.parentTaskId }),
 			depth: record.depth ?? 0,
 			urgency: record.urgency,
@@ -587,6 +593,7 @@ function isPoolTaskRecord(value: unknown): value is PoolTaskRecord {
 		(value.returnedThroughWorker === undefined || typeof value.returnedThroughWorker === "boolean") &&
 		(value.returnedThroughWorker !== true || value.depth === 1) &&
 		(value.workerId === undefined || typeof value.workerId === "string") &&
+		(value.workerName === undefined || typeof value.workerName === "string") &&
 		typeof value.publicConversationId === "string" &&
 		(value.workerConversationId === undefined || typeof value.workerConversationId === "string") &&
 		(value.task === undefined || isResearchTask(value.task)) &&

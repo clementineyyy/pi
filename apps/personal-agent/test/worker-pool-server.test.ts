@@ -49,6 +49,7 @@ test("the HTTP task API creates and restores tasks through its worker pool", { t
 
 	const completed = await waitForTask(origin, "server-worker-task");
 	assert.equal(completed.workerId, "worker-1");
+	assert.equal(completed.workerName, "任务执行负责人");
 	assert.equal(completed.state, "succeeded");
 	const listed = await fetch(`${origin}/api/tasks`).then((response) => response.json()) as ResearchTask[];
 	assert.equal(listed.find((task) => task.id === "server-worker-task")?.summary, "The configured worker completed this task.");
@@ -61,6 +62,7 @@ test("the HTTP task API creates and restores tasks through its worker pool", { t
 	const directFollowUp = await waitForTask(origin, "direct-worker-follow-up");
 	assert.equal(directFollowUp.conversationId, completed.conversationId);
 	assert.equal(directFollowUp.workerId, completed.workerId);
+	assert.equal(directFollowUp.workerName, completed.workerName);
 	assert.ok(modelRequests.filter((body) => body.includes("Worker memory fixture must be available across assignments.")).length >= 3, "the coordinator and subsequent worker turns can read shared memory");
 	const taskContext = await readEventSnapshot(`${origin}/api/conversations/${encodeURIComponent(completed.conversationId)}/events`);
 	assert.deepEqual(taskContext.map((task) => task.request), [completed.request, directFollowUp.request]);
@@ -73,6 +75,7 @@ test("the HTTP task API creates and restores tasks through its worker pool", { t
 	const restoredOrigin = `http://127.0.0.1:${service.port}`;
 	const restored = await waitForTask(restoredOrigin, "server-worker-task");
 	assert.equal(restored.summary, completed.summary);
+	assert.equal(restored.workerName, "任务执行负责人");
 	const restoredSnapshot = await readEventSnapshot(`${restoredOrigin}/api/conversations/coordinator-overview/events`);
 	assert.equal(restoredSnapshot.some((task) => task.id === "overview-task-server-worker-task"), false);
 });
@@ -483,7 +486,7 @@ function createModelServer(requestBodies: string[] = []): Server {
 		let body = "";
 		for await (const chunk of request) body += chunk.toString();
 		requestBodies.push(body);
-		if (responseCount++ === 0) writeTextAnswer(response, JSON.stringify({ kind: "new_task", response: "已分配任务。" }));
+		if (responseCount++ === 0) writeTextAnswer(response, JSON.stringify({ kind: "new_task", response: "已分配任务。", workerName: "任务执行负责人" }));
 		else writeAnswer(response);
 	});
 }

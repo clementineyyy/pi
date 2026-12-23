@@ -15,11 +15,13 @@ test("main conversation messages create new worker tasks without reusing the mai
 	t.after(async () => rm(directory, { recursive: true, force: true }));
 	const onboarding = await CoordinatorOnboardingStore.open(directory);
 	let createdConversationId: string | undefined;
+	let createdWorkerName: string | undefined;
 	const pool = {
 		domains: () => ["general"],
 		list: async () => [],
-		create: async (input: { readonly conversationId?: string }) => {
+		create: async (input: { readonly conversationId?: string }, options: { readonly workerName?: string }) => {
 			createdConversationId = input.conversationId;
+			createdWorkerName = options.workerName;
 			if (input.conversationId) throw new Error("The worker conversation no longer exists. Start a new conversation.");
 			return { id: "worker-task-1", conversationId: "worker-conversation-1", request: "Organize this week's priorities.", state: "queued" } as CoordinatedTask;
 		},
@@ -30,7 +32,7 @@ test("main conversation messages create new worker tasks without reusing the mai
 			streamSimple: () => ({
 				result: async () => ({
 					stopReason: "stop",
-					content: [{ type: "text", text: JSON.stringify({ kind: "new_task", response: "已安排 worker 执行。", domain: "general" }) }],
+					content: [{ type: "text", text: JSON.stringify({ kind: "new_task", response: "已安排 worker 执行。", workerName: "每周优先级整理", domain: "general" }) }],
 				}),
 			}),
 		},
@@ -43,8 +45,41 @@ test("main conversation messages create new worker tasks without reusing the mai
 	});
 
 	assert.equal(createdConversationId, undefined);
+	assert.equal(createdWorkerName, "每周优先级整理");
 	assert.equal(result.conversationId, PersonalAgentCoordinator.conversationId);
 	assert.equal(result.coordinatedTaskId, "worker-task-1");
+});
+
+test("the coordinator names each worker in a decomposed assignment", async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-coordinator-worker-names-"));
+	t.after(async () => rm(directory, { recursive: true, force: true }));
+	const onboarding = await CoordinatorOnboardingStore.open(directory);
+	const names: Array<string | undefined> = [];
+	let createCount = 0;
+	const pool = {
+		domains: () => ["general"],
+		list: async () => [],
+		create: async (_input: unknown, options: { readonly workerName?: string }) => {
+			names.push(options.workerName);
+			createCount++;
+			return { id: `worker-task-${createCount}`, conversationId: `worker-conversation-${createCount}`, request: `Task ${createCount}`, state: "queued" } as CoordinatedTask;
+		},
+	} as unknown as PersonalAgentWorkerPool;
+	const modelRuntime = {
+		model: {},
+		models: {
+			streamSimple: () => ({
+				result: async () => ({
+					stopReason: "stop",
+					content: [{ type: "text", text: JSON.stringify({ kind: "decompose", response: "已分派两项并行工作。", workerName: "报告统筹", subtasks: ["检查产品案例。", "整理行业趋势。"], subtaskNames: ["产品案例整理", "行业趋势分析"] }) }],
+				}),
+			}),
+		},
+	} as unknown as ModelRuntime;
+	const coordinator = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding);
+	await coordinator.submit({ requestId: "named-decomposition", request: "Prepare the report." });
+
+	assert.deepEqual(names, ["报告统筹", "产品案例整理", "行业趋势分析"]);
 });
 
 test("new main conversations persist independently from the original transcript", async (t) => {

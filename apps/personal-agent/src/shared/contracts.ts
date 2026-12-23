@@ -33,6 +33,7 @@ export type ResearchTask = {
 	readonly id: string;
 	readonly conversationId: string;
 	readonly workerId?: string;
+	readonly workerName?: string;
 	readonly parentTaskId?: string;
 	readonly coordinatedTaskId?: string;
 	readonly depth?: 0 | 1;

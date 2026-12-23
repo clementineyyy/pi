@@ -1197,7 +1197,7 @@ function renderWorkerContext() {
 	}
 	const parent = task.parentTaskId ? tasks.find((item) => item.id === task.parentTaskId) : undefined;
 	workerContextTitle.textContent = task.conversationTitle || task.request;
-	workerContextStatus.textContent = `${parent ? "Subagent" : `Worker ${task.workerId ?? ""}`} · ${taskStateLabel(task.state)}`;
+	workerContextStatus.textContent = `${parent ? "Subagent" : workerDisplayName(task)} · ${taskStateLabel(task.state)}`;
 	workerContextContent.replaceChildren();
 	if (parent) {
 		const breadcrumb = document.createElement("button");
@@ -1272,19 +1272,21 @@ function renderWorkerTaskTree() {
 		.filter((task) => task.conversationId !== "coordinator-overview" && task.workerId)
 		.sort((left, right) => Number(right.state === "queued" || right.state === "running") - Number(left.state === "queued" || left.state === "running") || right.updatedAt.localeCompare(left.updatedAt));
 	for (const task of assignedTasks) {
-		const workerTasks = workers.get(task.workerId) ?? [];
+		const workerKey = task.workerName ? `name:${task.workerName}` : `worker:${task.workerId}`;
+		const workerTasks = workers.get(workerKey) ?? [];
 		workerTasks.push(task);
-		workers.set(task.workerId, workerTasks);
+		workers.set(workerKey, workerTasks);
 	}
 	if (workers.size === 0 && mainEntries.length === 0) return renderEmptyTaskTree();
-	for (const [workerId, workerTasks] of workers) {
+	for (const workerTasks of workers.values()) {
+		const representative = workerTasks.find((task) => !task.parentTaskId) ?? workerTasks[0];
 		const heading = document.createElement("div");
 		heading.className = "task-tree-worker-heading";
-		heading.textContent = `Worker ${workerId}`;
+		heading.textContent = representative ? workerDisplayName(representative) : "任务执行";
 		taskList.append(heading);
 		const entries = allConversationEntries.filter((item) => workerTasks.some((task) => task.conversationId === item.conversationId));
 		if (entries.length) for (const item of entries) renderConversationTreeItem(item);
-		else { const representative = workerTasks.find((task) => !task.parentTaskId) ?? workerTasks[0]; if (representative) renderTaskTreeItem(representative, taskSummaryTitle(representative), workerTasks.some((task) => task.state === "queued" || task.state === "running")); }
+		else if (representative) renderTaskTreeItem(representative, taskSummaryTitle(representative), workerTasks.some((task) => task.state === "queued" || task.state === "running"));
 	}
 }
 
@@ -1333,6 +1335,13 @@ function renderEmptyTaskTree() {
 function taskSummaryTitle(task) {
 	const title = task.conversationTitle || task.summary?.split(/[\r\n。！？.!?]/u, 1)[0]?.trim() || "新任务";
 	return Array.from(title).slice(0, 80).join("");
+}
+
+function workerDisplayName(task) {
+	const assignedName = task.workerName?.trim();
+	if (assignedName) return Array.from(assignedName).slice(0, 40).join("");
+	const taskTitle = task.conversationTitle || task.request.split(/[\r\n。！？.!?]/u, 1)[0]?.trim() || "任务执行";
+	return Array.from(taskTitle).slice(0, 40).join("");
 }
 
 function renderTaskTreeItem(task, title, isRunning = task.state === "queued" || task.state === "running") {

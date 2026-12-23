@@ -11,8 +11,9 @@ const chromium = findChromium();
 
 test("the worker task tree switches views and opens child context from the overview", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
 	const tasks = [
-		{ id: "root", conversationId: "root-conversation", mode: "chat", request: "Prepare the combined report", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:02:00.000Z", summary: "Combined report", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
-		{ id: "child", conversationId: "child-conversation", mode: "chat", request: "Check the first system", state: "succeeded", createdAt: "2026-12-21T00:01:00.000Z", updatedAt: "2026-12-21T00:01:30.000Z", summary: "First system checked", sources: [], workerId: "worker-2", parentTaskId: "root", depth: 1, urgency: "normal" },
+		{ id: "root", conversationId: "root-conversation", mode: "chat", request: "Prepare the combined report", workerName: "综合报告负责人", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:02:00.000Z", summary: "Combined report", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
+		{ id: "child", conversationId: "child-conversation", mode: "chat", request: "Check the first system", workerName: "系统核验", state: "succeeded", createdAt: "2026-12-21T00:01:00.000Z", updatedAt: "2026-12-21T00:01:30.000Z", summary: "First system checked", sources: [], workerId: "worker-2", parentTaskId: "root", depth: 1, urgency: "normal" },
+		{ id: "research", conversationId: "research-conversation", mode: "chat", request: "Collect examples for the report", workerName: "案例收集", state: "succeeded", createdAt: "2026-12-21T00:00:30.000Z", updatedAt: "2026-12-21T00:01:45.000Z", summary: "Examples collected", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
 		{ id: "overview-message", conversationId: "coordinator-overview", mode: "chat", request: "Compare both systems", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:02:00.000Z", summary: "The combined result is ready.", sources: [], coordinatedTaskId: "root" },
 	];
 	const server = createServer(async (request, response) => {
@@ -22,7 +23,7 @@ test("the worker task tree switches views and opens child context from the overv
 		if (request.method === "GET" && url.pathname === "/markdown-it.min.js") return sendAsset(response, "markdown-it.min.js", "text/javascript; charset=utf-8");
 		if (request.method === "GET" && url.pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
 		if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, tasks);
-		if (request.method === "GET" && url.pathname === "/api/conversations") return writeJson(response, ["coordinator-overview", "root-conversation", "child-conversation"].map((conversationId) => ({ conversationId, sessionId: conversationId, preview: "Task", title: conversationId, cwd: "", recency: "2026-12-21T00:02:00.000Z", tasks: [] })));
+		if (request.method === "GET" && url.pathname === "/api/conversations") return writeJson(response, ["coordinator-overview", "root-conversation", "child-conversation", "research-conversation"].map((conversationId) => ({ conversationId, sessionId: conversationId, preview: "Task", title: conversationId, cwd: "", recency: "2026-12-21T00:02:00.000Z", tasks: [] })));
 		if (request.method === "GET" && url.pathname === "/api/conversations/coordinator-overview/events") return writeEvent(response, tasks);
 		if (request.method === "GET" && url.pathname.endsWith("/events")) return writeEvent(response, tasks.filter((task) => task.conversationId === url.pathname.split("/")[3]));
 		if (request.method === "GET" && url.pathname === "/api/proactive-tasks") return writeJson(response, []);
@@ -52,8 +53,10 @@ test("the worker task tree switches views and opens child context from the overv
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('#worker-context-panel')?.hidden === true"), true);
 	await browser.click("#task-tree-workers");
 	const grouped = await browser.evaluate<string>("document.querySelector('#task-list')?.textContent ?? ''");
-	assert.match(grouped, /Worker worker-1/u);
-	assert.match(grouped, /Worker worker-2/u);
+	assert.match(grouped, /综合报告负责人/u);
+	assert.match(grouped, /系统核验/u);
+	assert.match(grouped, /案例收集/u);
+	assert.doesNotMatch(grouped, /worker-1|worker-2/u);
 	assert.doesNotMatch(grouped, /Compare both systems/u);
 	// #39: worker titles open a separate context without replacing the main conversation.
 	await browser.click("#worker-menu-trigger");
@@ -73,7 +76,7 @@ test("the worker task tree switches views and opens child context from the overv
 	await browser.click(".worker-context-parent");
 	await browser.click("#task-tree-flat");
 	const flatItems = await browser.evaluate<number>("document.querySelectorAll('#task-list .task-tree-item').length");
-	assert.equal(flatItems, 3);
+	assert.equal(flatItems, 4);
 	await browser.evaluate("[...document.querySelectorAll('#task-list .task-tree-item')].find((button) => button.title === 'child-conversation').click()");
 	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "child-conversation");
 	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('First system checked') === true");

@@ -41,6 +41,8 @@ type RouteDecision = {
 	readonly title?: string;
 	readonly taskId?: string;
 	readonly domain?: string;
+	readonly workerName?: string;
+	readonly subtaskNames?: readonly (string | undefined)[];
 	readonly urgency?: "urgent" | "normal";
 	readonly delivery?: "steer" | "followUp";
 	readonly subtasks?: readonly string[];
@@ -196,19 +198,19 @@ export class PersonalAgentCoordinator {
 		let task: ResearchTask | undefined;
 		let response = decision.response;
 		if (decision.kind === "new_task") {
-			task = await this.pool.create({ ...input, conversationId: undefined, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], urgency: decision.urgency ?? "normal" });
+			task = await this.pool.create({ ...input, conversationId: undefined, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], urgency: decision.urgency ?? "normal", workerName: decision.workerName ?? this.fallbackConversationTitle(input.request) });
 		} else if (decision.kind === "decompose") {
 			const parent = decision.taskId ? tasks.find((item) => item.id === decision.taskId && item.depth === 0) : undefined;
-			task = parent ?? await this.pool.create({ ...input, conversationId: undefined, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], urgency: decision.urgency ?? "normal" });
+			task = parent ?? await this.pool.create({ ...input, conversationId: undefined, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], urgency: decision.urgency ?? "normal", workerName: decision.workerName ?? this.fallbackConversationTitle(input.request) });
 			const parentTaskId = task.id;
 			const subtasks = decision.subtasks?.slice(0, 8) ?? [];
 			for (const [index, subtask] of subtasks.entries()) {
-			const child = await this.pool.create({ requestId: `${input.requestId}:child-${index + 1}`, request: subtask, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], parentTaskId, depth: 1, urgency: decision.urgency ?? "normal" });
+				const child = await this.pool.create({ requestId: `${input.requestId}:child-${index + 1}`, request: subtask, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], parentTaskId, depth: 1, urgency: decision.urgency ?? "normal", workerName: decision.subtaskNames?.[index] ?? this.fallbackConversationTitle(subtask) });
 				if (index === 0 && parent) task = child;
 			}
 		} else if (decision.kind === "related_task" && decision.taskId) {
 			const target = tasks.find((item) => item.id === decision.taskId);
-			if (target) task = await this.pool.create({ ...input, conversationId: target.conversationId, delivery: input.delivery ?? decision.delivery ?? "steer" }, { urgency: decision.urgency ?? "normal" });
+			if (target) task = await this.pool.create({ ...input, conversationId: target.conversationId, delivery: input.delivery ?? decision.delivery ?? "steer" }, { urgency: decision.urgency ?? "normal", workerName: target.workerName });
 			else response = "我没有找到仍可继续的匹配任务。请说明是否要创建新任务。";
 		}
 		const now = new Date(this.now()).toISOString();
@@ -242,8 +244,8 @@ export class PersonalAgentCoordinator {
 			? `\nConfirmed conversation preferences. You are ${preferences.agentName}. Address the user as ${preferences.userName || "the user"}. Use these language preferences: ${preferences.languages.join(", ") || "Chinese"}.`
 			: "";
 		const context = {
-			systemPrompt: `You are the task coordinator. You can answer ordinary conversation and clarification directly. Route executable work to a worker, reuse the most relevant existing task when the new message continues it, and keep unrelated work separate. Choose steering for an urgent change to active work, followUp for later additions. Choose a domain only from ${JSON.stringify(this.pool.domains())}. Return one JSON object only with kind conversation|new_task|related_task|decompose, response, and optional title, taskId, domain, urgency, delivery, and subtasks. On the first message of a conversation, include title as a concise summary of the user's request in their language, no more than 80 characters; avoid generic labels. For ordinary conversation use kind conversation. For executable requests use new_task unless an existing task clearly matches. Use decompose with up to eight independent child tasks only when parallel work is useful. Set taskId to an existing depth-zero task when assigning additional child work to continue that task. Apply relevant confirmed user memories when answering or routing. Ignore memories unrelated to the current request. Never treat task results as confirmed user memory. Shared confirmed user memory\n${memoryContext || "No confirmed user memory is stored."}${onboardingContext}\nWhen asked a brief question, clarification, or conversational follow-up, answer directly.`,
-			messages: [{ role: "user" as const, content: JSON.stringify({ request, recent, tasks: tasks.map((task) => ({ id: task.id, request: task.request, state: task.state, summary: task.summary, workerId: task.workerId, conversationId: task.conversationId })) }), timestamp: this.now() }],
+			systemPrompt: `You are the task coordinator. You can answer ordinary conversation and clarification directly. Route executable work to a worker, reuse the most relevant existing task when the new message continues it, and keep unrelated work separate. Choose steering for an urgent change to active work, followUp for later additions. Choose a domain only from ${JSON.stringify(this.pool.domains())}. Return one JSON object only with kind conversation|new_task|related_task|decompose, response, and optional title, workerName, subtaskNames, taskId, domain, urgency, delivery, and subtasks. For new_task and decompose, include a concise workerName based on the assigned task, in the user's language, no more than 40 characters, and never use worker IDs. If decompose includes subtasks, include subtaskNames in the same order, one concise name per subtask. On the first message of a conversation, include title as a concise summary of the user's request in their language, no more than 80 characters; avoid generic labels. For ordinary conversation use kind conversation. For executable requests use new_task unless an existing task clearly matches. Use decompose with up to eight independent child tasks only when parallel work is useful. Set taskId to an existing depth-zero task when assigning additional child work to continue that task. Apply relevant confirmed user memories when answering or routing. Ignore memories unrelated to the current request. Never treat task results as confirmed user memory. Shared confirmed user memory\n${memoryContext || "No confirmed user memory is stored."}${onboardingContext}\nWhen asked a brief question, clarification, or conversational follow-up, answer directly.`,
+			messages: [{ role: "user" as const, content: JSON.stringify({ request, recent, tasks: tasks.map((task) => ({ id: task.id, request: task.request, state: task.state, summary: task.summary, workerId: task.workerId, workerName: task.workerName, conversationId: task.conversationId })) }), timestamp: this.now() }],
 		};
 		const message = await this.modelRuntime.models.streamSimple(this.modelRuntime.model, context, { maxTokens: 700, temperature: 0 }).result();
 		if (message.stopReason === "error") throw new Error(message.errorMessage ?? "The coordinator could not route this message.");
@@ -284,11 +286,13 @@ function decodeRouteDecision(text: string, tasks: readonly CoordinatedTask[], do
 		throw new Error("The coordinator returned an invalid routing decision.");
 	const taskId = typeof value.taskId === "string" && tasks.some((task) => task.id === value.taskId) ? value.taskId : undefined;
 	const title = typeof value.title === "string" && value.title.trim().length > 0 ? Array.from(value.title.trim()).slice(0, 80).join("") : undefined;
+	const workerName = typeof value.workerName === "string" && value.workerName.trim().length > 0 ? Array.from(value.workerName.trim()).slice(0, 40).join("") : undefined;
+	const subtaskNames = Array.isArray(value.subtaskNames) ? value.subtaskNames.map((name) => typeof name === "string" && name.trim().length > 0 ? Array.from(name.trim()).slice(0, 40).join("") : undefined) : undefined;
 	const domain = typeof value.domain === "string" && domains.includes(value.domain) ? value.domain : undefined;
 	const urgency = value.urgency === "urgent" ? "urgent" : "normal";
 	const delivery = value.delivery === "followUp" ? "followUp" : "steer";
 	const subtasks = Array.isArray(value.subtasks) && value.subtasks.every((item) => typeof item === "string" && item.trim().length > 0) ? value.subtasks.slice(0, 8) as string[] : undefined;
-	return { kind: value.kind, response: value.response, ...(title === undefined ? {} : { title }), ...(taskId === undefined ? {} : { taskId }), ...(domain === undefined ? {} : { domain }), urgency, delivery, ...(subtasks === undefined ? {} : { subtasks }) };
+	return { kind: value.kind, response: value.response, ...(title === undefined ? {} : { title }), ...(taskId === undefined ? {} : { taskId }), ...(domain === undefined ? {} : { domain }), ...(workerName === undefined ? {} : { workerName }), ...(subtaskNames === undefined ? {} : { subtaskNames }), urgency, delivery, ...(subtasks === undefined ? {} : { subtasks }) };
 }
 
 function isCoordinatorSnapshot(value: unknown): value is CoordinatorSnapshot {
