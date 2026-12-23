@@ -88,3 +88,32 @@ test("deleting a main conversation removes its persisted transcript", async (t) 
 	const restored = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding, Date.now, coordinator.conversationId);
 	assert.equal((await restored.overview()).messages.length, 0);
 });
+
+test("the main transcript omits active worker execution records", async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-coordinator-main-worker-view-"));
+	t.after(async () => rm(directory, { recursive: true, force: true }));
+	const onboarding = await CoordinatorOnboardingStore.open(directory);
+	const activeWorker = { id: "worker-task-active", conversationId: "worker-conversation-1", mode: "chat", request: "Research personal agents.", workerId: "worker-1", depth: 0, urgency: "normal", state: "running", createdAt: "2026-12-23T13:21:00.000Z", updatedAt: "2026-12-23T13:23:00.000Z", summary: "Searching the web.", sources: [], steps: [{ id: "search", summary: "搜索网页", state: "running", updatedAt: "2026-12-23T13:23:00.000Z" }] } as CoordinatedTask;
+	let workerTasks: CoordinatedTask[] = [activeWorker];
+	const pool = { domains: () => ["research"], list: async () => workerTasks, create: async () => activeWorker } as unknown as PersonalAgentWorkerPool;
+	const modelRuntime = {
+		model: {},
+		models: {
+			streamSimple: () => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: JSON.stringify({ kind: "new_task", title: "国内 personal agent 发展调研", response: "好的，我来帮你调研国内 personal agent 发展现状，并整理成一份报告。", domain: "research" }) }] }) }),
+		},
+	} as unknown as ModelRuntime;
+	const coordinator = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding);
+	await coordinator.submit({ requestId: "main-research-1", request: "帮我调研国内 personal agent 发展现状。" });
+	const mainTranscript = await coordinator.listConversation(PersonalAgentCoordinator.conversationId);
+
+	assert.equal(mainTranscript.length, 1);
+	assert.equal(mainTranscript[0]?.summary, "好的，我来帮你调研国内 personal agent 发展现状，并整理成一份报告。");
+	assert.equal(mainTranscript.some((task) => task.steps?.some((step) => step.summary === "搜索网页")), false);
+
+	workerTasks = [{ ...activeWorker, state: "succeeded", updatedAt: "2026-12-23T13:24:00.000Z", summary: "已整理国内个人 AI 助手发展报告。", steps: [] } as CoordinatedTask];
+	const completedTranscript = await coordinator.listConversation(PersonalAgentCoordinator.conversationId);
+	assert.deepEqual(completedTranscript.map((task) => task.summary), [
+		"好的，我来帮你调研国内 personal agent 发展现状，并整理成一份报告。",
+		"已整理国内个人 AI 助手发展报告。",
+	]);
+});

@@ -1554,8 +1554,10 @@ function renderConversation() {
 		renderCoordinatorOverviewSummary();
 	}
 	for (const task of conversation.turns) {
-		const userMessage = createMessage("user", task.request, "", task.createdAt);
-		conversationContent.append(userMessage.row);
+		if (!task.id.startsWith("overview-task-")) {
+			const userMessage = createMessage("user", task.request, "", task.createdAt);
+			conversationContent.append(userMessage.row);
+		}
 		const assistantMessage = createMessage("assistant", "");
 		if (task.state === "queued" || task.state === "running") {
 			renderProgressSteps(assistantMessage.body, task);
@@ -1748,21 +1750,16 @@ function createOnboardingChoice(label, selected, onSelect) {
 }
 
 function renderCoordinatorOverviewSummary() {
-	const roots = tasks.filter((task) => task.workerId && !task.parentTaskId && task.conversationId !== "coordinator-overview");
+	const roots = (coordinatorOverview?.tasks ?? []).filter((task) => task.workerId && !task.parentTaskId && (task.state === "succeeded" || task.state === "failed"));
+	if (roots.length === 0) return;
 	const summary = document.createElement("section");
 	summary.className = "coordinator-overview-summary";
 	summary.setAttribute("aria-label", "任务总览状态");
 	const title = document.createElement("strong");
 	title.textContent = "任务总览";
 	const status = document.createElement("p");
-	const activeCount = roots.filter((task) => task.state === "queued" || task.state === "running").length;
-	status.textContent = activeCount > 0 ? `${activeCount} 项任务处理中，${roots.length} 项已接收。` : `${roots.length} 项任务已完成。`;
+	status.textContent = `${roots.length} 项任务已完成。`;
 	summary.append(title, status);
-	for (const task of roots) {
-		const result = document.createElement("p");
-		result.textContent = `${task.request} ${task.state === "failed" ? task.failure ?? "执行失败。" : task.state === "succeeded" ? task.summary ?? "已完成。" : "处理中。"}`;
-		summary.append(result);
-	}
 	conversationContent.append(summary);
 }
 
@@ -2164,6 +2161,14 @@ function updateTask(updated) {
 	const index = tasks.findIndex((task) => task.id === updated.id);
 	if (index < 0) tasks.push(updated);
 	else tasks[index] = updated;
+	if (updated.id.startsWith("overview-task-") && updated.coordinatedTaskId && coordinatorOverview) {
+		coordinatorOverview = {
+			...coordinatorOverview,
+			tasks: coordinatorOverview.tasks.map((task) => task.id === updated.coordinatedTaskId
+				? { ...task, state: updated.state, updatedAt: updated.updatedAt, ...(updated.summary === undefined ? {} : { summary: updated.summary }), ...(updated.failure === undefined ? {} : { failure: updated.failure }), ...(updated.steps === undefined ? {} : { steps: updated.steps }) }
+				: task),
+		};
+	}
 	const conversationId = updated.conversationId || updated.id;
 	const entry = allConversationEntries.find((item) => item.conversationId === conversationId);
 	if (entry) {

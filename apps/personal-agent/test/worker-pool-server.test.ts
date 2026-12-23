@@ -77,7 +77,7 @@ test("the HTTP task API creates and restores tasks through its worker pool", { t
 	assert.ok(restoredSnapshot.some((task) => task.id === "overview-task-server-worker-task" && task.summary === completed.summary));
 });
 
-test("the overview event stream publishes worker state changes while connected", { timeout: 30_000 }, async (t) => {
+test("the overview event stream publishes completed worker results without active execution state", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-overview-events-"));
 	const modelFixture = createDelayedWorkerModelServer();
 	await listen(modelFixture.server);
@@ -108,7 +108,7 @@ test("the overview event stream publishes worker state changes while connected",
 	const initialData = initial.split("\n").find((line) => line.startsWith("data: "));
 	assert.ok(initialData);
 	const snapshot = JSON.parse(initialData.slice("data: ".length)) as ResearchTask[];
-	assert.equal(snapshot.find((task) => task.id === "overview-task-live-overview-task")?.state, "running");
+	assert.equal(snapshot.some((task) => task.id === "overview-task-live-overview-task"), false);
 	modelFixture.releaseWorker();
 	let completed: ResearchTask | undefined;
 	while (!completed) {

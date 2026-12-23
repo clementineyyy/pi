@@ -106,7 +106,7 @@ export class PersonalAgentCoordinator {
 
 	/** Returns the overview transcript, task tree, and current task-result summary. */
 	async overview(): Promise<CoordinatorOverview> {
-		const tasks = await this.pool.list();
+		const tasks = this.tasksForMessages(await this.pool.list());
 		const terminal = tasks.filter((task) => task.parentTaskId === undefined && (task.state === "succeeded" || task.state === "failed"));
 		const summary = terminal.length === 0
 			? "任务正在处理中。"
@@ -144,16 +144,25 @@ export class PersonalAgentCoordinator {
 		}));
 	}
 
-	/** Lists coordinator messages and the worker results displayed beneath them. */
+	/** Lists coordinator replies and completed worker results in the order they belong in the main transcript. */
 	async list(): Promise<readonly ResearchTask[]> {
 		const messages = this.listMessages();
-		const workerTasks: ResearchTask[] = (await this.pool.list()).map((task) => ({
+		const completedWorkerTasks: ResearchTask[] = this.tasksForMessages(await this.pool.list())
+			.filter((task) => task.state === "succeeded" || task.state === "failed")
+			.map((task) => ({
 			...task,
 			id: `overview-task-${task.id}`,
-			conversationId: OVERVIEW_CONVERSATION_ID,
+			conversationId: this.conversationId,
+			createdAt: task.updatedAt,
 			coordinatedTaskId: task.id,
 		}));
-		return [...messages, ...workerTasks];
+		return [...messages, ...completedWorkerTasks].sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+	}
+
+	private tasksForMessages(tasks: readonly CoordinatedTask[]): readonly CoordinatedTask[] {
+		const referencedTaskIds = new Set(this.snapshot.messages.flatMap((message) => message.taskId === undefined ? [] : [message.taskId]));
+		const parentTaskIds = new Set(tasks.filter((task) => referencedTaskIds.has(task.id)).map((task) => task.parentTaskId ?? task.id));
+		return tasks.filter((task) => referencedTaskIds.has(task.id) || task.parentTaskId !== undefined && parentTaskIds.has(task.parentTaskId));
 	}
 
 	/** Lists transcript turns for overview event snapshots. */
