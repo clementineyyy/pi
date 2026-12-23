@@ -1275,7 +1275,7 @@ function renderWorkerTaskTree() {
 		workerTasks.push(task);
 		workers.set(task.workerId, workerTasks);
 	}
-	if (workers.size === 0) return renderEmptyTaskTree();
+	if (workers.size === 0 && mainEntries.length === 0) return renderEmptyTaskTree();
 	for (const [workerId, workerTasks] of workers) {
 		const heading = document.createElement("div");
 		heading.className = "task-tree-worker-heading";
