@@ -139,6 +139,16 @@ export class ChromiumPage {
 		await this.evaluate(`document.querySelector(${encodedSelector})?.focus()`);
 	}
 
+	/** Sets a desktop viewport for responsive browser acceptance. */
+	setViewport(width: number, height: number): Promise<void> {
+		return this.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }).then(() => undefined);
+	}
+
+	/** Sends a native wheel event at a page coordinate. */
+	wheel(x: number, y: number, deltaY: number): Promise<void> {
+		return this.call("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY }).then(() => undefined);
+	}
+
 	/** Brings the browser page to the foreground for native focus behavior. */
 	bringToFront(): Promise<void> {
 		return this.call("Page.bringToFront").then(() => undefined);
