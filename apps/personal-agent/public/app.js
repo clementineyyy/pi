@@ -120,6 +120,7 @@ const expandedProgressTaskIds = new Set();
 let streamedConversationId;
 let pollTimer;
 let listRefreshing = false;
+let initialMainConversationLoadSettled = false;
 const pendingSubmissionKey = "pi.personal-agent.pending-submission";
 let pendingSubmission = readPendingSubmission();
 let pendingSubmissionSending = false;
@@ -2266,6 +2267,10 @@ async function loadTasks() {
 		scheduleTaskRefresh();
 	} finally {
 		listRefreshing = false;
+		if (!initialMainConversationLoadSettled) {
+			initialMainConversationLoadSettled = true;
+			document.documentElement.classList.remove("is-loading-initial-main-conversation");
+		}
 	}
 }
 

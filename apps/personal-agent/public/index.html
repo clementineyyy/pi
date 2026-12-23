@@ -5,7 +5,9 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="theme-color" content="#ffffff" />
 		<meta name="description" content="Cooky 个人智能助理：在对话中按需调用工具完成任务。" />
+		<script>const initialPageQuery = new URLSearchParams(location.search); const initialConversation = initialPageQuery.get("conversation"); const initialView = initialPageQuery.get("view"); if (!initialPageQuery.has("task") && (initialConversation === null || initialConversation === "coordinator-overview" || initialConversation.startsWith("main-conversation-")) && (!initialView || initialView === "chat")) document.documentElement.classList.add("is-loading-initial-main-conversation");</script>
 		<link rel="icon" type="image/jpeg" href="/pi-logo.jpg" />
+		<link rel="preload" as="image" href="/pi-logo.jpg" fetchpriority="high" />
 		<title>Cooky · Personal Agent</title>
 		<link rel="preconnect" href="https://fonts.googleapis.com" />
 		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

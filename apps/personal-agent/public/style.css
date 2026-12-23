@@ -96,6 +96,7 @@ a { color: inherit; }
 
 .main-content { position: relative; display: flex; min-width: 0; min-height: 100dvh; flex-direction: column; }
 .view[hidden] { display: none !important; }
+.is-loading-initial-main-conversation #conversation-content { visibility: hidden; }
 .chat-view { display: flex; min-height: 100dvh; flex: 1; flex-direction: column; }
 .topbar { position: absolute; z-index: 4; top: 0; right: 0; left: 0; display: flex; height: 58px; align-items: center; justify-content: space-between; padding: 0 21px; background: rgb(255 255 255 / 94%); }
 .model-menu { display: inline-flex; min-height: 38px; align-items: center; gap: 8px; padding: 0 9px; border-radius: 8px; }
