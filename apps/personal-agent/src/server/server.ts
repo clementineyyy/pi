@@ -879,7 +879,10 @@ async function handleRequest(
 	}
 	if (request.method === "GET" && url.pathname === "/api/conversations")
 		return writeJson(response, 200, workerPool
-			? [...tasks.listConversations(), ...await Promise.all([...coordinators.values()].map(async (item) => ({ conversationId: item.conversationId, sessionId: item.conversationId, preview: "主对话", title: (await item.overview()).title, cwd: process.cwd(), recency: new Date().toISOString(), tasks: [] }))), ...(await workerPool.list()).map((task) => ({ conversationId: task.conversationId, sessionId: task.conversationId, preview: task.request, title: task.conversationTitle ?? task.request.slice(0, 80), cwd: process.cwd(), recency: task.updatedAt, tasks: [] }))]
+			? [...tasks.listConversations(), ...await Promise.all([...coordinators.values()].map(async (item) => {
+				const overview = await item.overview();
+				return { conversationId: item.conversationId, sessionId: item.conversationId, preview: "主对话", title: overview.title, cwd: process.cwd(), recency: overview.messages.at(-1)?.createdAt ?? new Date().toISOString(), tasks: [] };
+			})), ...(await workerPool.list()).map((task) => ({ conversationId: task.conversationId, sessionId: task.conversationId, preview: task.request, title: task.conversationTitle ?? task.request.slice(0, 80), cwd: process.cwd(), recency: task.updatedAt, tasks: [] }))]
 			: tasks.listConversations());
 	if (request.method === "GET" && url.pathname === "/api/export")
 		return writeJson(response, 200, await tasks.exportSessions());

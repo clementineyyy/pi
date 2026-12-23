@@ -1287,12 +1287,24 @@ function renderWorkerTaskTree() {
 	}
 }
 
-function renderConversationTreeItem(item) {
+function renderConversationTreeItem(item, nested = true, isRunning = false) {
 	const button = document.createElement("button");
 	button.type = "button";
-	button.className = `history-item task-tree-item history-child-item${item.conversationId === selectedConversationId ? " is-active" : ""}`;
+	button.className = `history-item task-tree-item${nested ? " history-child-item" : ""}${item.conversationId === selectedConversationId ? " is-active" : ""}`;
 	button.setAttribute("aria-current", item.conversationId === selectedConversationId ? "page" : "false");
-	button.textContent = item.title;
+	const content = document.createElement("span");
+	content.className = "task-tree-item-content";
+	if (isRunning) {
+		const spinner = document.createElement("span");
+		spinner.className = "task-tree-spinner";
+		spinner.setAttribute("aria-hidden", "true");
+		content.append(spinner);
+	}
+	const label = document.createElement("span");
+	label.className = "task-tree-item-title";
+	label.textContent = item.title;
+	content.append(label);
+	button.append(content);
 	button.title = item.title;
 	button.addEventListener("click", () => openConversation(item.conversationId));
 	const row = document.createElement("div");
@@ -1302,9 +1314,12 @@ function renderConversationTreeItem(item) {
 }
 
 function renderFlatTaskTree() {
-	const flatTasks = [...tasks].filter((task) => task.conversationId !== "coordinator-overview").sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-	if (flatTasks.length === 0) return renderEmptyTaskTree();
-	for (const task of flatTasks) renderTaskTreeItem(task, taskSummaryTitle(task), task.state === "queued" || task.state === "running");
+	const entries = [...new Map(allConversationEntries.map((item) => [item.conversationId, item])).values()].sort((left, right) => right.recency.localeCompare(left.recency));
+	if (entries.length === 0) return renderEmptyTaskTree();
+	for (const item of entries) {
+		const active = tasks.some((task) => task.conversationId === item.conversationId && (task.state === "queued" || task.state === "running"));
+		renderConversationTreeItem(item, false, active);
+	}
 }
 
 function renderEmptyTaskTree() {
@@ -2094,7 +2109,9 @@ function openConversation(conversationId, historyMode = "push") {
 async function newConversation(historyMode = "push") {
 	try {
 		const created = await readJson(await fetch("/api/coordinator/conversations", { method: "POST", headers: { Accept: "application/json" } }));
-		mainConversationEntries.push({ conversationId: created.conversationId, title: created.title || "新主对话", recency: new Date().toISOString() });
+		const entry = { conversationId: created.conversationId, title: created.title || "新主对话", recency: new Date().toISOString() };
+		mainConversationEntries.push(entry);
+		allConversationEntries.push(entry);
 		coordinatorOverview = created;
 		coordinatorOverviewLoaded = true;
 		selectedConversationId = created.conversationId;
@@ -2135,6 +2152,9 @@ function updateTask(updated) {
 	const index = tasks.findIndex((task) => task.id === updated.id);
 	if (index < 0) tasks.push(updated);
 	else tasks[index] = updated;
+	const conversationId = updated.conversationId || updated.id;
+	const entry = allConversationEntries.find((item) => item.conversationId === conversationId);
+	if (entry) entry.recency = updated.updatedAt;
 	renderHistory();
 	if ((updated.conversationId || updated.id) === selectedConversationId) {
 		renderConversation();
