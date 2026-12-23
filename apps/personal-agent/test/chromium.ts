@@ -65,7 +65,11 @@ export async function startChromium(executable: string): Promise<ChromiumPage> {
 	);
 	try {
 		const portFile = join(profile, "DevToolsActivePort");
-		await waitFor(async () => (existsSync(portFile) ? await readFile(portFile, "utf8") : undefined), 15_000, "Chrome DevTools port");
+		await waitFor(async () => {
+			if (child.exitCode !== null || child.signalCode !== null)
+				throw new Error(`Chrome exited before publishing its DevTools port (exit ${child.exitCode ?? "none"}, signal ${child.signalCode ?? "none"}).`);
+			return existsSync(portFile) ? await readFile(portFile, "utf8") : undefined;
+		}, 30_000, "Chrome DevTools port");
 		const port = (await readFile(portFile, "utf8")).split("\n")[0];
 		if (!port) throw new Error("Chrome did not publish its DevTools port.");
 		const targets = await fetch(`http://127.0.0.1:${port}/json`).then(async (response) => response.json() as Promise<readonly { readonly type: string; readonly webSocketDebuggerUrl: string }[]>);

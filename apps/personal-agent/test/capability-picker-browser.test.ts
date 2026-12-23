@@ -12,7 +12,7 @@ const chromium = findChromium();
 
 test(
 	"the composer can select public web search and open capability management",
-	{ skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 },
+	{ skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 45_000 },
 	async (t) => {
 		let submittedRequest: CreateTaskRequest | undefined;
 		const server = createServer(async (request, response) => {
