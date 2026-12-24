@@ -212,6 +212,18 @@ test(
 		await browser.navigate(origin);
 		await browser.waitFor(`document.readyState === "complete" && new URL(location.href).searchParams.get("conversation") === "coordinator-overview"`);
 		await browser.waitFor(`document.querySelector("#task-list")?.textContent.includes("First turn to delete")`);
+		// The EventSource snapshot can replace the history rows after the initial task request renders them.
+		await browser.evaluate<boolean>(`new Promise((resolve) => {
+			const history = document.querySelector("#task-list");
+			let timeout;
+			const observer = new MutationObserver(() => settle());
+			const settle = () => {
+				clearTimeout(timeout);
+				timeout = setTimeout(() => { observer.disconnect(); resolve(true); }, 250);
+			};
+			observer.observe(history, { childList: true, subtree: true });
+			settle();
+		})`);
 		assert.equal(await browser.evaluate<boolean>(`[...document.querySelectorAll("#task-list .history-item")].filter((item) => item.textContent.includes("First turn to delete")).length === 1`), true);
 		await browser.evaluate(`[...document.querySelectorAll("#task-list .history-item-row")]
 			.find((row) => row.querySelector(".history-item")?.textContent.includes("First turn to delete"))
