@@ -1536,6 +1536,7 @@ function positionConversationMenuPopup(trigger, popup) {
 }
 
 async function deleteConversation(conversationId, button) {
+	const selectedConversationWasPersisted = selectedConversationId !== null && (tasks.some((task) => task.conversationId === selectedConversationId) || allConversationEntries.some((item) => item.conversationId === selectedConversationId));
 	button.disabled = true;
 	try {
 		await readJson(await fetch(`/api/conversations/${encodeURIComponent(conversationId)}`, { method: "DELETE" }));
@@ -1556,7 +1557,7 @@ async function deleteConversation(conversationId, button) {
 		}
 		renderHistory();
 		await loadTasks();
-		if (selectedConversationId && !tasks.some((task) => task.conversationId === selectedConversationId) && !allConversationEntries.some((item) => item.conversationId === selectedConversationId)) {
+		if (selectedConversationWasPersisted && selectedConversationId && !tasks.some((task) => task.conversationId === selectedConversationId) && !allConversationEntries.some((item) => item.conversationId === selectedConversationId)) {
 			closeWorkerContext();
 			eventStream?.close();
 			eventStream = undefined;
