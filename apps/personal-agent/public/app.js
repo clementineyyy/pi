@@ -122,6 +122,8 @@ const initialQuery = new URLSearchParams(location.search);
 const requestedView = initialQuery.get("view");
 let activeView = requestedView === "settings" || requestedView === "plugins" || requestedView === "proactive" || requestedView === "memories" ? requestedView : requestedView === "capabilities" ? "plugins" : "chat";
 let selectedConversationId = initialQuery.get("conversation") ?? (initialQuery.has("task") ? null : activeView === "chat" ? "coordinator-overview" : null);
+let lastRenderedConversationId;
+let conversationScrollRevision = 0;
 let conversationSelectionInitialized = selectedConversationId !== null || initialQuery.has("task");
 const initialProactiveTask = initialQuery.get("proactiveTask");
 let proactiveScreen = initialProactiveTask === "create" ? "create" : initialProactiveTask === "history" ? "history" : initialProactiveTask ? "detail" : "home";
@@ -1626,6 +1628,9 @@ function createMessage(role, content, className = "", timestamp) {
 }
 
 function renderConversation() {
+	const scrollRevision = conversationScrollRevision;
+	const shouldScrollToBottom = lastRenderedConversationId !== selectedConversationId || conversationScroll.scrollHeight - conversationScroll.scrollTop - conversationScroll.clientHeight <= 48;
+	lastRenderedConversationId = selectedConversationId;
 	conversationContent.replaceChildren();
 	const conversation = conversations().find((item) => item.id === selectedConversationId);
 	if (!conversation) {
@@ -1652,7 +1657,7 @@ function renderConversation() {
 	const clarification = pendingClarifications.find((item) => item.conversationId === selectedConversationId);
 	if (clarification) renderClarification(clarification);
 	requestAnimationFrame(() => {
-		conversationScroll.scrollTop = conversationScroll.scrollHeight;
+		if (shouldScrollToBottom && scrollRevision === conversationScrollRevision) conversationScroll.scrollTop = conversationScroll.scrollHeight;
 	});
 }
 
@@ -3302,7 +3307,10 @@ function updateJumpToBottomButton(scroll, button) {
 	button.hidden = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 48;
 }
 
-conversationScroll.addEventListener("scroll", () => updateJumpToBottomButton(conversationScroll, jumpToConversationBottom), { passive: true });
+conversationScroll.addEventListener("scroll", () => {
+	conversationScrollRevision++;
+	updateJumpToBottomButton(conversationScroll, jumpToConversationBottom);
+}, { passive: true });
 workerContextContent.addEventListener("scroll", () => updateJumpToBottomButton(workerContextContent, jumpToWorkerBottom), { passive: true });
 jumpToConversationBottom.addEventListener("click", () => {
 	conversationScroll.scrollTo({ top: conversationScroll.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
