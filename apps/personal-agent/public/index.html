@@ -104,6 +104,14 @@
 						<div id="worker-context-resizer" class="worker-context-resizer" role="separator" aria-label="调整 Worker 上下文宽度" aria-orientation="vertical" aria-valuemin="330" aria-valuemax="840" aria-valuenow="460" tabindex="0"></div>
 						<header class="worker-context-header"><div class="worker-context-heading"><h2 id="worker-context-title"></h2><p id="worker-context-status"></p></div><div class="worker-context-header-actions"><button id="open-worker-conversation" class="icon-button" type="button" aria-label="打开独立对话" title="打开独立对话"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 3h6v6M17 3l-8 8"/><path d="M15 11v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg></button><button id="close-worker-context" class="icon-button" type="button" aria-label="关闭 Worker 上下文"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></div></header>
 						<div id="worker-context-content" class="worker-context-content" aria-live="polite"></div>
+						<div class="worker-context-composer-dock">
+							<form id="worker-task-form" class="composer" aria-label="继续 Worker 对话">
+								<label class="visually-hidden" for="worker-task-request">发送消息到当前 Worker 对话</label>
+								<textarea id="worker-task-request" name="request" rows="1" maxlength="4000" placeholder="继续此 Worker 对话"></textarea>
+								<div class="composer-toolbar"><div class="composer-tools"></div><div class="composer-actions"><span id="worker-char-count" class="char-count">0 / 4000</span><button id="worker-submit-task" class="send-button" type="submit" aria-label="发送消息" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4m-5 5 5-5 5 5"/></svg></button></div></div>
+							</form>
+							<p id="worker-form-message" class="composer-disclaimer" role="status" aria-live="polite">Cooky 可能会犯错。重要信息请核对。</p>
+						</div>
 					</aside>
 				</section>
 

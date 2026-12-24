@@ -57,6 +57,9 @@ test("desktop wheel scrolling stays in the hovered conversation panel", { skip: 
 	assert.equal(await browser.evaluate<boolean>("document.body.getBoundingClientRect().bottom <= window.innerHeight"), true, "the app body must end within the desktop viewport");
 	await browser.wheel(100, 1038, 640);
 	assert.equal(await browser.evaluate<number>("window.scrollY"), 0, "wheel input over the bottom edge must not move the whole page");
+	await browser.waitFor("document.querySelector('#connection-status')?.textContent.includes('服务已连接') === true");
+	await browser.waitFor("document.querySelector('#conversation-scroll').scrollTop + document.querySelector('#conversation-scroll').clientHeight >= document.querySelector('#conversation-scroll').scrollHeight - 1");
+	await browser.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
 	await browser.evaluate("document.querySelector('#conversation-scroll').style.scrollBehavior = 'auto'; document.querySelector('#conversation-scroll').scrollTop = 0; document.querySelector('#worker-context-content').scrollTop = 0; document.scrollingElement.scrollTop = 0");
 	const mainPoint = await browser.evaluate<{ readonly x: number; readonly y: number }>("(() => { const r = document.querySelector('#conversation-scroll').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
 	await browser.wheel(mainPoint.x, mainPoint.y, 640);
@@ -64,6 +67,7 @@ test("desktop wheel scrolling stays in the hovered conversation panel", { skip: 
 	assert.equal(await browser.evaluate<number>("document.querySelector('#worker-context-content').scrollTop"), 0);
 	await browser.evaluate("document.querySelector('#conversation-scroll').scrollTop = 0; document.querySelector('#worker-context-content').scrollTop = 0");
 	const workerPoint = await browser.evaluate<{ readonly x: number; readonly y: number }>("(() => { const r = document.querySelector('#worker-context-content').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
+	assert.equal(await browser.evaluate<boolean>(`document.elementFromPoint(${workerPoint.x}, ${workerPoint.y})?.closest('#worker-context-panel') !== null`), true);
 	await browser.wheel(workerPoint.x, workerPoint.y, 640);
 	await browser.waitFor("document.querySelector('#worker-context-content').scrollTop > 0");
 	assert.equal(await browser.evaluate<number>("document.querySelector('#conversation-scroll').scrollTop"), 0);

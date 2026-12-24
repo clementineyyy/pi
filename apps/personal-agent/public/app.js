@@ -8,6 +8,11 @@ const workerContextTitle = document.querySelector("#worker-context-title");
 const workerContextStatus = document.querySelector("#worker-context-status");
 const workerContextContent = document.querySelector("#worker-context-content");
 const workerContextResizer = document.querySelector("#worker-context-resizer");
+const workerTaskForm = document.querySelector("#worker-task-form");
+const workerRequestInput = document.querySelector("#worker-task-request");
+const workerFormMessage = document.querySelector("#worker-form-message");
+const workerCharCount = document.querySelector("#worker-char-count");
+const workerSubmitButton = document.querySelector("#worker-submit-task");
 const sidebarResizer = document.querySelector("#sidebar-resizer");
 const conversationContent = document.querySelector("#conversation-content");
 const conversationScroll = document.querySelector("#conversation-scroll");
@@ -117,13 +122,17 @@ let proactiveScreen = initialProactiveTask === "create" ? "create" : initialProa
 let selectedProactiveTaskId = proactiveScreen === "detail" ? initialProactiveTask : undefined;
 const legacyTaskId = initialQuery.get("task");
 let eventStream;
+let workerContextEventStream;
+let streamedWorkerContextConversationId;
 const expandedProgressTaskIds = new Set();
 let streamedConversationId;
 let pollTimer;
 let listRefreshing = false;
 let initialMainConversationLoadSettled = false;
 const pendingSubmissionKey = "pi.personal-agent.pending-submission";
+const pendingSubmissionFollowNavigationKey = "pi.personal-agent.pending-submission-follow-navigation";
 let pendingSubmission = readPendingSubmission();
+let pendingSubmissionShouldFollowNavigation = localStorage.getItem(pendingSubmissionFollowNavigationKey) !== "false";
 let pendingSubmissionSending = false;
 // Keep the submission's navigation context across retries so late responses cannot reopen an old conversation.
 let conversationNavigationVersion = 0;
@@ -253,7 +262,7 @@ window.addEventListener("resize", () => {
 	setWorkerContextWidth(Number(workerContextResizer.getAttribute("aria-valuenow")));
 });
 
-if (pendingSubmission) requestInput.value = pendingSubmission.request;
+if (pendingSubmission?.conversationId === undefined || pendingSubmission.conversationId === selectedConversationId) requestInput.value = pendingSubmission?.request ?? "";
 if (pendingProactiveSubmission) {
 	proactiveRequestInput.value = pendingProactiveSubmission.request;
 	proactiveRunAtInput.value = pendingProactiveSubmission.runAt ? localDateTimeInputValue(pendingProactiveSubmission.runAt) : "";
@@ -1241,17 +1250,19 @@ function closeWorkerContext() {
 	workerContextPanel.hidden = true;
 	document.querySelector("#chat-view").classList.remove("has-worker-context");
 	selectedWorkerContextTaskId = undefined;
+	workerContextEventStream?.close();
+	workerContextEventStream = undefined;
+	streamedWorkerContextConversationId = undefined;
 }
 
 function renderWorkerContext() {
 	const task = tasks.find((item) => item.id === selectedWorkerContextTaskId);
 	if (!task) {
-		workerContextPanel.hidden = true;
-		document.querySelector("#chat-view").classList.remove("has-worker-context");
-		selectedWorkerContextTaskId = undefined;
+		closeWorkerContext();
 		return;
 	}
 	const parent = task.parentTaskId ? tasks.find((item) => item.id === task.parentTaskId) : undefined;
+	connectWorkerContextStream(task.conversationId);
 	workerContextTitle.textContent = task.conversationTitle || task.request;
 	workerContextStatus.textContent = `${parent ? "Subagent" : workerDisplayName(task)} · ${taskStateLabel(task.state)}`;
 	workerContextContent.replaceChildren();
@@ -1288,6 +1299,10 @@ function renderWorkerContext() {
 			childSection.append(childButton);
 		}
 		workerContextContent.append(childSection);
+	}
+	if (pendingSubmission?.conversationId === task.conversationId && workerRequestInput.value.trim() !== pendingSubmission.request) {
+		workerRequestInput.value = pendingSubmission.request;
+		updateWorkerComposerState();
 	}
 }
 
@@ -2148,6 +2163,14 @@ function updateCharacterCount() {
 	requestInput.style.height = "auto";
 	requestInput.style.height = `${Math.min(requestInput.scrollHeight, 220)}px`;
 	submitButton.disabled = requestInput.value.trim().length === 0 || pendingSubmission !== undefined;
+	updateWorkerComposerState();
+}
+
+function updateWorkerComposerState() {
+	workerCharCount.textContent = `${workerRequestInput.value.length} / 4000`;
+	workerRequestInput.style.height = "auto";
+	workerRequestInput.style.height = `${Math.min(workerRequestInput.scrollHeight, 140)}px`;
+	workerSubmitButton.disabled = workerRequestInput.value.trim().length === 0 || pendingSubmission !== undefined;
 }
 
 function openConversation(conversationId, historyMode = "push") {
@@ -2229,6 +2252,7 @@ function updateTask(updated) {
 		renderConversation();
 		updateCharacterCount();
 	}
+	if (tasks.find((task) => task.id === selectedWorkerContextTaskId)?.conversationId === conversationId) renderWorkerContext();
 }
 
 async function readJson(response) {
@@ -2271,6 +2295,7 @@ function replaceConversationTasks(conversationId, snapshot) {
 	tasks = tasks.filter((task) => (task.conversationId || task.id) !== conversationId);
 	tasks.push(...snapshot.filter((task) => task.conversationId === conversationId));
 	renderHistory();
+	if (tasks.find((task) => task.id === selectedWorkerContextTaskId)?.conversationId === conversationId) renderWorkerContext();
 	if (conversationId === selectedConversationId) {
 		renderConversation();
 		updateCharacterCount();
@@ -2301,6 +2326,7 @@ async function loadTasks() {
 		}
 		renderHistory();
 		renderConversation();
+		if (!workerContextPanel.hidden) renderWorkerContext();
 		updateCharacterCount();
 		if (selectedConversationId) connectConversationStream(selectedConversationId);
 		else scheduleTaskRefresh();
@@ -2393,6 +2419,33 @@ function connectConversationStream(conversationId) {
 	};
 }
 
+function connectWorkerContextStream(conversationId) {
+	if (streamedWorkerContextConversationId === conversationId && workerContextEventStream) return;
+	workerContextEventStream?.close();
+	workerContextEventStream = undefined;
+	streamedWorkerContextConversationId = conversationId;
+	if (!("EventSource" in window)) return;
+	workerContextEventStream = new EventSource(`/api/conversations/${encodeURIComponent(conversationId)}/events`);
+	workerContextEventStream.addEventListener("snapshot", (event) => {
+		try {
+			const snapshot = JSON.parse(event.data);
+			replaceConversationTasks(conversationId, snapshot);
+		} catch {
+			void loadTasks();
+		}
+	});
+	workerContextEventStream.addEventListener("task", (event) => {
+		try {
+			const task = JSON.parse(event.data);
+			if (!isResearchTask(task) || task.conversationId !== conversationId) return;
+			updateTask(task);
+		} catch {
+			void loadTasks();
+		}
+	});
+	workerContextEventStream.onerror = () => void loadTasks();
+}
+
 function scheduleTaskRefresh() {
 	if (!pollTimer) pollTimer = setInterval(() => {
 		void loadTasks();
@@ -2428,22 +2481,26 @@ async function loadClarifications() {
 
 function persistPendingSubmission(submission) {
 	try {
+		localStorage.setItem(pendingSubmissionFollowNavigationKey, String(pendingSubmissionShouldFollowNavigation));
 		localStorage.setItem(pendingSubmissionKey, JSON.stringify(submission));
 		return true;
 	} catch {
 		formMessage.textContent = "浏览器无法保存待发送消息，请检查本地存储后重试。";
+		if (!pendingSubmissionShouldFollowNavigation) workerFormMessage.textContent = formMessage.textContent;
 		return false;
 	}
 }
 
 function clearPendingSubmission() {
 	pendingSubmission = undefined;
+	pendingSubmissionShouldFollowNavigation = true;
 	pendingSubmissionNavigationVersion = conversationNavigationVersion;
 	clearTimeout(pendingRetryTimer);
 	pendingRetryTimer = undefined;
 	pendingRetryDelay = 1000;
 	try {
 		localStorage.removeItem(pendingSubmissionKey);
+		localStorage.removeItem(pendingSubmissionFollowNavigationKey);
 	} catch {
 		// A stale request ID is safe to replay because the server deduplicates it.
 	}
@@ -2463,11 +2520,15 @@ async function sendPendingSubmission() {
 	if (pendingSubmission === undefined || pendingSubmissionSending) return;
 	pendingSubmissionSending = true;
 	submitButton.classList.add("is-loading");
+	workerSubmitButton.classList.add("is-loading");
 	submitButton.setAttribute("aria-label", "正在发送");
+	workerSubmitButton.setAttribute("aria-label", "正在发送");
 	updateCharacterCount();
 	try {
 		const submission = pendingSubmission;
 		const submissionNavigationVersion = pendingSubmissionNavigationVersion;
+		const submissionShouldFollowNavigation = pendingSubmissionShouldFollowNavigation;
+		const submissionUsesWorkerComposer = !submissionShouldFollowNavigation;
 		const response = await fetch("/api/tasks", {
 			method: "POST",
 			headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -2478,12 +2539,13 @@ async function sendPendingSubmission() {
 			const body = await response.json().catch(() => ({}));
 			clearPendingSubmission();
 			formMessage.textContent = typeof body.error === "string" ? body.error : `请求失败 (${response.status})`;
+			if (submissionUsesWorkerComposer) workerFormMessage.textContent = formMessage.textContent;
 			return;
 		}
 		if (!response.ok) throw new Error(`服务暂不可用 (${response.status})`);
 		const task = await response.json();
 		if (!isResearchTask(task)) throw new Error("服务未返回有效任务，正在使用相同请求编号重试。");
-		const shouldFollowSubmission = submissionNavigationVersion === conversationNavigationVersion;
+		const shouldFollowSubmission = submissionShouldFollowNavigation && submissionNavigationVersion === conversationNavigationVersion;
 		clearPendingSubmission();
 		const continuingFromProactiveHistory = shouldFollowSubmission && activeView === "proactive" && proactiveScreen === "detail";
 		if (shouldFollowSubmission) {
@@ -2495,18 +2557,24 @@ async function sendPendingSubmission() {
 				openConversation(task.conversationId);
 			} else updateUrlState("push");
 		}
+		if (workerRequestInput.value.trim() === submission.request) workerRequestInput.value = "";
+		updateWorkerComposerState();
 		updateTask(task);
 		if (shouldFollowSubmission && requestInput.value.trim() === submission.request) requestInput.value = "";
 		if (shouldFollowSubmission && !continuingFromProactiveHistory) connectConversationStream(task.conversationId);
-	formMessage.textContent = "已发送给 Cooky。";
+		formMessage.textContent = "已发送给 Cooky。";
+		if (submissionUsesWorkerComposer) workerFormMessage.textContent = formMessage.textContent;
 	} catch (error) {
 		setConnection(false, "消息待重试");
 		formMessage.textContent = "消息已保留，服务恢复后会自动重试。";
+		if (!pendingSubmissionShouldFollowNavigation) workerFormMessage.textContent = formMessage.textContent;
 		schedulePendingSubmissionRetry();
 	} finally {
 		pendingSubmissionSending = false;
 		submitButton.classList.remove("is-loading");
+		workerSubmitButton.classList.remove("is-loading");
 		submitButton.setAttribute("aria-label", "发送消息");
+		workerSubmitButton.setAttribute("aria-label", "发送消息");
 		updateCharacterCount();
 	}
 }
@@ -3236,7 +3304,31 @@ taskForm.addEventListener("submit", async (event) => {
 		mode: searchEnabled ? "research" : "chat",
 		...(selectedConversationId ? { conversationId: selectedConversationId } : {}),
 	};
+	pendingSubmissionShouldFollowNavigation = true;
 	if (!persistPendingSubmission(submission)) return;
+	pendingSubmission = submission;
+	pendingSubmissionNavigationVersion = conversationNavigationVersion;
+	updateCharacterCount();
+	void sendPendingSubmission();
+});
+
+workerTaskForm.addEventListener("submit", (event) => {
+	event.preventDefault();
+	if (pendingSubmission !== undefined) {
+		void sendPendingSubmission();
+		return;
+	}
+	const request = workerRequestInput.value.trim();
+	if (!request) return workerRequestInput.focus();
+	const task = tasks.find((item) => item.id === selectedWorkerContextTaskId);
+	if (!task) return;
+	workerFormMessage.textContent = "";
+	const submission = { requestId: crypto.randomUUID(), request, mode: searchEnabled ? "research" : "chat", conversationId: task.conversationId };
+	pendingSubmissionShouldFollowNavigation = false;
+	if (!persistPendingSubmission(submission)) {
+		pendingSubmissionShouldFollowNavigation = true;
+		return;
+	}
 	pendingSubmission = submission;
 	pendingSubmissionNavigationVersion = conversationNavigationVersion;
 	updateCharacterCount();
@@ -3248,6 +3340,13 @@ requestInput.addEventListener("keydown", (event) => {
 	if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
 		event.preventDefault();
 		if (requestInput.value.trim()) taskForm.requestSubmit();
+	}
+});
+workerRequestInput.addEventListener("input", updateWorkerComposerState);
+workerRequestInput.addEventListener("keydown", (event) => {
+	if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+		event.preventDefault();
+		if (workerRequestInput.value.trim()) workerTaskForm.requestSubmit();
 	}
 });
 document.querySelector("#new-chat").addEventListener("click", () => newConversation());
@@ -3480,7 +3579,10 @@ window.addEventListener("popstate", () => {
 		renderConversation();
 	}
 });
-window.addEventListener("beforeunload", () => eventStream?.close());
+window.addEventListener("beforeunload", () => {
+	eventStream?.close();
+	workerContextEventStream?.close();
+});
 window.addEventListener("online", () => {
 	clearTimeout(pendingRetryTimer);
 	pendingRetryTimer = undefined;

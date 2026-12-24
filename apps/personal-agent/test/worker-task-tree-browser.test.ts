@@ -10,6 +10,7 @@ import { findChromium, startChromium, type ChromiumPage } from "./chromium.ts";
 const chromium = findChromium();
 
 test("the worker task tree switches views and opens child context from the overview", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
+	let postedWorkerSubmission: { readonly conversationId: string; readonly request: string } | undefined;
 	const tasks = [
 		{ id: "root", conversationId: "root-conversation", mode: "chat", request: "Prepare the combined report", workerName: "综合报告负责人", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:02:00.000Z", summary: "Combined report", sources: [{ title: "Market report", url: "https://example.com/market-report", snippet: "Current figures" }], steps: [{ id: "search", summary: "Search public sources", state: "completed", updatedAt: "2026-12-21T00:01:00.000Z", capabilityUse: { packageName: "公开网页搜索", capabilityName: "网页搜索", operationName: "搜索来源" } }], workerId: "worker-1", depth: 0, urgency: "normal" },
 		{ id: "root-followup", conversationId: "root-conversation", mode: "chat", request: "Add the latest market figures", conversationTitle: "综合报告负责人", workerName: "综合报告负责人", state: "succeeded", createdAt: "2026-12-21T00:03:00.000Z", updatedAt: "2026-12-21T00:04:00.000Z", summary: "Latest market figures added", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
@@ -31,6 +32,13 @@ test("the worker task tree switches views and opens child context from the overv
 		if (request.method === "GET" && url.pathname === "/api/approvals") return writeJson(response, []);
 		if (request.method === "GET" && url.pathname === "/api/clarifications") return writeJson(response, []);
 		if (request.method === "GET" && url.pathname === "/api/coordinator/overview") return writeJson(response, { conversationId: "coordinator-overview", title: "任务总览", messages: [{ id: "message", request: "Compare both systems", response: "The combined result is ready.", createdAt: "2026-12-21T00:00:00.000Z", taskId: "root" }], tasks, summary: "The combined result is ready.", onboarding: { agentName: "Cooky", userName: "小明", languages: ["中文为主"], greeting: "你好，小明。我是 Cooky。" } });
+		if (request.method === "POST" && url.pathname === "/api/tasks") {
+			const chunks: Buffer[] = [];
+			for await (const chunk of request) chunks.push(Buffer.from(chunk));
+			const submission = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { readonly conversationId: string; readonly request: string; readonly mode: string };
+			postedWorkerSubmission = { conversationId: submission.conversationId, request: submission.request };
+			return writeJson(response, { id: "worker-followup-new", conversationId: submission.conversationId, mode: submission.mode, request: submission.request, workerName: "综合报告负责人", state: "queued", createdAt: "2026-12-21T00:05:00.000Z", updatedAt: "2026-12-21T00:05:00.000Z", summary: "" });
+		}
 		response.writeHead(404).end();
 	});
 	await listen(server);
@@ -80,6 +88,13 @@ test("the worker task tree switches views and opens child context from the overv
 	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#worker-context-content .message-assistant .message-time').length"), 2);
 	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#worker-context-content .message-assistant .message-copy-button').length"), 2);
 	const workerAssistantMarkup = await browser.evaluate<string>("JSON.stringify([...document.querySelectorAll('#worker-context-content .message-assistant')].map((row) => row.outerHTML))");
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('#worker-task-form') !== null && document.querySelector('#worker-task-request') !== null"), true);
+	await browser.evaluate("const input = document.querySelector('#worker-task-request'); input.value = 'Continue the combined report'; input.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#worker-task-form').requestSubmit()");
+	await browser.waitFor("document.querySelector('#worker-task-request')?.value === ''");
+	assert.deepEqual(postedWorkerSubmission, { conversationId: "root-conversation", request: "Continue the combined report" });
+	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "coordinator-overview");
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('#worker-context-panel')?.hidden === false"), true);
+	assert.match(await browser.evaluate<string>("document.querySelector('#worker-context-content')?.textContent ?? ''"), /Continue the combined report/u);
 	assert.equal(await browser.evaluate<string>("document.querySelector('#open-worker-conversation')?.getAttribute('aria-label') ?? ''"), "打开独立对话");
 	await browser.click("#open-worker-conversation");
 	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "root-conversation");
