@@ -79,6 +79,12 @@ test("the HTTP task API creates and restores tasks through its worker pool", { t
 	assert.equal(restored.workerName, "任务执行负责人");
 	const restoredSnapshot = await readEventSnapshot(`${restoredOrigin}/api/conversations/coordinator-overview/events`);
 	assert.equal(restoredSnapshot.some((task) => task.id === "overview-task-server-worker-task"), false);
+	const deletedMainConversation = await fetch(`${restoredOrigin}/api/conversations/coordinator-overview`, { method: "DELETE" });
+	assert.equal(deletedMainConversation.status, 200);
+	const tasksAfterMainDeletion = await fetch(`${restoredOrigin}/api/tasks`).then((response) => response.json()) as ResearchTask[];
+	assert.equal(tasksAfterMainDeletion.some((task) => task.conversationId === completed.conversationId), false, "deleting the main conversation must delete its worker conversation tasks");
+	const conversationsAfterMainDeletion = await fetch(`${restoredOrigin}/api/conversations`).then((response) => response.json()) as { readonly conversationId: string }[];
+	assert.equal(conversationsAfterMainDeletion.some((conversation) => conversation.conversationId === completed.conversationId), false, "deleting the main conversation must remove its worker conversation from history");
 });
 
 test("the overview stream omits worker execution while worker context reports the result", { timeout: 30_000 }, async (t) => {
@@ -120,6 +126,46 @@ test("the overview stream omits worker execution while worker context reports th
 	assert.equal(completed.summary, "The delayed worker completed the task.");
 	const workerSnapshot = await readEventSnapshot(`${origin}/api/conversations/${encodeURIComponent(completed.conversationId)}/events`);
 	assert.equal(workerSnapshot.find((task) => task.id === completed.id)?.summary, completed.summary);
+});
+
+test("deleting a main conversation deletes its worker and subagent conversations", { timeout: 45_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-main-worker-deletion-"));
+	const model = createWorkerDelegationModelServer();
+	await listen(model);
+	const modelAddress = model.address() as AddressInfo;
+	const service = await startPersonalAgentServer({
+		env: {
+			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+			AGENT_MODEL_ID: "main-worker-deletion-model",
+			AGENT_MODEL_API_KEY: "main-worker-deletion-key",
+			AGENT_STORAGE_PATH: join(directory, "coordinator.sqlite"),
+			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
+			AGENT_MEMORY_DIR: join(directory, "memory"),
+			AGENT_COORDINATOR_STATE_DIR: join(directory, "workers"),
+			AGENT_WORKER_COUNT: "2",
+		},
+	});
+	t.after(async () => { await service.close(); await close(model); await rm(directory, { recursive: true, force: true }); });
+	const origin = `http://127.0.0.1:${service.port}`;
+	const accepted = await fetch(`${origin}/api/tasks`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ requestId: "main-worker-deletion-root", request: "Delegate this report to parent and child workers." }),
+	});
+	assert.equal(accepted.status, 202);
+	const completed = await waitFor(async () => {
+		const tasks = await fetch(`${origin}/api/tasks`).then((response) => response.json()) as ResearchTask[];
+		const parent = tasks.find((task) => task.id === "main-worker-deletion-root");
+		const children = tasks.filter((task) => task.parentTaskId === "main-worker-deletion-root");
+		return parent?.state === "succeeded" && children.length === 3 && children.every((task) => task.state === "succeeded") ? tasks : undefined;
+	}, 35_000);
+	const deleted = await fetch(`${origin}/api/conversations/coordinator-overview`, { method: "DELETE" });
+	assert.equal(deleted.status, 200);
+	const remainingTasks = await fetch(`${origin}/api/tasks`).then((response) => response.json()) as ResearchTask[];
+	assert.equal(remainingTasks.some((task) => task.id === "main-worker-deletion-root" || task.parentTaskId === "main-worker-deletion-root"), false);
+	const deletedConversationIds = new Set(completed.filter((task) => task.id === "main-worker-deletion-root" || task.parentTaskId === "main-worker-deletion-root").map((task) => task.conversationId));
+	const remainingConversations = await fetch(`${origin}/api/conversations`).then((response) => response.json()) as { readonly conversationId: string }[];
+	assert.equal(remainingConversations.some((conversation) => deletedConversationIds.has(conversation.conversationId)), false);
 });
 
 test("the worker pool proxies PC companion commands and approvals to their owning worker", { timeout: 30_000 }, async (t) => {

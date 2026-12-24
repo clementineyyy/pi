@@ -231,14 +231,46 @@ export class PersonalAgentWorkerPool {
 
 	/** Deletes an assigned worker conversation and removes its tasks from the overview. */
 	async deleteConversation(conversationId: string): Promise<boolean> {
-		const record = [...this.tasks.values()].find((item) => item.publicConversationId === conversationId && item.workerId !== undefined);
-		if (!record?.workerId) return false;
-		const slot = this.slots.get(record.workerId);
-		const workerConversationId = record.workerConversationId;
-		if (!slot || !workerConversationId || !(await slot.worker.deleteConversation(workerConversationId))) return false;
+		await this.refresh();
+		const records = [...this.tasks.values()].filter((item) => item.publicConversationId === conversationId);
+		if (records.length === 0) return false;
+		const workerConversations = new Map<string, { readonly workerId: string; readonly conversationId: string }>();
+		for (const record of records) {
+			if (!record.workerId || !record.workerConversationId) continue;
+			workerConversations.set(`${record.workerId}:${record.workerConversationId}`, { workerId: record.workerId, conversationId: record.workerConversationId });
+		}
+		for (const workerConversation of workerConversations.values()) {
+			const slot = this.slots.get(workerConversation.workerId);
+			if (!slot || !(await slot.worker.deleteConversation(workerConversation.conversationId))) return false;
+		}
 		for (const [id, item] of this.tasks) if (item.publicConversationId === conversationId) this.tasks.delete(id);
 		await this.save();
 		return true;
+	}
+
+	/** Deletes worker conversations referenced by a coordinator and their complete task trees. */
+	async deleteConversationsForTasks(taskIds: readonly string[]): Promise<void> {
+		await this.refresh();
+		const targetTaskIds = new Set(taskIds);
+		let expanded = true;
+		while (expanded) {
+			expanded = false;
+			for (const record of this.tasks.values()) {
+				if (record.parentTaskId && targetTaskIds.has(record.parentTaskId) && !targetTaskIds.has(record.input.requestId)) {
+					targetTaskIds.add(record.input.requestId);
+					expanded = true;
+				}
+				if (record.parentTaskId && targetTaskIds.has(record.input.requestId) && !targetTaskIds.has(record.parentTaskId)) {
+					targetTaskIds.add(record.parentTaskId);
+					expanded = true;
+				}
+			}
+		}
+		const conversationIds = new Set([...this.tasks.values()]
+			.filter((record) => targetTaskIds.has(record.input.requestId))
+			.map((record) => record.publicConversationId));
+		for (const conversationId of conversationIds)
+			if (!await this.deleteConversation(conversationId)) throw new Error(`Worker conversation ${conversationId} could not be deleted.`);
 	}
 
 	/** Removes all assigned worker conversations and the queue journal during account deletion. */

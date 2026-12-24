@@ -1555,6 +1555,19 @@ async function deleteConversation(conversationId, button) {
 			renderConversation();
 		}
 		renderHistory();
+		await loadTasks();
+		if (selectedConversationId && !tasks.some((task) => task.conversationId === selectedConversationId) && !allConversationEntries.some((item) => item.conversationId === selectedConversationId)) {
+			closeWorkerContext();
+			eventStream?.close();
+			eventStream = undefined;
+			streamedConversationId = undefined;
+			clearInterval(pollTimer);
+			selectedConversationId = null;
+			conversationNavigationVersion++;
+			updateUrlState("replace");
+			renderConversation();
+			updateCharacterCount();
+		}
 	} catch (error) {
 		button.disabled = false;
 		formMessage.textContent = error instanceof Error ? error.message : "无法删除此对话。";

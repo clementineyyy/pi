@@ -10,7 +10,11 @@ import { findChromium, startChromium, type ChromiumPage } from "./chromium.ts";
 const chromium = findChromium();
 
 test("deleting the selected main conversation does not create another conversation", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
-	let conversations = [{ conversationId: "coordinator-overview", sessionId: "coordinator-overview", title: "主对话", preview: "主对话", cwd: "", recency: "2026-12-23T00:00:00.000Z", tasks: [] }];
+	let conversations = [
+		{ conversationId: "coordinator-overview", sessionId: "coordinator-overview", title: "主对话", preview: "主对话", cwd: "", recency: "2026-12-23T00:00:00.000Z", tasks: [] },
+		{ conversationId: "task-worker-delete-test", sessionId: "task-worker-delete-test", title: "主对话派生的 Worker", preview: "Worker", cwd: "", recency: "2026-12-23T00:01:00.000Z", tasks: [] },
+	];
+	let tasks = [{ id: "worker-delete-test", conversationId: "task-worker-delete-test", mode: "chat", request: "Inspect the main conversation task.", conversationTitle: "主对话派生的 Worker", state: "succeeded", createdAt: "2026-12-23T00:01:00.000Z", updatedAt: "2026-12-23T00:01:00.000Z", summary: "Worker result", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" }];
 	let createdCount = 0;
 	const server = createServer(async (request, response) => {
 		const url = new URL(request.url ?? "/", "http://localhost");
@@ -18,13 +22,14 @@ test("deleting the selected main conversation does not create another conversati
 		if (request.method === "GET" && url.pathname === "/app.js") return sendAsset(response, "app.js", "text/javascript; charset=utf-8");
 		if (request.method === "GET" && url.pathname === "/markdown-it.min.js") return sendAsset(response, "markdown-it.min.js", "text/javascript; charset=utf-8");
 		if (request.method === "GET" && url.pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
-		if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, []);
+		if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, tasks);
 		if (request.method === "GET" && url.pathname === "/api/conversations") return writeJson(response, conversations);
 		if (request.method === "GET" && url.pathname === "/api/conversations/coordinator-overview/events") return writeEvent(response, []);
 		if (request.method === "GET" && url.pathname === "/api/coordinator/overview") return writeJson(response, { conversationId: "coordinator-overview", title: "主对话", messages: [], tasks: [], summary: "", onboarding: { agentName: "Cooky", userName: "小明", languages: ["中文"], greeting: "你好。" } });
 		if (request.method === "GET" && ["/api/proactive-tasks", "/api/approvals", "/api/clarifications"].includes(url.pathname)) return writeJson(response, []);
 		if (request.method === "DELETE" && url.pathname === "/api/conversations/coordinator-overview") {
 			conversations = [];
+			tasks = [];
 			return writeJson(response, { deleted: true });
 		}
 		if (request.method === "POST" && url.pathname === "/api/coordinator/conversations") {
@@ -43,8 +48,21 @@ test("deleting the selected main conversation does not create another conversati
 	await browser.click("#task-list .history-item-menu .proactive-task-menu-trigger");
 	await browser.click(".conversation-menu-popup .conversation-menu-item:nth-of-type(2)");
 	await browser.waitFor("new URL(location.href).searchParams.has('conversation') === false");
+	await browser.waitFor("!document.querySelector('#task-list')?.textContent.includes('主对话派生的 Worker')");
 	assert.equal(createdCount, 0);
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('#task-list')?.textContent.includes('主对话') ?? false"), false);
+	conversations = [
+		{ conversationId: "coordinator-overview", sessionId: "coordinator-overview", title: "主对话", preview: "主对话", cwd: "", recency: "2026-12-23T00:00:00.000Z", tasks: [] },
+		{ conversationId: "task-worker-delete-test", sessionId: "task-worker-delete-test", title: "主对话派生的 Worker", preview: "Worker", cwd: "", recency: "2026-12-23T00:01:00.000Z", tasks: [] },
+	];
+	tasks = [{ id: "worker-delete-test", conversationId: "task-worker-delete-test", mode: "chat", request: "Inspect the main conversation task.", conversationTitle: "主对话派生的 Worker", state: "succeeded", createdAt: "2026-12-23T00:01:00.000Z", updatedAt: "2026-12-23T00:01:00.000Z", summary: "Worker result", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" }];
+	await browser.navigate(`http://127.0.0.1:${address.port}/?conversation=task-worker-delete-test`);
+	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('Inspect the main conversation task.') === true");
+	await browser.click("#task-list .history-item-menu .proactive-task-menu-trigger");
+	await browser.click(".conversation-menu-popup .conversation-menu-item:nth-of-type(2)");
+	await browser.waitFor("new URL(location.href).searchParams.has('conversation') === false");
+	await browser.waitFor("!document.querySelector('#task-list')?.textContent.includes('主对话派生的 Worker')");
+	assert.equal(createdCount, 0);
 });
 
 async function sendAsset(response: import("node:http").ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css", contentType: string): Promise<void> {

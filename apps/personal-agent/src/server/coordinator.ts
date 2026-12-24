@@ -174,6 +174,7 @@ export class PersonalAgentCoordinator {
 	async delete(): Promise<boolean> {
 		await this.routeTail;
 		await this.saveTail.catch(() => {});
+		await this.pool.deleteConversationsForTasks(this.snapshot.messages.flatMap((message) => message.taskId === undefined ? [] : [message.taskId]));
 		this.snapshot.messages = [];
 		await rm(this.statePath, { force: true });
 		return true;
