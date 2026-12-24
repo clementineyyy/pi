@@ -149,6 +149,14 @@ export class ChromiumPage {
 		return this.call("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY }).then(() => undefined);
 	}
 
+	/** Drags from one page coordinate to another with a primary mouse pointer. */
+	async drag(startX: number, startY: number, endX: number, endY: number): Promise<void> {
+		await this.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: startX, y: startY, button: "none", buttons: 0 });
+		await this.call("Input.dispatchMouseEvent", { type: "mousePressed", x: startX, y: startY, button: "left", buttons: 1, clickCount: 1 });
+		await this.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: endX, y: endY, button: "left", buttons: 1 });
+		await this.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: endX, y: endY, button: "left", buttons: 0, clickCount: 1 });
+	}
+
 	/** Brings the browser page to the foreground for native focus behavior. */
 	bringToFront(): Promise<void> {
 		return this.call("Page.bringToFront").then(() => undefined);

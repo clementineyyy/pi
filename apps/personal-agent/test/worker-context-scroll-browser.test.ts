@@ -44,6 +44,14 @@ test("desktop wheel scrolling stays in the hovered conversation panel", { skip: 
 	await browser.click(".open-coordinated-task");
 	await browser.waitFor("document.querySelector('#worker-context-content')?.scrollHeight > document.querySelector('#worker-context-content')?.clientHeight");
 	await browser.waitFor("document.querySelector('#conversation-scroll')?.scrollHeight > document.querySelector('#conversation-scroll')?.clientHeight");
+	const initialWorkerWidth = await browser.evaluate<number>("Number(document.querySelector('#worker-context-resizer')?.getAttribute('aria-valuenow'))");
+	const resizerPoint = await browser.evaluate<{ readonly x: number; readonly y: number }>("(() => { const r = document.querySelector('#worker-context-resizer').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 100 }; })() ");
+	await browser.drag(resizerPoint.x, resizerPoint.y, resizerPoint.x - 100, resizerPoint.y);
+	const draggedWorkerWidth = await browser.evaluate<number>("Number(document.querySelector('#worker-context-resizer')?.getAttribute('aria-valuenow'))");
+	assert.ok(draggedWorkerWidth >= initialWorkerWidth + 95);
+	assert.equal(await browser.evaluate<number>("Number(localStorage.getItem('pi.personal-agent.worker-context-width'))"), draggedWorkerWidth);
+	await browser.evaluate("document.querySelector('#worker-context-resizer').focus(); document.querySelector('#worker-context-resizer').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))");
+	assert.equal(await browser.evaluate<number>("Number(document.querySelector('#worker-context-resizer')?.getAttribute('aria-valuenow'))"), draggedWorkerWidth - 12);
 	assert.equal(await browser.evaluate<string>("getComputedStyle(document.body).position"), "fixed", "opening the worker context must lock the document to the viewport");
 	assert.equal(await browser.evaluate<boolean>("document.scrollingElement.scrollHeight <= document.scrollingElement.clientHeight"), true, "the page must not expose blank document space below the desktop app");
 	assert.equal(await browser.evaluate<boolean>("document.body.getBoundingClientRect().bottom <= window.innerHeight"), true, "the app body must end within the desktop viewport");
@@ -64,6 +72,9 @@ test("desktop wheel scrolling stays in the hovered conversation panel", { skip: 
 	await browser.wheel(workerPoint.x, workerPoint.y, 640);
 	assert.equal(await browser.evaluate<number>("window.scrollY"), 0, "wheel input past the worker panel's lower edge must not scroll the document");
 	assert.equal(await browser.evaluate<boolean>("document.scrollingElement.scrollHeight <= document.scrollingElement.clientHeight"), true, "the expanded worker panel must not extend the page below the viewport");
+	await browser.navigate(`http://127.0.0.1:${address.port}/?conversation=coordinator-overview`);
+	await browser.waitFor(`Number(document.querySelector('#worker-context-resizer')?.getAttribute('aria-valuenow')) === ${draggedWorkerWidth - 12}`);
+	assert.equal(await browser.evaluate<string>("getComputedStyle(document.documentElement).getPropertyValue('--worker-context-width').trim()"), `${draggedWorkerWidth - 12}px`);
 });
 
 async function sendAsset(response: import("node:http").ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css", contentType: string): Promise<void> {

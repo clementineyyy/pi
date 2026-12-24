@@ -7,6 +7,7 @@ const workerContextPanel = document.querySelector("#worker-context-panel");
 const workerContextTitle = document.querySelector("#worker-context-title");
 const workerContextStatus = document.querySelector("#worker-context-status");
 const workerContextContent = document.querySelector("#worker-context-content");
+const workerContextResizer = document.querySelector("#worker-context-resizer");
 const sidebarResizer = document.querySelector("#sidebar-resizer");
 const conversationContent = document.querySelector("#conversation-content");
 const conversationScroll = document.querySelector("#conversation-scroll");
@@ -159,9 +160,13 @@ const builtInMemoryCategories = [
 ];
 
 const sidebarWidthStorageKey = "pi.personal-agent.sidebar-width";
+const workerContextWidthStorageKey = "pi.personal-agent.worker-context-width";
 const sidebarWidthMinimum = 210;
 const sidebarWidthMaximum = 480;
+const workerContextWidthMinimum = 330;
+const workerContextWidthMaximum = 840;
 const savedSidebarWidth = Number(localStorage.getItem(sidebarWidthStorageKey));
+const savedWorkerContextWidth = Number(localStorage.getItem(workerContextWidthStorageKey));
 
 function setSidebarWidth(width) {
 	const maximum = Math.min(sidebarWidthMaximum, Math.floor(window.innerWidth * 0.45));
@@ -172,7 +177,26 @@ function setSidebarWidth(width) {
 	localStorage.setItem(sidebarWidthStorageKey, String(clampedWidth));
 }
 
+function setWorkerContextWidth(width) {
+	const viewportRatio = window.innerWidth <= 700 ? 0.92 : 0.65;
+	const maximum = Math.min(workerContextWidthMaximum, Math.floor(window.innerWidth * viewportRatio));
+	const minimum = Math.min(workerContextWidthMinimum, maximum);
+	const clampedWidth = Math.round(Math.max(minimum, Math.min(maximum, width)));
+	document.documentElement.style.setProperty("--worker-context-width", `${clampedWidth}px`);
+	workerContextResizer.setAttribute("aria-valuemin", String(minimum));
+	workerContextResizer.setAttribute("aria-valuemax", String(maximum));
+	workerContextResizer.setAttribute("aria-valuenow", String(clampedWidth));
+	localStorage.setItem(workerContextWidthStorageKey, String(clampedWidth));
+}
+
+function defaultWorkerContextWidth() {
+	if (window.innerWidth <= 700) return Math.floor(window.innerWidth * 0.92);
+	if (window.innerWidth <= 1000) return Math.min(Math.floor(window.innerWidth * 0.46), 420);
+	return Math.floor(document.querySelector("#main-content").clientWidth * 0.34);
+}
+
 if (Number.isFinite(savedSidebarWidth) && savedSidebarWidth > 0) setSidebarWidth(savedSidebarWidth);
+setWorkerContextWidth(Number.isFinite(savedWorkerContextWidth) && savedWorkerContextWidth > 0 ? savedWorkerContextWidth : defaultWorkerContextWidth());
 
 sidebarResizer.addEventListener("pointerdown", (event) => {
 	if (event.button !== 0) return;
@@ -199,7 +223,35 @@ sidebarResizer.addEventListener("keydown", (event) => {
 		setSidebarWidth(event.key === "Home" ? sidebarWidthMinimum : sidebarWidthMaximum);
 	}
 });
-window.addEventListener("resize", () => setSidebarWidth(Number(sidebarResizer.getAttribute("aria-valuenow"))));
+workerContextResizer.addEventListener("pointerdown", (event) => {
+	if (event.button !== 0) return;
+	workerContextResizer.setPointerCapture(event.pointerId);
+	workerContextResizer.classList.add("is-dragging");
+	setWorkerContextWidth(workerContextPanel.getBoundingClientRect().right - event.clientX);
+});
+workerContextResizer.addEventListener("pointermove", (event) => {
+	if (workerContextResizer.hasPointerCapture(event.pointerId)) setWorkerContextWidth(workerContextPanel.getBoundingClientRect().right - event.clientX);
+});
+workerContextResizer.addEventListener("pointerup", (event) => {
+	if (!workerContextResizer.hasPointerCapture(event.pointerId)) return;
+	workerContextResizer.releasePointerCapture(event.pointerId);
+	workerContextResizer.classList.remove("is-dragging");
+});
+workerContextResizer.addEventListener("pointercancel", () => workerContextResizer.classList.remove("is-dragging"));
+workerContextResizer.addEventListener("keydown", (event) => {
+	const currentWidth = Number(workerContextResizer.getAttribute("aria-valuenow"));
+	if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+		event.preventDefault();
+		setWorkerContextWidth(currentWidth + (event.key === "ArrowRight" ? 12 : -12));
+	} else if (event.key === "Home" || event.key === "End") {
+		event.preventDefault();
+		setWorkerContextWidth(event.key === "Home" ? workerContextWidthMinimum : workerContextWidthMaximum);
+	}
+});
+window.addEventListener("resize", () => {
+	setSidebarWidth(Number(sidebarResizer.getAttribute("aria-valuenow")));
+	setWorkerContextWidth(Number(workerContextResizer.getAttribute("aria-valuenow")));
+});
 
 if (pendingSubmission) requestInput.value = pendingSubmission.request;
 if (pendingProactiveSubmission) {
