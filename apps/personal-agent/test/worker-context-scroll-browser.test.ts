@@ -44,6 +44,7 @@ test("desktop wheel scrolling stays in the hovered conversation panel", { skip: 
 	await browser.click(".open-coordinated-task");
 	await browser.waitFor("document.querySelector('#worker-context-content')?.scrollHeight > document.querySelector('#worker-context-content')?.clientHeight");
 	await browser.waitFor("document.querySelector('#conversation-scroll')?.scrollHeight > document.querySelector('#conversation-scroll')?.clientHeight");
+	assert.equal(await browser.evaluate<string>("getComputedStyle(document.body).position"), "fixed", "opening the worker context must lock the document to the viewport");
 	assert.equal(await browser.evaluate<boolean>("document.scrollingElement.scrollHeight <= document.scrollingElement.clientHeight"), true, "the page must not expose blank document space below the desktop app");
 	assert.equal(await browser.evaluate<boolean>("document.body.getBoundingClientRect().bottom <= window.innerHeight"), true, "the app body must end within the desktop viewport");
 	await browser.wheel(100, 1038, 640);
@@ -58,6 +59,11 @@ test("desktop wheel scrolling stays in the hovered conversation panel", { skip: 
 	await browser.wheel(workerPoint.x, workerPoint.y, 640);
 	await browser.waitFor("document.querySelector('#worker-context-content').scrollTop > 0");
 	assert.equal(await browser.evaluate<number>("document.querySelector('#conversation-scroll').scrollTop"), 0);
+	await browser.wheel(workerPoint.x, workerPoint.y, 20_000);
+	await browser.waitFor("document.querySelector('#worker-context-content').scrollTop + document.querySelector('#worker-context-content').clientHeight >= document.querySelector('#worker-context-content').scrollHeight - 1");
+	await browser.wheel(workerPoint.x, workerPoint.y, 640);
+	assert.equal(await browser.evaluate<number>("window.scrollY"), 0, "wheel input past the worker panel's lower edge must not scroll the document");
+	assert.equal(await browser.evaluate<boolean>("document.scrollingElement.scrollHeight <= document.scrollingElement.clientHeight"), true, "the expanded worker panel must not extend the page below the viewport");
 });
 
 async function sendAsset(response: import("node:http").ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css", contentType: string): Promise<void> {
