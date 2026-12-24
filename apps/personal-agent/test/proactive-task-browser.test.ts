@@ -68,6 +68,7 @@ test(
 		assert.equal(proactiveResponse.status, 200, await proactiveResponse.text());
 		browser = await startChromium(chromium!);
 		await browser.navigate(origin);
+		await browser.waitFor(`document.readyState === "complete"`);
 		await browser.waitFor(`document.querySelector("#proactive-open-create") !== null`);
 		await browser.click('[data-view="proactive"]');
 		await browser.waitFor(`new URL(location.href).searchParams.get("view") === "proactive"`);
