@@ -1199,25 +1199,33 @@ function renderHistory() {
 
 function renderWorkerConversationMenu() {
 	workerMenuPopup.replaceChildren();
+	const conversationTasks = tasks.filter((task) => task.conversationId === selectedConversationId && (task.workerId || task.parentTaskId));
+	const isWorkerConversation = conversationTasks.length > 0;
+	const menuLabel = isWorkerConversation ? "Subagent 任务" : "Worker 对话";
+	workerMenuTrigger.setAttribute("aria-label", menuLabel);
+	workerMenuTrigger.title = menuLabel;
+	workerMenuPopup.setAttribute("aria-label", menuLabel);
+	const parentTaskIds = new Set(conversationTasks.map((task) => task.id));
+	const subagentTasks = isWorkerConversation ? tasks.filter((task) => task.parentTaskId && parentTaskIds.has(task.parentTaskId)) : [];
 	const latestTaskByConversation = new Map();
 	for (const task of tasks
 		.filter((task) => task.workerId && !task.parentTaskId)
 		.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))) {
 		if (!latestTaskByConversation.has(task.conversationId)) latestTaskByConversation.set(task.conversationId, task);
 	}
-	const workerTasks = [...latestTaskByConversation.values()];
-	if (workerTasks.length === 0) {
+	const menuTasks = isWorkerConversation ? subagentTasks : [...latestTaskByConversation.values()];
+	if (menuTasks.length === 0) {
 		const empty = document.createElement("p");
 		empty.className = "worker-menu-empty";
-		empty.textContent = "Worker 对话会显示在这里";
+		empty.textContent = isWorkerConversation ? "当前 Worker 暂无 Subagent 任务" : "Worker 对话会显示在这里";
 		workerMenuPopup.append(empty);
 		return;
 	}
 	const heading = document.createElement("p");
 	heading.className = "worker-menu-heading";
-	heading.textContent = `Worker 对话 · ${workerTasks.length}`;
+	heading.textContent = `${isWorkerConversation ? "Subagent 任务" : "Worker 对话"} · ${menuTasks.length}`;
 	workerMenuPopup.append(heading);
-	for (const task of workerTasks) {
+	for (const task of menuTasks) {
 		const button = document.createElement("button");
 		button.type = "button";
 		button.className = "worker-menu-item";

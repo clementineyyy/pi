@@ -99,6 +99,13 @@ test("the worker task tree switches views and opens child context from the overv
 	await browser.click("#open-worker-conversation");
 	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "root-conversation");
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('#worker-context-panel')?.hidden ?? false"), true);
+	await browser.click("#worker-menu-trigger");
+	const subagentMenu = await browser.evaluate<string>("document.querySelector('#worker-menu-popup')?.textContent ?? ''");
+	assert.equal(await browser.evaluate<string>("document.querySelector('#worker-menu-trigger')?.getAttribute('aria-label') ?? ''"), "Subagent 任务");
+	assert.match(subagentMenu, /Subagent 任务 · 1/u);
+	assert.match(subagentMenu, /Check the first system/u);
+	assert.match(subagentMenu, /已完成/u);
+	assert.doesNotMatch(subagentMenu, /Worker 对话 ·|综合报告负责人/u);
 	await browser.waitFor("document.querySelector('#conversation-content .message-assistant .message-sources a') !== null");
 	assert.equal(await browser.evaluate<string>("JSON.stringify([...document.querySelectorAll('#conversation-content .message-assistant')].map((row) => row.outerHTML))"), workerAssistantMarkup);
 	await browser.navigate(origin);
