@@ -203,6 +203,10 @@ body:has(.chat-view.has-worker-context) { position: fixed; inset: 0; overflow: h
 .suggestion-card small { color: #86888e; font-size: 10px; line-height: 1.4; }
 
 .composer-dock { position: sticky; z-index: 3; bottom: 0; width: 100%; padding: 12px 24px 15px; background: linear-gradient(180deg, rgb(255 255 255 / 0%), #fff 16%); }
+.jump-to-bottom-button { position: absolute; z-index: 4; bottom: calc(100% + 35px); left: 50%; display: grid; width: 43px; height: 43px; place-items: center; padding: 0; border: 1px solid #e4d8df; border-radius: 50%; background: #fff; color: #55565d; box-shadow: 0 4px 16px rgb(37 37 45 / 10%); cursor: pointer; transform: translateX(-50%); }
+.jump-to-bottom-button:hover { border-color: #e6a8c7; color: #b83275; }
+.jump-to-bottom-button[hidden] { display: none; }
+.jump-to-bottom-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
 .composer { position: relative; width: min(100%, 770px); margin: 0 auto; padding: 12px 13px 8px 16px; border: 1px solid #dedee2; border-radius: 18px; background: #fff; box-shadow: 0 5px 24px rgb(30 30 35 / 7%); transition: border-color 150ms ease, box-shadow 150ms ease; }
 .composer:focus-within { border-color: #eeb5d0; box-shadow: 0 5px 24px rgb(30 30 35 / 7%), 0 0 0 2px rgb(217 79 154 / 8%); }
 .composer textarea { display: block; width: 100%; min-height: 37px; max-height: 220px; resize: none; padding: 7px 1px; border: 0; outline: 0; background: transparent; color: #292a2e; font-size: 15px; line-height: 1.55; }

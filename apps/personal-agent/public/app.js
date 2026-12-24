@@ -20,6 +20,8 @@ const workerPermissionModeMenu = document.querySelector("#worker-composer-permis
 const sidebarResizer = document.querySelector("#sidebar-resizer");
 const conversationContent = document.querySelector("#conversation-content");
 const conversationScroll = document.querySelector("#conversation-scroll");
+const jumpToConversationBottom = document.querySelector("#jump-to-conversation-bottom");
+const jumpToWorkerBottom = document.querySelector("#jump-to-worker-bottom");
 const currentConversationTitle = document.querySelector("#current-conversation-title");
 const taskForm = document.querySelector("#task-form");
 const requestInput = document.querySelector("#task-request");
@@ -3273,6 +3275,19 @@ proactiveTaskEditorForm.addEventListener("submit", async (event) => {
 
 proactiveScheduleKind.addEventListener("change", () => setProactiveFormDisabled(pendingProactiveSubmission !== undefined));
 proactiveRunAtInput.addEventListener("input", () => proactiveRunAtInput.setCustomValidity(""));
+
+function updateJumpToBottomButton(scroll, button) {
+	button.hidden = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 48;
+}
+
+conversationScroll.addEventListener("scroll", () => updateJumpToBottomButton(conversationScroll, jumpToConversationBottom), { passive: true });
+workerContextContent.addEventListener("scroll", () => updateJumpToBottomButton(workerContextContent, jumpToWorkerBottom), { passive: true });
+jumpToConversationBottom.addEventListener("click", () => {
+	conversationScroll.scrollTo({ top: conversationScroll.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+});
+jumpToWorkerBottom.addEventListener("click", () => {
+	workerContextContent.scrollTo({ top: workerContextContent.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+});
 
 taskForm.addEventListener("submit", async (event) => {
 	event.preventDefault();
