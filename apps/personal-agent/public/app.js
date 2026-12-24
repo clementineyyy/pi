@@ -3307,6 +3307,16 @@ function updateJumpToBottomButton(scroll, button) {
 	button.hidden = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 48;
 }
 
+function containConversationWheel(scroll, event) {
+	if (event.ctrlKey || event.deltaY === 0) return;
+	const multiplier = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroll.clientHeight : 1;
+	const maximum = scroll.scrollHeight - scroll.clientHeight;
+	event.preventDefault();
+	scroll.scrollTop = Math.max(0, Math.min(maximum, scroll.scrollTop + event.deltaY * multiplier));
+}
+
+conversationScroll.addEventListener("wheel", (event) => containConversationWheel(conversationScroll, event), { passive: false });
+workerContextContent.addEventListener("wheel", (event) => containConversationWheel(workerContextContent, event), { passive: false });
 conversationScroll.addEventListener("scroll", () => {
 	conversationScrollRevision++;
 	updateJumpToBottomButton(conversationScroll, jumpToConversationBottom);
