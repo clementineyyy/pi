@@ -13,6 +13,10 @@ const workerRequestInput = document.querySelector("#worker-task-request");
 const workerFormMessage = document.querySelector("#worker-form-message");
 const workerCharCount = document.querySelector("#worker-char-count");
 const workerSubmitButton = document.querySelector("#worker-submit-task");
+const workerPluginPicker = document.querySelector("#worker-plugin-picker");
+const workerPluginMenu = document.querySelector("#worker-plugin-menu");
+const workerPermissionModeTrigger = document.querySelector("#worker-permission-mode-trigger");
+const workerPermissionModeMenu = document.querySelector("#worker-composer-permission-menu");
 const sidebarResizer = document.querySelector("#sidebar-resizer");
 const conversationContent = document.querySelector("#conversation-content");
 const conversationScroll = document.querySelector("#conversation-scroll");
@@ -2140,11 +2144,12 @@ function sourceUrl(value) {
 
 function setSearchEnabled(enabled) {
 	searchEnabled = enabled;
-	const toggle = document.querySelector("#research-toggle");
-	toggle.setAttribute("aria-pressed", String(enabled));
-	toggle.hidden = !enabled;
-	toggle.classList.toggle("is-enabled", enabled);
-	toggle.querySelector(".plugin-chip-state").textContent = enabled ? "已选择" : "";
+	for (const toggle of document.querySelectorAll("#research-toggle, #worker-research-toggle")) {
+		toggle.setAttribute("aria-pressed", String(enabled));
+		toggle.hidden = !enabled;
+		toggle.classList.toggle("is-enabled", enabled);
+		toggle.querySelector(".plugin-chip-state").textContent = enabled ? "已选择" : "";
+	}
 	const pluginEnable = document.querySelector("#plugin-enable");
 	if (pluginEnable) {
 		pluginEnable.setAttribute("aria-pressed", String(enabled));
@@ -2154,8 +2159,7 @@ function setSearchEnabled(enabled) {
 }
 
 function updatePluginMenuSearchSelection() {
-	const check = document.querySelector("#plugin-menu-search .plugin-menu-check");
-	check.hidden = !searchEnabled;
+	for (const check of document.querySelectorAll("#plugin-menu-search .plugin-menu-check, #worker-plugin-menu-search .plugin-menu-check")) check.hidden = !searchEnabled;
 }
 
 function updateCharacterCount() {
@@ -2169,7 +2173,7 @@ function updateCharacterCount() {
 function updateWorkerComposerState() {
 	workerCharCount.textContent = `${workerRequestInput.value.length} / 4000`;
 	workerRequestInput.style.height = "auto";
-	workerRequestInput.style.height = `${Math.min(workerRequestInput.scrollHeight, 140)}px`;
+	workerRequestInput.style.height = `${Math.min(workerRequestInput.scrollHeight, 220)}px`;
 	workerSubmitButton.disabled = workerRequestInput.value.trim().length === 0 || pendingSubmission !== undefined;
 }
 
@@ -2605,18 +2609,16 @@ async function loadConfiguration() {
 }
 
 function updateComposerPermissionMode(mode) {
-	document.querySelector("#permission-mode-trigger").classList.toggle("is-auto-mode", mode === "auto");
-	const triggerLabel = document.querySelector("#permission-mode-trigger-label");
-	triggerLabel.textContent = mode === "auto" ? "Auto mode" : "人工审批";
+	for (const trigger of document.querySelectorAll("#permission-mode-trigger, #worker-permission-mode-trigger")) trigger.classList.toggle("is-auto-mode", mode === "auto");
+	for (const triggerLabel of document.querySelectorAll("#permission-mode-trigger-label, #worker-permission-mode-trigger-label")) triggerLabel.textContent = mode === "auto" ? "Auto mode" : "人工审批";
 	for (const option of document.querySelectorAll("[data-permission-mode]")) {
 		option.setAttribute("aria-checked", String(option.dataset.permissionMode === mode));
 	}
 }
 
 async function persistPermissionMode(mode) {
-	const trigger = document.querySelector("#permission-mode-trigger");
 	permissionModeSaveVersion++;
-	trigger.disabled = true;
+	for (const trigger of document.querySelectorAll("#permission-mode-trigger, #worker-permission-mode-trigger")) trigger.disabled = true;
 	try {
 		const result = await readJson(await fetch("/api/permission-mode", {
 			method: "PUT",
@@ -2629,7 +2631,7 @@ async function persistPermissionMode(mode) {
 		void loadConfiguration();
 		return false;
 	} finally {
-		trigger.disabled = false;
+		for (const trigger of document.querySelectorAll("#permission-mode-trigger, #worker-permission-mode-trigger")) trigger.disabled = false;
 	}
 }
 
@@ -2638,9 +2640,8 @@ async function chooseComposerPermissionMode(mode) {
 }
 
 function closeComposerPermissionMenu() {
-	const menu = document.querySelector("#composer-permission-menu");
-	menu.hidden = true;
-	document.querySelector("#permission-mode-trigger").setAttribute("aria-expanded", "false");
+	for (const menu of document.querySelectorAll("#composer-permission-menu, #worker-composer-permission-menu")) menu.hidden = true;
+	for (const trigger of document.querySelectorAll("#permission-mode-trigger, #worker-permission-mode-trigger")) trigger.setAttribute("aria-expanded", "false");
 }
 
 async function openConnectionSettingsDialog(kind) {
@@ -3510,10 +3511,23 @@ document.querySelector("#plugin-menu-search").addEventListener("click", () => {
 	document.querySelector("#plugin-menu").hidden = true;
 	document.querySelector("#plugin-picker").setAttribute("aria-expanded", "false");
 });
+workerPluginPicker.addEventListener("click", () => {
+	workerPluginMenu.hidden = !workerPluginMenu.hidden;
+	workerPluginPicker.setAttribute("aria-expanded", String(!workerPluginMenu.hidden));
+});
+document.querySelector("#worker-plugin-menu-search").addEventListener("click", () => {
+	setSearchEnabled(!searchEnabled);
+	workerPluginMenu.hidden = true;
+	workerPluginPicker.setAttribute("aria-expanded", "false");
+});
 document.querySelector("#permission-mode-trigger").addEventListener("click", () => {
 	const menu = document.querySelector("#composer-permission-menu");
 	menu.hidden = !menu.hidden;
 	document.querySelector("#permission-mode-trigger").setAttribute("aria-expanded", String(!menu.hidden));
+});
+workerPermissionModeTrigger.addEventListener("click", () => {
+	workerPermissionModeMenu.hidden = !workerPermissionModeMenu.hidden;
+	workerPermissionModeTrigger.setAttribute("aria-expanded", String(!workerPermissionModeMenu.hidden));
 });
 document.querySelectorAll("[data-permission-mode]").forEach((option) => option.addEventListener("click", () => {
 	void chooseComposerPermissionMode(option.dataset.permissionMode);
@@ -3540,11 +3554,13 @@ function closeProactiveMenu(trigger) {
 		taskList.classList.remove("has-open-conversation-menu");
 }
 document.addEventListener("click", (event) => {
-	if (!event.target.closest(".composer-tools") && !document.querySelector("#plugin-menu").hidden) {
-		document.querySelector("#plugin-menu").hidden = true;
-		document.querySelector("#plugin-picker").setAttribute("aria-expanded", "false");
+	if (!event.target.closest(".composer-tools")) {
+		for (const [menu, trigger] of [[document.querySelector("#plugin-menu"), document.querySelector("#plugin-picker")], [workerPluginMenu, workerPluginPicker]]) {
+			menu.hidden = true;
+			trigger.setAttribute("aria-expanded", "false");
+		}
 	}
-	if (!event.target.closest(".permission-mode-menu") && !document.querySelector("#composer-permission-menu").hidden) closeComposerPermissionMenu();
+	if (!event.target.closest(".permission-mode-menu") && [...document.querySelectorAll("#composer-permission-menu, #worker-composer-permission-menu")].some((menu) => !menu.hidden)) closeComposerPermissionMenu();
 	if (!event.target.closest(".proactive-task-menu")) {
 		for (const trigger of document.querySelectorAll(".proactive-task-menu-trigger[aria-expanded='true']")) {
 			closeProactiveMenu(trigger);
@@ -3604,13 +3620,16 @@ window.addEventListener("keydown", (event) => {
 		event.preventDefault();
 		newConversation();
 	}
-	if (event.key === "Escape" && !document.querySelector("#plugin-menu").hidden) {
+	if (event.key === "Escape" && (!document.querySelector("#plugin-menu").hidden || !workerPluginMenu.hidden)) {
 		document.querySelector("#plugin-menu").hidden = true;
 		document.querySelector("#plugin-picker").setAttribute("aria-expanded", "false");
+		workerPluginMenu.hidden = true;
+		workerPluginPicker.setAttribute("aria-expanded", "false");
 	}
-	if (event.key === "Escape" && !document.querySelector("#composer-permission-menu").hidden) {
+	if (event.key === "Escape" && (!document.querySelector("#composer-permission-menu").hidden || !workerPermissionModeMenu.hidden)) {
+		const trigger = workerPermissionModeMenu.hidden ? document.querySelector("#permission-mode-trigger") : workerPermissionModeTrigger;
 		closeComposerPermissionMenu();
-		document.querySelector("#permission-mode-trigger").focus();
+		trigger.focus();
 	}
 	if (event.key === "Escape") {
 		const trigger = document.querySelector(".proactive-task-menu-trigger[aria-expanded='true']");
