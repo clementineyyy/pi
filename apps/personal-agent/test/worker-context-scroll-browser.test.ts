@@ -42,9 +42,11 @@ test("desktop wheel scrolling stays in the hovered conversation panel", { skip: 
 	await browser.navigate(`http://127.0.0.1:${address.port}/?conversation=coordinator-overview`);
 	await browser.waitFor("document.querySelector('.open-coordinated-task') !== null");
 	await browser.waitFor("document.querySelector('#conversation-scroll')?.scrollHeight > document.querySelector('#conversation-scroll')?.clientHeight");
+	assert.ok(await browser.evaluate<number>("Math.abs(document.querySelector('#conversation-scroll').getBoundingClientRect().bottom - innerHeight)" ) <= 1, "the main scrollbar track must continue to the bottom of the page behind the composer");
 	assert.equal(await browser.evaluate<boolean>("document.scrollingElement.scrollHeight <= document.scrollingElement.clientHeight"), true, "the initial main conversation must scroll inside its pane without expanding the page");
 	await browser.click(".open-coordinated-task");
 	await browser.waitFor("document.querySelector('#worker-context-content')?.scrollHeight > document.querySelector('#worker-context-content')?.clientHeight");
+	assert.ok(await browser.evaluate<number>("Math.abs(document.querySelector('#worker-context-content').getBoundingClientRect().bottom - innerHeight)" ) <= 1, "the worker scrollbar track must continue to the bottom of the page behind its composer");
 	await browser.waitFor("document.querySelector('#conversation-scroll')?.scrollHeight > document.querySelector('#conversation-scroll')?.clientHeight");
 	await browser.click("#close-worker-context");
 	await browser.waitFor("document.querySelector('#worker-context-panel').hidden === true");
@@ -96,6 +98,7 @@ test("desktop wheel scrolling stays in the hovered conversation panel", { skip: 
 	assert.equal(await browser.evaluate<boolean>(`document.elementFromPoint(${workerPoint.x}, ${workerPoint.y})?.closest('#worker-context-panel') !== null`), true);
 	await browser.wheel(workerPoint.x, workerPoint.y, 640);
 	await browser.waitFor("document.querySelector('#worker-context-content').scrollTop > 0");
+	assert.ok(await browser.evaluate<number>("document.querySelector('#worker-context-content').scrollTop") >= 500, "a 640 px wheel event must move the worker context by at least 500 px");
 	assert.equal(await browser.evaluate<number>("document.querySelector('#conversation-scroll').scrollTop"), 0);
 	await browser.wheel(workerPoint.x, workerPoint.y, 20_000);
 	await browser.waitFor("document.querySelector('#worker-context-content').scrollTop + document.querySelector('#worker-context-content').clientHeight >= document.querySelector('#worker-context-content').scrollHeight - 1");

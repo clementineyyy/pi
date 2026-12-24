@@ -50,6 +50,7 @@ const proactiveHistoryOccurrenceList = document.querySelector("#proactive-histor
 const proactiveTaskDetail = document.querySelector("#proactive-task-detail");
 const proactiveComposerSlot = document.querySelector("#proactive-composer-slot");
 const taskComposerDock = document.querySelector(".chat-view .composer-dock");
+const workerContextComposerDock = workerContextPanel.querySelector(".worker-context-composer-dock");
 const proactiveNavCount = document.querySelector("#proactive-nav-count");
 const proactiveLoadMessage = document.querySelector("#proactive-load-message");
 const proactiveFormMessage = document.querySelector("#proactive-form-message");
@@ -3307,16 +3308,16 @@ function updateJumpToBottomButton(scroll, button) {
 	button.hidden = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 48;
 }
 
-function containConversationWheel(scroll, event) {
-	if (event.ctrlKey || event.deltaY === 0) return;
-	const multiplier = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroll.clientHeight : 1;
-	const maximum = scroll.scrollHeight - scroll.clientHeight;
-	event.preventDefault();
-	scroll.scrollTop = Math.max(0, Math.min(maximum, scroll.scrollTop + event.deltaY * multiplier));
+function updateConversationScrollInsets() {
+	conversationScroll.style.setProperty("--conversation-bottom-inset", `${taskComposerDock.offsetHeight + 24}px`);
+	workerContextContent.style.setProperty("--worker-context-bottom-inset", `${workerContextComposerDock.offsetHeight + 24}px`);
 }
 
-conversationScroll.addEventListener("wheel", (event) => containConversationWheel(conversationScroll, event), { passive: false });
-workerContextContent.addEventListener("wheel", (event) => containConversationWheel(workerContextContent, event), { passive: false });
+const scrollInsetObserver = new ResizeObserver(updateConversationScrollInsets);
+scrollInsetObserver.observe(taskComposerDock);
+scrollInsetObserver.observe(workerContextComposerDock);
+updateConversationScrollInsets();
+
 conversationScroll.addEventListener("scroll", () => {
 	conversationScrollRevision++;
 	updateJumpToBottomButton(conversationScroll, jumpToConversationBottom);
