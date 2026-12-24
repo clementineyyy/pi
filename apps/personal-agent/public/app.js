@@ -3226,6 +3226,10 @@ workerContextContent.addEventListener("click", (event) => {
 document.querySelector("#close-worker-context").addEventListener("click", () => {
 	closeWorkerContext();
 });
+document.querySelector("#open-worker-conversation").addEventListener("click", () => {
+	const task = tasks.find((item) => item.id === selectedWorkerContextTaskId);
+	if (task) openConversation(task.conversationId);
+});
 document.addEventListener("click", (event) => {
 	if (!event.target.closest(".worker-menu-anchor")) {
 		workerMenuPopup.hidden = true;

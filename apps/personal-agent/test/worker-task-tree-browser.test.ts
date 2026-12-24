@@ -80,7 +80,10 @@ test("the worker task tree switches views and opens child context from the overv
 	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#worker-context-content .message-assistant .message-time').length"), 2);
 	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#worker-context-content .message-assistant .message-copy-button').length"), 2);
 	const workerAssistantMarkup = await browser.evaluate<string>("JSON.stringify([...document.querySelectorAll('#worker-context-content .message-assistant')].map((row) => row.outerHTML))");
-	await browser.navigate("http://127.0.0.1:" + new URL(origin).port + "/?conversation=root-conversation");
+	assert.equal(await browser.evaluate<string>("document.querySelector('#open-worker-conversation')?.getAttribute('aria-label') ?? ''"), "打开独立对话");
+	await browser.click("#open-worker-conversation");
+	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "root-conversation");
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('#worker-context-panel')?.hidden ?? false"), true);
 	await browser.waitFor("document.querySelector('#conversation-content .message-assistant .message-sources a') !== null");
 	assert.equal(await browser.evaluate<string>("JSON.stringify([...document.querySelectorAll('#conversation-content .message-assistant')].map((row) => row.outerHTML))"), workerAssistantMarkup);
 	await browser.navigate(origin);

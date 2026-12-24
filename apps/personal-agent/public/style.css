@@ -134,6 +134,8 @@ body:has(.chat-view.has-worker-context) { position: fixed; inset: 0; overflow: h
 .chat-view.has-worker-context > .composer-dock { grid-column: 1; grid-row: 3; }
 .chat-view.has-worker-context > .worker-context-panel { grid-column: 2; grid-row: 2 / 4; max-height: calc(100dvh - 58px); }
 .worker-context-header { display: flex; min-height: 68px; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px 10px 17px; border-bottom: 1px solid var(--border); }
+.worker-context-header-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; }
+.worker-context-header-actions .icon-button svg { width: 17px; height: 17px; }
 .worker-context-heading { min-width: 0; }
 .worker-context-heading h2 { margin: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; }
 .worker-context-heading p { margin: 5px 0 0; color: var(--foreground-muted); font-size: 11px; }
