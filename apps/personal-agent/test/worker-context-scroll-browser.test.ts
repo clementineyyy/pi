@@ -91,6 +91,7 @@ test("desktop wheel scrolling stays in the hovered conversation panel", { skip: 
 	await browser.waitFor("document.querySelector('#conversation-scroll').scrollTop > 0");
 	assert.equal(await browser.evaluate<number>("document.querySelector('#worker-context-content').scrollTop"), 0);
 	await browser.evaluate("document.querySelector('#conversation-scroll').scrollTop = 0; document.querySelector('#worker-context-content').scrollTop = 0");
+	await browser.waitFor("document.querySelector('#conversation-scroll').scrollTop === 0 && document.querySelector('#worker-context-content').scrollTop === 0");
 	const workerPoint = await browser.evaluate<{ readonly x: number; readonly y: number }>("(() => { const r = document.querySelector('#worker-context-content').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
 	assert.equal(await browser.evaluate<boolean>(`document.elementFromPoint(${workerPoint.x}, ${workerPoint.y})?.closest('#worker-context-panel') !== null`), true);
 	await browser.wheel(workerPoint.x, workerPoint.y, 640);
