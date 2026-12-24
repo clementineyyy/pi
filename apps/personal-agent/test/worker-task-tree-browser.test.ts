@@ -12,6 +12,7 @@ const chromium = findChromium();
 test("the worker task tree switches views and opens child context from the overview", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
 	const tasks = [
 		{ id: "root", conversationId: "root-conversation", mode: "chat", request: "Prepare the combined report", workerName: "综合报告负责人", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:02:00.000Z", summary: "Combined report", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
+		{ id: "root-followup", conversationId: "root-conversation", mode: "chat", request: "Add the latest market figures", conversationTitle: "综合报告负责人", workerName: "综合报告负责人", state: "succeeded", createdAt: "2026-12-21T00:03:00.000Z", updatedAt: "2026-12-21T00:04:00.000Z", summary: "Latest market figures added", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
 		{ id: "child", conversationId: "child-conversation", mode: "chat", request: "Check the first system", workerName: "系统核验", state: "succeeded", createdAt: "2026-12-21T00:01:00.000Z", updatedAt: "2026-12-21T00:01:30.000Z", summary: "First system checked", sources: [], workerId: "worker-2", parentTaskId: "root", depth: 1, urgency: "normal" },
 		{ id: "research", conversationId: "research-conversation", mode: "chat", request: "Collect examples for the report", workerName: "案例收集", state: "succeeded", createdAt: "2026-12-21T00:00:30.000Z", updatedAt: "2026-12-21T00:01:45.000Z", summary: "Examples collected", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
 		{ id: "overview-message", conversationId: "coordinator-overview", mode: "chat", request: "Compare both systems", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:02:00.000Z", summary: "The combined result is ready.", sources: [], coordinatedTaskId: "root" },
@@ -58,16 +59,20 @@ test("the worker task tree switches views and opens child context from the overv
 	assert.match(grouped, /案例收集/u);
 	assert.doesNotMatch(grouped, /worker-1|worker-2/u);
 	assert.doesNotMatch(grouped, /Compare both systems/u);
+	assert.equal(await browser.evaluate<number>("[...document.querySelectorAll('#task-list .task-tree-item')].filter((button) => button.title === 'root-conversation').length"), 1);
 	// #39: worker titles open a separate context without replacing the main conversation.
 	await browser.click("#worker-menu-trigger");
 	const workerMenu = await browser.evaluate<string>("document.querySelector('#worker-menu-popup')?.textContent ?? ''");
-	assert.match(workerMenu, /Prepare the combined report/u);
+	assert.match(workerMenu, /综合报告负责人/u);
+	assert.match(workerMenu, /Worker 对话 · 2/u);
+	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#worker-menu-popup [data-worker-context-task-id]').length"), 2);
 	assert.doesNotMatch(workerMenu, /Check the first system/u);
-	await browser.click("#worker-menu-popup [data-worker-context-task-id='root']");
+	await browser.click("#worker-menu-popup [data-worker-context-task-id='root-followup']");
 	assert.equal(await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation')"), "coordinator-overview");
 	await browser.waitFor("document.querySelector('#worker-context-panel')?.hidden === false");
 	const workerContext = await browser.evaluate<string>("document.querySelector('#worker-context-content')?.textContent ?? ''");
 	assert.match(workerContext, /Prepare the combined report/u);
+	assert.match(workerContext, /Latest market figures added/u);
 	assert.match(workerContext, /Check the first system/u);
 	await browser.click("#worker-context-content [data-worker-context-task-id='child']");
 	const subagentContext = await browser.evaluate<string>("document.querySelector('#worker-context-content')?.textContent ?? ''");

@@ -887,13 +887,29 @@ async function handleRequest(
 			return writeJson(response, status, { error: message });
 		}
 	}
-	if (request.method === "GET" && url.pathname === "/api/conversations")
-		return writeJson(response, 200, workerPool
-			? [...tasks.listConversations(), ...await Promise.all([...coordinators.values()].map(async (item) => {
-				const overview = await item.overview();
-				return { conversationId: item.conversationId, sessionId: item.conversationId, preview: "主对话", title: overview.title, cwd: process.cwd(), recency: overview.messages.at(-1)?.createdAt ?? new Date().toISOString(), tasks: [] };
-			})), ...(await workerPool.list()).map((task) => ({ conversationId: task.conversationId, sessionId: task.conversationId, preview: task.request, title: task.conversationTitle ?? task.request.slice(0, 80), cwd: process.cwd(), recency: task.updatedAt, tasks: [] }))]
-			: tasks.listConversations());
+	if (request.method === "GET" && url.pathname === "/api/conversations") {
+		if (!workerPool) return writeJson(response, 200, tasks.listConversations());
+		const workerTasks = await workerPool.list();
+		const latestWorkerTaskByConversation = new Map<string, (typeof workerTasks)[number]>();
+		for (const task of workerTasks) {
+			const previous = latestWorkerTaskByConversation.get(task.conversationId);
+			if (!previous || previous.updatedAt <= task.updatedAt) latestWorkerTaskByConversation.set(task.conversationId, task);
+		}
+		const workerConversations = [...latestWorkerTaskByConversation.values()].map((task) => ({
+			conversationId: task.conversationId,
+			sessionId: task.conversationId,
+			preview: task.request,
+			title: task.conversationTitle ?? task.request.slice(0, 80),
+			cwd: process.cwd(),
+			recency: task.updatedAt,
+			tasks: [],
+		}));
+		const mainConversations = await Promise.all([...coordinators.values()].map(async (item) => {
+			const overview = await item.overview();
+			return { conversationId: item.conversationId, sessionId: item.conversationId, preview: "主对话", title: overview.title, cwd: process.cwd(), recency: overview.messages.at(-1)?.createdAt ?? new Date().toISOString(), tasks: [] };
+		}));
+		return writeJson(response, 200, [...tasks.listConversations(), ...mainConversations, ...workerConversations]);
+	}
 	if (request.method === "GET" && url.pathname === "/api/export")
 		return writeJson(response, 200, await tasks.exportSessions());
 	const conversationEvents = /^\/api\/conversations\/([^/]+)\/events$/u.exec(url.pathname);

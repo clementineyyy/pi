@@ -1132,9 +1132,13 @@ function renderHistory() {
 
 function renderWorkerConversationMenu() {
 	workerMenuPopup.replaceChildren();
-	const workerTasks = tasks
+	const latestTaskByConversation = new Map();
+	for (const task of tasks
 		.filter((task) => task.workerId && !task.parentTaskId)
-		.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+		.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))) {
+		if (!latestTaskByConversation.has(task.conversationId)) latestTaskByConversation.set(task.conversationId, task);
+	}
+	const workerTasks = [...latestTaskByConversation.values()];
 	if (workerTasks.length === 0) {
 		const empty = document.createElement("p");
 		empty.className = "worker-menu-empty";
@@ -1207,27 +1211,29 @@ function renderWorkerContext() {
 		breadcrumb.addEventListener("click", () => openWorkerContext(parent.id));
 		workerContextContent.append(breadcrumb);
 	}
-	const request = createMessage("user", task.request, "", task.createdAt);
-	workerContextContent.append(request.row);
-	const response = document.createElement("section");
-	response.className = "worker-context-response";
-	if (task.state === "queued" || task.state === "running") {
-		renderProgressSteps(response, task);
-		const progress = document.createElement("p");
-		progress.className = "worker-context-progress-label";
-		progress.textContent = task.state === "queued" ? "Worker 等待执行。" : "Worker 正在处理任务。";
-		response.append(progress);
-	} else if (task.state === "failed") {
-		const failure = document.createElement("p");
-		failure.className = "worker-context-failure";
-		failure.textContent = task.failure || "Worker 任务未完成。";
-		response.append(failure);
-	} else {
-		response.append(renderMarkdown(task.summary || "Worker 没有返回结果。"));
-	}
-	workerContextContent.append(response);
-	const children = tasks.filter((item) => item.parentTaskId === task.id).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-	if (children.length > 0) {
+	const turns = tasks.filter((item) => item.conversationId === task.conversationId).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+	for (const turn of turns) {
+		const request = createMessage("user", turn.request, "", turn.createdAt);
+		workerContextContent.append(request.row);
+		const response = document.createElement("section");
+		response.className = "worker-context-response";
+		if (turn.state === "queued" || turn.state === "running") {
+			renderProgressSteps(response, turn);
+			const progress = document.createElement("p");
+			progress.className = "worker-context-progress-label";
+			progress.textContent = turn.state === "queued" ? "Worker 等待执行。" : "Worker 正在处理任务。";
+			response.append(progress);
+		} else if (turn.state === "failed") {
+			const failure = document.createElement("p");
+			failure.className = "worker-context-failure";
+			failure.textContent = turn.failure || "Worker 任务未完成。";
+			response.append(failure);
+		} else {
+			response.append(renderMarkdown(turn.summary || "Worker 没有返回结果。"));
+		}
+		workerContextContent.append(response);
+		const children = tasks.filter((item) => item.parentTaskId === turn.id).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+		if (children.length === 0) continue;
 		const childSection = document.createElement("section");
 		childSection.className = "worker-context-children";
 		const heading = document.createElement("h3");

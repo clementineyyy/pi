@@ -68,6 +68,7 @@ test("the HTTP task API creates and restores tasks through its worker pool", { t
 	assert.deepEqual(taskContext.map((task) => task.request), [completed.request, directFollowUp.request]);
 	const conversations = await fetch(`${origin}/api/conversations`).then((response) => response.json()) as { readonly conversationId: string }[];
 	assert.ok(conversations.some((conversation) => conversation.conversationId === created.conversationId));
+	assert.equal(conversations.filter((conversation) => conversation.conversationId === completed.conversationId).length, 1, "follow-up turns remain one worker conversation in the sidebar and task menu");
 	const firstSnapshot = await readEventSnapshot(`${origin}/api/conversations/coordinator-overview/events`);
 	assert.equal(firstSnapshot.some((task) => task.id === "overview-task-server-worker-task"), false);
 	await service.close();
