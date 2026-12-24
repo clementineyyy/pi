@@ -95,9 +95,11 @@ a { color: inherit; }
 .account-more { width: 18px; height: 18px; margin-left: auto; fill: currentColor; color: #85878d; }
 
 .main-content { position: relative; display: flex; min-width: 0; min-height: 100dvh; flex-direction: column; }
+.app-shell:has(.chat-view:not([hidden])) { height: 100dvh; min-height: 0; overflow: hidden; }
+.main-content:has(.chat-view:not([hidden])) { height: 100dvh; min-height: 0; overflow: hidden; }
 .view[hidden] { display: none !important; }
 .is-loading-initial-main-conversation #conversation-content { visibility: hidden; }
-.chat-view { display: flex; min-height: 100dvh; flex: 1; flex-direction: column; }
+.chat-view { display: flex; height: 100dvh; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
 .topbar { position: absolute; z-index: 4; top: 0; right: 0; left: 0; display: flex; height: 58px; align-items: center; justify-content: space-between; padding: 0 21px; background: rgb(255 255 255 / 94%); }
 .model-menu { display: inline-flex; min-height: 38px; align-items: center; gap: 8px; padding: 0 9px; border-radius: 8px; }
 .model-name { font-size: 14px; font-weight: 700; }
