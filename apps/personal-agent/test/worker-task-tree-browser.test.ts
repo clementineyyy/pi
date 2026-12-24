@@ -11,7 +11,7 @@ const chromium = findChromium();
 
 test("the worker task tree switches views and opens child context from the overview", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
 	const tasks = [
-		{ id: "root", conversationId: "root-conversation", mode: "chat", request: "Prepare the combined report", workerName: "综合报告负责人", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:02:00.000Z", summary: "Combined report", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
+		{ id: "root", conversationId: "root-conversation", mode: "chat", request: "Prepare the combined report", workerName: "综合报告负责人", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:02:00.000Z", summary: "Combined report", sources: [{ title: "Market report", url: "https://example.com/market-report", snippet: "Current figures" }], steps: [{ id: "search", summary: "Search public sources", state: "completed", updatedAt: "2026-12-21T00:01:00.000Z", capabilityUse: { packageName: "公开网页搜索", capabilityName: "网页搜索", operationName: "搜索来源" } }], workerId: "worker-1", depth: 0, urgency: "normal" },
 		{ id: "root-followup", conversationId: "root-conversation", mode: "chat", request: "Add the latest market figures", conversationTitle: "综合报告负责人", workerName: "综合报告负责人", state: "succeeded", createdAt: "2026-12-21T00:03:00.000Z", updatedAt: "2026-12-21T00:04:00.000Z", summary: "Latest market figures added", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
 		{ id: "child", conversationId: "child-conversation", mode: "chat", request: "Check the first system", workerName: "系统核验", state: "succeeded", createdAt: "2026-12-21T00:01:00.000Z", updatedAt: "2026-12-21T00:01:30.000Z", summary: "First system checked", sources: [], workerId: "worker-2", parentTaskId: "root", depth: 1, urgency: "normal" },
 		{ id: "research", conversationId: "research-conversation", mode: "chat", request: "Collect examples for the report", workerName: "案例收集", state: "succeeded", createdAt: "2026-12-21T00:00:30.000Z", updatedAt: "2026-12-21T00:01:45.000Z", summary: "Examples collected", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
@@ -74,6 +74,20 @@ test("the worker task tree switches views and opens child context from the overv
 	assert.match(workerContext, /Prepare the combined report/u);
 	assert.match(workerContext, /Latest market figures added/u);
 	assert.match(workerContext, /Check the first system/u);
+	assert.match(workerContext, /公开网页搜索/u);
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('#worker-context-content .assistant-progress') !== null"), true);
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('#worker-context-content .message-sources a[href=' + JSON.stringify('https://example.com/market-report') + ']') !== null"), true);
+	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#worker-context-content .message-assistant .message-time').length"), 2);
+	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#worker-context-content .message-assistant .message-copy-button').length"), 2);
+	const workerAssistantMarkup = await browser.evaluate<string>("JSON.stringify([...document.querySelectorAll('#worker-context-content .message-assistant')].map((row) => row.outerHTML))");
+	await browser.navigate("http://127.0.0.1:" + new URL(origin).port + "/?conversation=root-conversation");
+	await browser.waitFor("document.querySelector('#conversation-content .message-assistant .message-sources a') !== null");
+	assert.equal(await browser.evaluate<string>("JSON.stringify([...document.querySelectorAll('#conversation-content .message-assistant')].map((row) => row.outerHTML))"), workerAssistantMarkup);
+	await browser.navigate(origin);
+	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('The combined result is ready.') === true");
+	await browser.click("#worker-menu-trigger");
+	await browser.click("#worker-menu-popup [data-worker-context-task-id='root-followup']");
+	await browser.waitFor("document.querySelector('#worker-context-panel')?.hidden === false");
 	await browser.click("#worker-context-content [data-worker-context-task-id='child']");
 	const subagentContext = await browser.evaluate<string>("document.querySelector('#worker-context-content')?.textContent ?? ''");
 	assert.match(subagentContext, /Prepare the combined report/u);

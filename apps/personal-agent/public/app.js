@@ -1213,25 +1213,7 @@ function renderWorkerContext() {
 	}
 	const turns = tasks.filter((item) => item.conversationId === task.conversationId).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
 	for (const turn of turns) {
-		const request = createMessage("user", turn.request, "", turn.createdAt);
-		workerContextContent.append(request.row);
-		const response = document.createElement("section");
-		response.className = "worker-context-response";
-		if (turn.state === "queued" || turn.state === "running") {
-			renderProgressSteps(response, turn);
-			const progress = document.createElement("p");
-			progress.className = "worker-context-progress-label";
-			progress.textContent = turn.state === "queued" ? "Worker 等待执行。" : "Worker 正在处理任务。";
-			response.append(progress);
-		} else if (turn.state === "failed") {
-			const failure = document.createElement("p");
-			failure.className = "worker-context-failure";
-			failure.textContent = turn.failure || "Worker 任务未完成。";
-			response.append(failure);
-		} else {
-			response.append(renderMarkdown(turn.summary || "Worker 没有返回结果。"));
-		}
-		workerContextContent.append(response);
+		renderTaskTurn(workerContextContent, turn);
 		const children = tasks.filter((item) => item.parentTaskId === turn.id).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
 		if (children.length === 0) continue;
 		const childSection = document.createElement("section");
@@ -1569,55 +1551,7 @@ function renderConversation() {
 		if (coordinatorOverview?.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding);
 		renderCoordinatorOverviewSummary();
 	}
-	for (const task of conversation.turns) {
-		if (!task.id.startsWith("overview-task-")) {
-			const userMessage = createMessage("user", task.request, "", task.createdAt);
-			conversationContent.append(userMessage.row);
-		}
-		const assistantMessage = createMessage("assistant", "");
-		if (task.state === "queued" || task.state === "running") {
-			renderProgressSteps(assistantMessage.body, task);
-			const cancel = document.createElement("button");
-			cancel.type = "button";
-			cancel.className = "cancel-task-button";
-			cancel.textContent = "停止任务";
-			cancel.addEventListener("click", () => void cancelConversation(task.conversationId, cancel));
-			assistantMessage.body.append(cancel);
-		} else if (task.state === "failed") {
-			renderProgressSteps(assistantMessage.body, task);
-			const error = document.createElement("div");
-			error.className = "message-error";
-			error.setAttribute("role", "alert");
-			const errorTitle = document.createElement("strong");
-			errorTitle.textContent = "这条消息没有完成";
-			const errorText = document.createElement("p");
-			errorText.textContent = task.failure || "服务暂时不可用，请检查设置后重试。";
-			error.append(errorTitle, errorText);
-			assistantMessage.body.append(error);
-		} else {
-			renderProgressSteps(assistantMessage.body, task);
-			const answer = document.createElement("div");
-			answer.className = "message-text assistant-answer";
-			const capabilityUsage = renderCapabilityUsage(task);
-			if (capabilityUsage) answer.append(capabilityUsage);
-			answer.append(renderMarkdown(task.summary || "Cooky 没有返回内容。"));
-			assistantMessage.body.append(answer);
-			if (task.coordinatedTaskId) {
-				const taskDetail = document.createElement("button");
-				taskDetail.type = "button";
-				taskDetail.className = "open-coordinated-task";
-				taskDetail.textContent = "打开任务上下文";
-				taskDetail.addEventListener("click", () => {
-					openWorkerContext(task.coordinatedTaskId);
-				});
-				assistantMessage.body.append(taskDetail);
-			}
-			renderSources(assistantMessage.body, task.sources, task.id);
-		}
-		assistantMessage.footer.prepend(messageTimestamp(task.updatedAt));
-		assistantMessage.body.append(assistantMessage.footer);
-		conversationContent.append(assistantMessage.row);
-	}
+	for (const task of conversation.turns) renderTaskTurn(conversationContent, task);
 	for (const approval of pendingApprovals.filter((item) => item.conversationId === selectedConversationId))
 		renderApproval(approval);
 	const clarification = pendingClarifications.find((item) => item.conversationId === selectedConversationId);
@@ -1625,6 +1559,54 @@ function renderConversation() {
 	requestAnimationFrame(() => {
 		conversationScroll.scrollTop = conversationScroll.scrollHeight;
 	});
+}
+
+function renderTaskTurn(container, task) {
+	if (!task.id.startsWith("overview-task-")) {
+		const userMessage = createMessage("user", task.request, "", task.createdAt);
+		container.append(userMessage.row);
+	}
+	const assistantMessage = createMessage("assistant", "");
+	if (task.state === "queued" || task.state === "running") {
+		renderProgressSteps(assistantMessage.body, task);
+		const cancel = document.createElement("button");
+		cancel.type = "button";
+		cancel.className = "cancel-task-button";
+		cancel.textContent = "停止任务";
+		cancel.addEventListener("click", () => void cancelConversation(task.conversationId, cancel));
+		assistantMessage.body.append(cancel);
+	} else if (task.state === "failed") {
+		renderProgressSteps(assistantMessage.body, task);
+		const error = document.createElement("div");
+		error.className = "message-error";
+		error.setAttribute("role", "alert");
+		const errorTitle = document.createElement("strong");
+		errorTitle.textContent = "这条消息没有完成";
+		const errorText = document.createElement("p");
+		errorText.textContent = task.failure || "服务暂时不可用，请检查设置后重试。";
+		error.append(errorTitle, errorText);
+		assistantMessage.body.append(error);
+	} else {
+		renderProgressSteps(assistantMessage.body, task);
+		const answer = document.createElement("div");
+		answer.className = "message-text assistant-answer";
+		const capabilityUsage = renderCapabilityUsage(task);
+		if (capabilityUsage) answer.append(capabilityUsage);
+		answer.append(renderMarkdown(task.summary || "Cooky 没有返回内容。"));
+		assistantMessage.body.append(answer);
+		if (task.coordinatedTaskId) {
+			const taskDetail = document.createElement("button");
+			taskDetail.type = "button";
+			taskDetail.className = "open-coordinated-task";
+			taskDetail.textContent = "打开任务上下文";
+			taskDetail.addEventListener("click", () => openWorkerContext(task.coordinatedTaskId));
+			assistantMessage.body.append(taskDetail);
+		}
+		renderSources(assistantMessage.body, task.sources, task.id);
+	}
+	assistantMessage.footer.prepend(messageTimestamp(task.updatedAt));
+	assistantMessage.body.append(assistantMessage.footer);
+	container.append(assistantMessage.row);
 }
 
 function renderCoordinatorGreeting(onboarding) {
