@@ -240,7 +240,7 @@ test(
 		await browser.evaluate(`[...document.querySelectorAll(".conversation-menu-popup [role=menuitem]")]
 			.find((item) => item.textContent.includes("永久删除")).click()`);
 		await browser.waitFor(`!document.querySelector("#task-list")?.textContent.includes("First turn to delete")`);
-		assert.equal(new URL(await browser.evaluate<string>("location.href")).searchParams.get("conversation"), "coordinator-overview");
+		assert.equal(new URL(await browser.evaluate<string>("location.href")).searchParams.has("conversation"), false);
 		const remainingTasks = await fetch(`${origin}/api/tasks`).then((response) => response.json()) as readonly { readonly conversationId: string }[];
 		assert.equal(remainingTasks.some((item) => item.conversationId === createdTurn.conversationId), false);
 	},
