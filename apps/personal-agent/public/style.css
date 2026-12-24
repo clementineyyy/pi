@@ -23,7 +23,7 @@
 }
 
 * { box-sizing: border-box; }
-body { min-width: 320px; min-height: 100vh; margin: 0; background: var(--surface); color: var(--foreground); }
+body { min-width: 320px; min-height: 100dvh; margin: 0; background: var(--surface); color: var(--foreground); }
 button, textarea { font: inherit; }
 button { color: inherit; }
 button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px solid rgb(217 79 154 / 48%); outline-offset: 2px; }

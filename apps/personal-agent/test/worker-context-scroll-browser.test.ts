@@ -38,12 +38,16 @@ test("desktop wheel scrolling stays in the hovered conversation panel", { skip: 
 	t.after(async () => { await browser?.close(); await close(server); });
 	const address = server.address() as AddressInfo;
 	browser = await startChromium(chromium!);
-	await browser.setViewport(1440, 900);
+	await browser.setViewport(1896, 1040);
 	await browser.navigate(`http://127.0.0.1:${address.port}/?conversation=coordinator-overview`);
 	await browser.waitFor("document.querySelector('.open-coordinated-task') !== null");
 	await browser.click(".open-coordinated-task");
 	await browser.waitFor("document.querySelector('#worker-context-content')?.scrollHeight > document.querySelector('#worker-context-content')?.clientHeight");
 	await browser.waitFor("document.querySelector('#conversation-scroll')?.scrollHeight > document.querySelector('#conversation-scroll')?.clientHeight");
+	assert.equal(await browser.evaluate<boolean>("document.scrollingElement.scrollHeight <= document.scrollingElement.clientHeight"), true, "the page must not expose blank document space below the desktop app");
+	assert.equal(await browser.evaluate<boolean>("document.body.getBoundingClientRect().bottom <= window.innerHeight"), true, "the app body must end within the desktop viewport");
+	await browser.wheel(100, 1038, 640);
+	assert.equal(await browser.evaluate<number>("window.scrollY"), 0, "wheel input over the bottom edge must not move the whole page");
 	await browser.evaluate("document.querySelector('#conversation-scroll').style.scrollBehavior = 'auto'; document.querySelector('#conversation-scroll').scrollTop = 0; document.querySelector('#worker-context-content').scrollTop = 0; document.scrollingElement.scrollTop = 0");
 	const mainPoint = await browser.evaluate<{ readonly x: number; readonly y: number }>("(() => { const r = document.querySelector('#conversation-scroll').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
 	await browser.wheel(mainPoint.x, mainPoint.y, 640);
