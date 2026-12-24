@@ -50,6 +50,45 @@ test("main conversation messages create new worker tasks without reusing the mai
 	assert.equal(result.coordinatedTaskId, "worker-task-1");
 });
 
+test("the coordinator prompt ends with the authoritative runtime date and time", async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-coordinator-date-prompt-"));
+	t.after(async () => rm(directory, { recursive: true, force: true }));
+	const onboarding = await CoordinatorOnboardingStore.open(directory);
+	const now = Date.parse("2026-12-23T16:43:00.000Z");
+	let systemPrompt: string | undefined;
+	const pool = { domains: () => ["general"], list: async () => [] } as unknown as PersonalAgentWorkerPool;
+	const modelRuntime = {
+		model: {},
+		models: {
+			streamSimple: (_model: unknown, context: { readonly systemPrompt?: string }) => {
+				systemPrompt = context.systemPrompt;
+				return {
+					result: async () => ({
+						stopReason: "stop",
+						content: [{ type: "text", text: JSON.stringify({ kind: "conversation", response: "今天是当前日期。" }) }],
+					}),
+				};
+			},
+		},
+	} as unknown as ModelRuntime;
+	const coordinator = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding, () => now);
+	await coordinator.submit({ requestId: "coordinator-date-prompt", request: "今天日期？" });
+
+	const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	const currentDate = new Intl.DateTimeFormat("en-CA", {
+		timeZone,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).format(new Date(now));
+	const currentTime = new Intl.DateTimeFormat("en-US", {
+		timeZone,
+		dateStyle: "full",
+		timeStyle: "long",
+	}).format(new Date(now));
+	assert.ok(systemPrompt?.endsWith(`Current date: ${currentDate}. Current date and time: ${currentTime} (${timeZone}). This runtime-provided date and time is authoritative.`));
+});
+
 test("the coordinator names each worker in a decomposed assignment", async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-coordinator-worker-names-"));
 	t.after(async () => rm(directory, { recursive: true, force: true }));
