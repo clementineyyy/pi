@@ -16,6 +16,7 @@ test("deleting the selected main conversation does not create another conversati
 	];
 	let tasks = [{ id: "worker-delete-test", conversationId: "task-worker-delete-test", mode: "chat", request: "Inspect the main conversation task.", conversationTitle: "主对话派生的 Worker", state: "succeeded", createdAt: "2026-12-23T00:01:00.000Z", updatedAt: "2026-12-23T00:01:00.000Z", summary: "Worker result", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" }];
 	let createdCount = 0;
+	let deletedMainConversationCount = 0;
 	const server = createServer(async (request, response) => {
 		const url = new URL(request.url ?? "/", "http://localhost");
 		if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) return sendAsset(response, "index.html", "text/html; charset=utf-8");
@@ -28,6 +29,7 @@ test("deleting the selected main conversation does not create another conversati
 		if (request.method === "GET" && url.pathname === "/api/coordinator/overview") return writeJson(response, { conversationId: "coordinator-overview", title: "主对话", messages: [], tasks: [], summary: "", onboarding: { agentName: "Cooky", userName: "小明", languages: ["中文"], greeting: "你好。" } });
 		if (request.method === "GET" && ["/api/proactive-tasks", "/api/approvals", "/api/clarifications"].includes(url.pathname)) return writeJson(response, []);
 		if (request.method === "DELETE" && url.pathname === "/api/conversations/coordinator-overview") {
+			deletedMainConversationCount++;
 			conversations = [];
 			tasks = [];
 			return writeJson(response, { deleted: true });
@@ -44,11 +46,15 @@ test("deleting the selected main conversation does not create another conversati
 	const address = server.address() as AddressInfo;
 	browser = await startChromium(chromium!);
 	await browser.navigate(`http://127.0.0.1:${address.port}/?conversation=coordinator-overview`);
-	await browser.waitFor("document.querySelector('#task-list .history-item-menu') !== null");
-	await browser.click("#task-list .history-item-menu .proactive-task-menu-trigger");
+	await browser.waitFor(`[...document.querySelectorAll("#task-list .history-item")].some((item) => item.textContent.trim() === "主对话")`);
+	await browser.evaluate(`window.__sidebarHistoryErrors = []; new MutationObserver(() => { if (document.querySelector('#task-list .history-error')) window.__sidebarHistoryErrors.push(document.querySelector('#task-list .history-error').textContent); }).observe(document.querySelector('#task-list'), { childList: true, subtree: true });`);
+	await browser.evaluate(`[...document.querySelectorAll("#task-list .history-item-row")].find((row) => row.querySelector(".history-item")?.textContent.trim() === "主对话").querySelector(".proactive-task-menu-trigger").click()`);
 	await browser.click(".conversation-menu-popup .conversation-menu-item:nth-of-type(2)");
 	await browser.waitFor("new URL(location.href).searchParams.has('conversation') === false");
+	assert.equal(deletedMainConversationCount, 1);
 	await browser.waitFor("!document.querySelector('#task-list')?.textContent.includes('主对话派生的 Worker')");
+	await browser.waitFor("document.querySelector('#task-list .history-empty') !== null");
+	assert.deepEqual(await browser.evaluate<string[]>("window.__sidebarHistoryErrors"), [], "deleting the last conversations must not show a transient sidebar load error");
 	assert.equal(createdCount, 0);
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('#task-list')?.textContent.includes('主对话') ?? false"), false);
 	conversations = [
@@ -58,7 +64,8 @@ test("deleting the selected main conversation does not create another conversati
 	tasks = [{ id: "worker-delete-test", conversationId: "task-worker-delete-test", mode: "chat", request: "Inspect the main conversation task.", conversationTitle: "主对话派生的 Worker", state: "succeeded", createdAt: "2026-12-23T00:01:00.000Z", updatedAt: "2026-12-23T00:01:00.000Z", summary: "Worker result", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" }];
 	await browser.navigate(`http://127.0.0.1:${address.port}/?conversation=task-worker-delete-test`);
 	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('Inspect the main conversation task.') === true");
-	await browser.click("#task-list .history-item-menu .proactive-task-menu-trigger");
+	await browser.waitFor(`[...document.querySelectorAll("#task-list .history-item")].some((item) => item.textContent.trim() === "主对话派生的 Worker")`);
+	await browser.evaluate(`[...document.querySelectorAll("#task-list .history-item-row")].find((row) => row.querySelector(".history-item")?.textContent.trim() === "主对话派生的 Worker").querySelector(".proactive-task-menu-trigger").click()`);
 	await browser.click(".conversation-menu-popup .conversation-menu-item:nth-of-type(2)");
 	await browser.waitFor("new URL(location.href).searchParams.has('conversation') === false");
 	await browser.waitFor("!document.querySelector('#task-list')?.textContent.includes('主对话派生的 Worker')");

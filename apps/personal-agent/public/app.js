@@ -1559,6 +1559,7 @@ async function deleteConversation(conversationId, button) {
 			renderConversation();
 		}
 		renderHistory();
+		while (listRefreshing) await new Promise((resolve) => setTimeout(resolve, 10));
 		await loadTasks();
 		if (selectedConversationWasPersisted && selectedConversationId && !tasks.some((task) => task.conversationId === selectedConversationId) && !allConversationEntries.some((item) => item.conversationId === selectedConversationId)) {
 			closeWorkerContext();
@@ -1648,7 +1649,7 @@ function renderConversation() {
 		conversationContent.append(createWelcome());
 		return;
 	}
-	if (selectedConversationId === "coordinator-overview" || selectedConversationId.startsWith("main-conversation-")) {
+	if (selectedConversationId === "coordinator-overview" || selectedConversationId?.startsWith("main-conversation-")) {
 		if (coordinatorOverview?.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding);
 		renderCoordinatorOverviewSummary();
 	}
@@ -2347,7 +2348,7 @@ async function loadTasks() {
 			allConversationEntries = entries.map((item) => ({ conversationId: item.conversationId, title: item.title || "主对话", recency: item.recency || "" }));
 			mainConversationEntries = allConversationEntries.filter((item) => item.conversationId === "coordinator-overview" || item.conversationId.startsWith("main-conversation-"));
 		} catch { mainConversationEntries = []; allConversationEntries = []; }
-		if (selectedConversationId === "coordinator-overview" || selectedConversationId.startsWith("main-conversation-") || !coordinatorOverviewLoaded && tasks.some((task) => task.conversationId === "coordinator-overview"))
+		if (selectedConversationId === "coordinator-overview" || selectedConversationId?.startsWith("main-conversation-") || !coordinatorOverviewLoaded && tasks.some((task) => task.conversationId === "coordinator-overview"))
 			await loadCoordinatorOverview();
 		setConnection(true, "服务已连接");
 		if (!conversationSelectionInitialized) {
