@@ -3278,19 +3278,12 @@ export class DurableTaskService {
 		const live = watch?.value.docs[LiveDoc.definition.kind] as unknown as LiveState | undefined;
 		if (watch) await watch.stop();
 		const answerEntry = record.answer ? entries.find((item) => item.id === record.answer) : undefined;
-		let answerMessage = answerEntry?.model?.find((message) => message.role === "assistant") ?? live?.generation?.message;
-		if (!answerMessage && record.status === "placed") {
-			for (let entryIndex = entries.length - 1; entryIndex >= 0 && !answerMessage; entryIndex--) {
-				const messages = entries[entryIndex]?.model ?? [];
-				for (let messageIndex = messages.length - 1; messageIndex >= 0; messageIndex--) {
-					const message = messages[messageIndex];
-					if (message?.role === "assistant" && textContent(message.content).trim()) {
-						answerMessage = message;
-						break;
-					}
-				}
-			}
-		}
+		const liveAnswer = live?.generation?.message;
+		const answerMessage = answerEntry?.model?.find((message) => message.role === "assistant") ?? (
+			record.status === "placed" && liveAnswer?.content.some((item) => item.type === "toolCall") !== true
+				? liveAnswer
+				: undefined
+		);
 		const answer = answerMessage ? withoutConversationTitleMarker(textContent(answerMessage.content)) : undefined;
 		const sources = uniqueSources(entries.flatMap(sourcesFromEntry));
 		const summary = withoutModelSourcesSection(answer, sources);

@@ -121,7 +121,9 @@ test("worker task responses reach the task API before the model finishes streami
 		return task.state === "running" && task.summary ? task : undefined;
 	}, 5_000);
 	assert.equal(running.state, "running", "the first answer text is visible while the worker is still generating");
+	assert.ok(running.summary);
 	assert.equal(running.summary, "This answer is streaming");
+	assert.doesNotMatch(running.summary, /Private reasoning/u);
 	model.release();
 	const completed = await waitForTask(origin, "streaming-worker-task");
 	assert.equal(completed.summary, "This answer is streaming and finishes.");
@@ -774,7 +776,7 @@ function createStreamingWorkerModelServer(): { readonly server: Server; readonly
 			return;
 		}
 		response.writeHead(200, { "Content-Type": "text/event-stream" });
-		response.write(`data: ${JSON.stringify({ choices: [{ delta: { role: "assistant", content: "This answer is streaming" }, finish_reason: null }] })}\n\n`);
+		response.write(`data: ${JSON.stringify({ choices: [{ delta: { role: "assistant", reasoning_content: "Private reasoning stays hidden.", content: "This answer is streaming" }, finish_reason: null }] })}\n\n`);
 		announceFirstDelta();
 		await gate;
 		response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: " and finishes." }, finish_reason: null }] })}\n\n`);
