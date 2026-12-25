@@ -275,9 +275,6 @@ body:has(.chat-view.has-worker-context) { position: fixed; inset: 0; overflow: h
 .conversation-menu-item { display: flex; align-items: center; gap: 9px; }
 .conversation-menu-item svg, .conversation-menu-item img { width: 15px; height: 15px; flex: 0 0 auto; }
 .conversation-menu-item.is-destructive { color: var(--danger); }
-.branch-conversation-button { margin-top: 10px; padding: 6px 10px; border: 1px solid var(--border, #dedee5); border-radius: 7px; background: transparent; color: var(--muted, #666); font: inherit; font-size: 12px; cursor: pointer; }
-.branch-conversation-button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
-.branch-conversation-button:disabled { cursor: wait; opacity: .55; }
 .proactive-task-menu-item:hover:not(:disabled) { background: #fff4f4; }
 .proactive-task-menu-item:disabled { cursor: wait; opacity: .55; }
 .conversation-rename-dialog { width: min(420px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--border); border-radius: 14px; background: #fff; color: #303136; box-shadow: 0 20px 70px rgb(20 20 30 / 22%); }
@@ -386,6 +383,10 @@ body:has(.chat-view.has-worker-context) { position: fixed; inset: 0; overflow: h
 .message-copy-button { display: grid; width: 16px; height: 16px; flex: 0 0 16px; place-items: center; padding: 0; border: 0; background: transparent; color: #777980; cursor: pointer; }
 .message-copy-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.4; }
 .message-copy-button:hover, .message-copy-button:focus-visible { color: var(--accent); }
+.message-branch-button { display: grid; width: 16px; height: 16px; flex: 0 0 16px; place-items: center; padding: 0; border: 0; background: transparent; color: #777980; cursor: pointer; }
+.message-branch-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.4; }
+.message-branch-button:hover:not(:disabled), .message-branch-button:focus-visible { color: var(--accent); }
+.message-branch-button:disabled { cursor: wait; opacity: .55; }
 .message-text { color: #303136; font-size: 14px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 .assistant-answer { white-space: normal; }
 .assistant-answer { color: #28292d; }

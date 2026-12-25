@@ -1719,10 +1719,12 @@ function renderTaskTurn(container, task) {
 	if (!task.workerId && !task.parentTaskId && (!task.id.startsWith("overview-") || task.id.startsWith("overview-message-")) && (task.state === "succeeded" || task.state === "failed")) {
 		const branch = document.createElement("button");
 		branch.type = "button";
-		branch.className = "branch-conversation-button";
-		branch.textContent = "从此处分支";
+		branch.className = "message-branch-button";
+		branch.setAttribute("aria-label", "从此处分支");
+		branch.title = "从此处分支";
+		branch.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4v4a3 3 0 0 0 3 3h4a3 3 0 0 1 3 3v2"/><path d="m12 13 3 3 3-3M5 4l-2 2m2-2 2 2"/></svg>';
 		branch.addEventListener("click", () => void branchConversation(task, branch));
-		assistantMessage.body.append(branch);
+		assistantMessage.footer.append(branch);
 	}
 	assistantMessage.footer.prepend(messageTimestamp(task.updatedAt));
 	assistantMessage.body.append(assistantMessage.footer);
@@ -1731,7 +1733,8 @@ function renderTaskTurn(container, task) {
 
 async function branchConversation(task, button) {
 	button.disabled = true;
-	button.textContent = "正在创建分支…";
+	button.setAttribute("aria-label", "正在创建分支");
+	button.title = "正在创建分支";
 	try {
 		const result = await readJson(await fetch(`/api/conversations/${encodeURIComponent(task.conversationId)}/branches`, {
 			method: "POST",
@@ -1743,7 +1746,8 @@ async function branchConversation(task, button) {
 		openConversation(result.conversationId);
 	} catch (error) {
 		button.disabled = false;
-		button.textContent = "从此处分支";
+		button.setAttribute("aria-label", "从此处分支");
+		button.title = "从此处分支";
 		formMessage.textContent = error instanceof Error ? error.message : "无法创建会话分支。";
 	}
 }
