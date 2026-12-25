@@ -87,6 +87,46 @@ test("the HTTP task API creates and restores tasks through its worker pool", { t
 	assert.equal(conversationsAfterMainDeletion.some((conversation) => conversation.conversationId === completed.conversationId), false, "deleting the main conversation must remove its worker conversation from history");
 });
 
+test("worker task responses reach the task API before the model finishes streaming", { timeout: 30_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-worker-stream-"));
+	const model = createStreamingWorkerModelServer();
+	await listen(model.server);
+	const modelAddress = model.server.address() as AddressInfo;
+	const service = await startPersonalAgentServer({ env: {
+		AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+		AGENT_MODEL_ID: "worker-stream-test-model",
+		AGENT_MODEL_API_KEY: "worker-stream-test-key",
+		AGENT_STORAGE_PATH: join(directory, "coordinator.sqlite"),
+		AGENT_SESSION_ARCHIVE_DIR: join(directory, "coordinator-sessions"),
+		AGENT_MEMORY_DIR: join(directory, "memory"),
+		AGENT_COORDINATOR_STATE_DIR: join(directory, "coordinator"),
+		AGENT_WORKER_COUNT: "1",
+	} });
+	t.after(async () => {
+		model.release();
+		await service.close();
+		await close(model.server);
+		await rm(directory, { recursive: true, force: true });
+	});
+	const origin = `http://127.0.0.1:${service.port}`;
+	const accepted = await fetch(`${origin}/api/tasks`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ requestId: "streaming-worker-task", request: "Answer in two streamed parts.", conversationId: "coordinator-overview" }),
+	});
+	assert.equal(accepted.status, 202);
+	await model.firstDelta;
+	const running = await waitFor(async () => {
+		const task = await fetch(`${origin}/api/tasks/streaming-worker-task`).then((response) => response.json()) as ResearchTask;
+		return task.state === "running" && task.summary ? task : undefined;
+	}, 5_000);
+	assert.equal(running.state, "running", "the first answer text is visible while the worker is still generating");
+	assert.equal(running.summary, "This answer is streaming");
+	model.release();
+	const completed = await waitForTask(origin, "streaming-worker-task");
+	assert.equal(completed.summary, "This answer is streaming and finishes.");
+});
+
 test("the overview stream omits worker execution while worker context reports the result", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-overview-events-"));
 	const modelFixture = createDelayedWorkerModelServer();
@@ -714,6 +754,34 @@ function createRelatedFollowUpModelServer(): { readonly server: Server; readonly
 		writeTextAnswer(response, "Final answer based on both requests.");
 	});
 	return { server, workerStarted, workerBodies: () => workerBodies, firstWorkerAborted: () => firstWorkerWasAborted, generatedWorkerAnswers: () => workerAnswers, releaseFirstWorker: releaseFirstWorker };
+}
+
+function createStreamingWorkerModelServer(): { readonly server: Server; readonly firstDelta: Promise<void>; release(): void } {
+	let announceFirstDelta: () => void = () => {};
+	const firstDelta = new Promise<void>((resolve) => { announceFirstDelta = resolve; });
+	let release: () => void = () => {};
+	const gate = new Promise<void>((resolve) => { release = resolve; });
+	const server = createServer(async (request, response) => {
+		if (request.method !== "POST" || request.url !== "/chat/completions") return response.writeHead(404).end();
+		let body = "";
+		for await (const chunk of request) body += chunk.toString();
+		if (body.includes("You are the task coordinator.")) {
+			writeTextAnswer(response, JSON.stringify({ kind: "new_task", response: "I will prepare the answer.", workerName: "Streaming answer" }));
+			return;
+		}
+		if (body.includes("Summarize the user's first message as a concise conversation title")) {
+			writeTextAnswer(response, "Streaming worker answer");
+			return;
+		}
+		response.writeHead(200, { "Content-Type": "text/event-stream" });
+		response.write(`data: ${JSON.stringify({ choices: [{ delta: { role: "assistant", content: "This answer is streaming" }, finish_reason: null }] })}\n\n`);
+		announceFirstDelta();
+		await gate;
+		response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: " and finishes." }, finish_reason: null }] })}\n\n`);
+		response.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`);
+		response.end("data: [DONE]\n\n");
+	});
+	return { server, firstDelta, release: () => release() };
 }
 
 function createDecompositionModelServer(): Server {

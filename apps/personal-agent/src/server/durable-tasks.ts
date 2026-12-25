@@ -7,7 +7,9 @@ import {
 	defineDocFamily,
 	defineExtension,
 	Harness,
+	LiveDoc,
 	MemoryStorage,
+	type LiveState,
 	type CommitPublication,
 	type Conversation,
 	type ConversationId,
@@ -2292,7 +2294,7 @@ export class DurableTaskService {
 	async list(): Promise<readonly ResearchTask[]> {
 		const conversations = await this.scanConversations();
 		const groups = await Promise.all(conversations.map((item) => this.listConversation(String(item.id))));
-		const byId = new Map([...groups.flat(), ...this.readArchivedTasks()].map((task) => [task.id, task]));
+		const byId = new Map([...this.readArchivedTasks(), ...groups.flat()].map((task) => [task.id, task]));
 		return [...byId.values()].sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 	}
 
@@ -2318,7 +2320,7 @@ export class DurableTaskService {
 		}));
 		const durableTasks = tasks.filter((task): task is ResearchTask => task !== undefined);
 		const archivedTasks = this.readArchivedTasks().filter((task) => task.conversationId === conversationId);
-		return [...new Map([...durableTasks, ...archivedTasks].map((task) => [task.id, task])).values()];
+		return [...new Map([...archivedTasks, ...durableTasks].map((task) => [task.id, task])).values()];
 	}
 
 	/** Cancels all current work owned by one conversation and waits for its durable tasks to settle. */
@@ -3197,17 +3199,34 @@ export class DurableTaskService {
 		record: SubmissionRecord,
 	): Promise<ResearchTask | undefined> {
 		if (record.type !== "input") return undefined;
-		const entriesPage = record.entry
-			? await conversation.entries(
-					{ minEntryId: record.entry, ...(record.answer ? { maxEntryId: record.answer } : {}), order: "ascending" },
-					PAGE_SIZE,
-					undefined,
-					BACKGROUND_CONTEXT,
-				)
-			: { items: [] };
-		const entries = entriesPage.items;
+		const watch = record.status === "placed" && record.entry
+			? await conversation.watch(BACKGROUND_CONTEXT, { from: record.entry, min: PAGE_SIZE, max: PAGE_SIZE })
+			: undefined;
+		const entries = watch?.value.entries ?? (record.entry
+			? (await conversation.entries(
+				{ minEntryId: record.entry, ...(record.answer ? { maxEntryId: record.answer } : {}), order: "ascending" },
+				PAGE_SIZE,
+				undefined,
+				BACKGROUND_CONTEXT,
+			)).items
+			: []);
+		// The current assistant delta lives in Durable's typed pi.live document until its answer entry is committed.
+		const live = watch?.value.docs[LiveDoc.definition.kind] as unknown as LiveState | undefined;
+		if (watch) await watch.stop();
 		const answerEntry = record.answer ? entries.find((item) => item.id === record.answer) : undefined;
-		const answerMessage = answerEntry?.model?.find((message) => message.role === "assistant");
+		let answerMessage = answerEntry?.model?.find((message) => message.role === "assistant") ?? live?.generation?.message;
+		if (!answerMessage && record.status === "placed") {
+			for (let entryIndex = entries.length - 1; entryIndex >= 0 && !answerMessage; entryIndex--) {
+				const messages = entries[entryIndex]?.model ?? [];
+				for (let messageIndex = messages.length - 1; messageIndex >= 0; messageIndex--) {
+					const message = messages[messageIndex];
+					if (message?.role === "assistant" && textContent(message.content).trim()) {
+						answerMessage = message;
+						break;
+					}
+				}
+			}
+		}
 		const answer = answerMessage ? withoutConversationTitleMarker(textContent(answerMessage.content)) : undefined;
 		const sources = uniqueSources(entries.flatMap(sourcesFromEntry));
 		const summary = withoutModelSourcesSection(answer, sources);
@@ -3253,15 +3272,17 @@ export class DurableTaskService {
 			state,
 			updatedAt,
 		});
-		archive.append({
-			type: "submission.result",
-			eventId: submissionResultEventId(requestId, updatedAt, archivedSummary, sources, archivedFailure),
-			requestId,
-			...(archivedSummary ? { summary: archivedSummary } : {}),
-			sources,
-			...(archivedFailure ? { failure: archivedFailure } : {}),
-			updatedAt,
-		});
+		if (state === "succeeded" || state === "failed") {
+			archive.append({
+				type: "submission.result",
+				eventId: submissionResultEventId(requestId, updatedAt, archivedSummary, sources, archivedFailure),
+				requestId,
+				...(archivedSummary ? { summary: archivedSummary } : {}),
+				sources,
+				...(archivedFailure ? { failure: archivedFailure } : {}),
+				updatedAt,
+			});
+		}
 		this.sessionIndex.upsert(archive.snapshot());
 		return {
 			id: requestId,
@@ -3272,7 +3293,7 @@ export class DurableTaskService {
 			state,
 			createdAt,
 			updatedAt,
-			...(state === "succeeded" && summary ? { summary } : {}),
+			...(summary ? { summary } : {}),
 			sources,
 			steps: archive.executionSteps(requestId),
 			...(state === "failed" && failure ? { failure: this.modelRuntime.sanitizeError(failure) } : {}),

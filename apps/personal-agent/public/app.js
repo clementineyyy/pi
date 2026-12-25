@@ -1671,7 +1671,8 @@ function renderTaskTurn(container, task) {
 	if (task.responseDiscarded === true) return;
 	const assistantMessage = createMessage("assistant", "");
 	if (task.state === "queued" || task.state === "running") {
-		if (task.id.startsWith("overview-message-") && task.summary) {
+		if (task.summary) {
+			renderProgressSteps(assistantMessage.body, task);
 			const answer = document.createElement("div");
 			answer.className = "message-text assistant-answer is-streaming";
 			answer.setAttribute("aria-live", "polite");

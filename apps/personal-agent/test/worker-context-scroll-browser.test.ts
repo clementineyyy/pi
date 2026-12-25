@@ -144,6 +144,32 @@ test("worker context has no assistant reply for a request cancelled by a related
 	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#conversation-content .message-assistant').length"), 1);
 });
 
+test("worker context renders partial assistant text while its task is still running", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
+	const conversationId = "streaming-worker-conversation";
+	const tasks = [{ id: "streaming-worker-task", conversationId, mode: "chat", request: "Write a streamed answer.", state: "running", createdAt: "2026-12-23T13:21:00.000Z", updatedAt: "2026-12-23T13:21:02.000Z", summary: "The worker is still writing this answer.", sources: [], steps: [] }];
+	const server = createServer(async (request, response) => {
+		const url = new URL(request.url ?? "/", "http://localhost");
+		if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) return sendAsset(response, "index.html", "text/html; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/app.js") return sendAsset(response, "app.js", "text/javascript; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/markdown-it.min.js") return sendAsset(response, "markdown-it.min.js", "text/javascript; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
+		if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, tasks);
+		if (request.method === "GET" && url.pathname === "/api/conversations") return writeJson(response, [{ conversationId, sessionId: conversationId, title: "Streaming worker", preview: "Write a streamed answer.", cwd: "", recency: tasks[0]!.updatedAt, tasks: [] }]);
+		if (request.method === "GET" && url.pathname === `/api/conversations/${conversationId}/events`) return writeEvent(response, tasks);
+		if (request.method === "GET" && url.pathname === "/api/proactive-tasks") return writeJson(response, []);
+		if (request.method === "GET" && (url.pathname === "/api/approvals" || url.pathname === "/api/clarifications")) return writeJson(response, []);
+		response.writeHead(404).end();
+	});
+	await listen(server);
+	let browser: ChromiumPage | undefined;
+	t.after(async () => { await browser?.close(); await close(server); });
+	const address = server.address() as AddressInfo;
+	browser = await startChromium(chromium!);
+	await browser.navigate(`http://127.0.0.1:${address.port}/?conversation=${conversationId}`);
+	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('The worker is still writing this answer.') === true");
+	assert.equal(await browser.evaluate<string>("document.querySelector('#conversation-content .assistant-answer.is-streaming')?.textContent?.trim()"), "The worker is still writing this answer.");
+});
+
 function writeEvent(response: import("node:http").ServerResponse, value: unknown): void {
 	response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
 	response.write(`event: snapshot\ndata: ${JSON.stringify(value)}\n\n`);
