@@ -47,6 +47,15 @@ test("desktop wheel scrolling stays in the hovered conversation panel", { skip: 
 	await browser.click(".open-coordinated-task");
 	await browser.waitFor("document.querySelector('#worker-context-content')?.scrollHeight > document.querySelector('#worker-context-content')?.clientHeight");
 	assert.ok(await browser.evaluate<number>("Math.abs(document.querySelector('#worker-context-content').getBoundingClientRect().bottom - innerHeight)" ) <= 1, "the worker scrollbar track must continue to the bottom of the page behind its composer");
+	const workerLayout = await browser.evaluate<{ readonly panelWidth: number; readonly headingWidth: number; readonly composerLeft: number; readonly composerRight: number; readonly panelLeft: number; readonly panelRight: number }>("(() => { const panel = document.querySelector('#worker-context-panel').getBoundingClientRect(); const heading = document.querySelector('.worker-context-heading').getBoundingClientRect(); const composer = document.querySelector('.worker-context-composer-dock .composer').getBoundingClientRect(); return { panelWidth: panel.width, headingWidth: heading.width, composerLeft: composer.left, composerRight: composer.right, panelLeft: panel.left, panelRight: panel.right }; })()");
+	assert.ok(workerLayout.panelWidth >= 330, "the desktop worker panel must keep its minimum width");
+	assert.ok(workerLayout.headingWidth >= 100, "the worker title must retain horizontal room beside its actions");
+	assert.ok(workerLayout.composerLeft >= workerLayout.panelLeft && workerLayout.composerRight <= workerLayout.panelRight, "the worker composer must stay inside the panel");
+	await browser.setViewport(817, 1040);
+	await browser.waitFor("document.querySelector('#worker-context-panel').getBoundingClientRect().width >= 330");
+	assert.ok(await browser.evaluate<number>("document.querySelector('.worker-context-heading').getBoundingClientRect().width") >= 100, "the worker title must remain readable at a narrow desktop width");
+	assert.equal(await browser.evaluate<boolean>("(() => { const panel = document.querySelector('#worker-context-panel').getBoundingClientRect(); const composer = document.querySelector('.worker-context-composer-dock .composer').getBoundingClientRect(); return composer.left >= panel.left && composer.right <= panel.right; })()"), true, "the worker composer must remain inside the panel at a narrow desktop width");
+	await browser.setViewport(1896, 1040);
 	await browser.waitFor("document.querySelector('#conversation-scroll')?.scrollHeight > document.querySelector('#conversation-scroll')?.clientHeight");
 	await browser.click("#close-worker-context");
 	await browser.waitFor("document.querySelector('#worker-context-panel').hidden === true");
