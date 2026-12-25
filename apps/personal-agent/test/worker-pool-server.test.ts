@@ -124,9 +124,28 @@ test("worker task responses reach the task API before the model finishes streami
 	assert.ok(running.summary);
 	assert.equal(running.summary, "This answer is streaming");
 	assert.doesNotMatch(running.summary, /Private reasoning/u);
+	const workerEventsResponse = await fetch(`${origin}/api/conversations/${encodeURIComponent(running.conversationId)}/events`);
+	assert.equal(workerEventsResponse.status, 200);
+	assert.ok(workerEventsResponse.body);
+	const workerEvents = createEventReader(workerEventsResponse.body);
+	assert.match(await readEventBlock(workerEvents), /^event: snapshot$/mu);
 	model.release();
-	const completed = await waitForTask(origin, "streaming-worker-task");
-	assert.equal(completed.summary, "This answer is streaming and finishes.");
+	const eventUpdates: { readonly summary: string; readonly at: number }[] = [];
+	while (eventUpdates.at(-1)?.summary !== "This answer is streaming and the answer appears one piece at a time.") {
+		const block = await readEventBlock(workerEvents);
+		if (!/^event: task$/mu.test(block)) continue;
+		const line = block.split("\n").find((item) => item.startsWith("data: "));
+		assert.ok(line);
+		const task = JSON.parse(line.slice("data: ".length)) as ResearchTask;
+		if (task.summary && eventUpdates.at(-1)?.summary !== task.summary) eventUpdates.push({ summary: task.summary, at: performance.now() });
+	}
+	await workerEvents.reader.cancel();
+	assert.ok(eventUpdates.length >= 3, `worker context should paint intermediate answer updates, received ${eventUpdates.length}`);
+	const largestGap = Math.max(...eventUpdates.slice(1).map((update, index) => update.at - eventUpdates[index]!.at));
+	assert.ok(largestGap < 300, `worker context should not pause over 300 ms between streamed updates, observed ${Math.round(largestGap)} ms`);
+	const completed = await fetch(`${origin}/api/tasks/streaming-worker-task`).then((response) => response.json()) as ResearchTask;
+	assert.equal(completed.state, "succeeded");
+	assert.equal(completed.summary, "This answer is streaming and the answer appears one piece at a time.");
 });
 
 test("the overview stream omits worker execution while worker context reports the result", { timeout: 30_000 }, async (t) => {
@@ -779,7 +798,10 @@ function createStreamingWorkerModelServer(): { readonly server: Server; readonly
 		response.write(`data: ${JSON.stringify({ choices: [{ delta: { role: "assistant", reasoning_content: "Private reasoning stays hidden.", content: "This answer is streaming" }, finish_reason: null }] })}\n\n`);
 		announceFirstDelta();
 		await gate;
-		response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: " and finishes." }, finish_reason: null }] })}\n\n`);
+		for (const content of [" and", " the", " answer", " appears", " one", " piece", " at", " a", " time."]) {
+			await new Promise((resolveDelay) => setTimeout(resolveDelay, 75));
+			response.write(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: null }] })}\n\n`);
+		}
 		response.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`);
 		response.end("data: [DONE]\n\n");
 	});

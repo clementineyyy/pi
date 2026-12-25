@@ -26,6 +26,7 @@ const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_PACKAGE_IMPORT_REQUEST_BYTES = 23 * 1024 * 1024;
 const CREDENTIAL_PROXY_PLACEHOLDER = "credential-proxy-placeholder";
 const ACCOUNT_DELETE_CONFIRMATION = "注销账户";
+const STREAM_POLL_INTERVAL_MS = 50;
 
 type AccountResetGate = { inProgress: boolean };
 
@@ -1396,6 +1397,7 @@ async function streamTask(
 	let active = true;
 	let lastSent: string | undefined;
 	let poll: NodeJS.Timeout | undefined;
+	let pollInFlight = false;
 	const cleanup = (): void => {
 		if (!active) return;
 		active = false;
@@ -1414,12 +1416,14 @@ async function streamTask(
 	send(initial);
 	if (isTerminal(initial)) return cleanup();
 	poll = setInterval(() => {
+		if (pollInFlight) return;
+		pollInFlight = true;
 		void (workerPool?.get(initial.id) ?? tasks.get(initial.id)).then((current) => {
 			if (!active || !current) return;
 			send(current);
 			if (isTerminal(current)) cleanup();
-		});
-	}, 750);
+		}).finally(() => { pollInFlight = false; });
+	}, STREAM_POLL_INTERVAL_MS);
 }
 
 async function streamWorkerConversation(
@@ -1433,6 +1437,7 @@ async function streamWorkerConversation(
 	let poll: NodeJS.Timeout | undefined;
 	let heartbeat: NodeJS.Timeout | undefined;
 	const seen = new Map<string, string>();
+	let pollInFlight = false;
 	const cleanup = (): void => {
 		if (!active) return;
 		active = false;
@@ -1449,6 +1454,8 @@ async function streamWorkerConversation(
 	for (const task of snapshot) seen.set(task.id, JSON.stringify(task));
 	send("snapshot", snapshot);
 	poll = setInterval(() => {
+		if (pollInFlight) return;
+		pollInFlight = true;
 		void workerPool.listConversation(conversationId).then((current) => {
 			if (!active) return;
 			for (const task of current) {
@@ -1457,8 +1464,8 @@ async function streamWorkerConversation(
 				seen.set(task.id, serialized);
 				send("task", task);
 			}
-		});
-	}, 750);
+		}).finally(() => { pollInFlight = false; });
+	}, STREAM_POLL_INTERVAL_MS);
 	heartbeat = setInterval(() => { if (active) response.write(": keep-alive\n\n"); }, 15_000);
 }
 
@@ -1472,6 +1479,7 @@ async function streamCoordinatorConversation(
 	let poll: NodeJS.Timeout | undefined;
 	let heartbeat: NodeJS.Timeout | undefined;
 	const seen = new Map<string, string>();
+	let pollInFlight = false;
 	const cleanup = (): void => {
 		if (!active) return;
 		active = false;
@@ -1489,6 +1497,8 @@ async function streamCoordinatorConversation(
 	for (const task of snapshot) seen.set(task.id, JSON.stringify(task));
 	send("snapshot", snapshot);
 	poll = setInterval(() => {
+		if (pollInFlight) return;
+		pollInFlight = true;
 		void coordinator.listConversation(conversationId).then((current) => {
 			if (!active) return;
 			for (const task of current) {
@@ -1497,8 +1507,8 @@ async function streamCoordinatorConversation(
 				seen.set(task.id, serialized);
 				send("task", task);
 			}
-		});
-	}, 750);
+		}).finally(() => { pollInFlight = false; });
+	}, STREAM_POLL_INTERVAL_MS);
 	heartbeat = setInterval(() => { if (active) response.write(": keep-alive\n\n"); }, 15_000);
 }
 
@@ -1518,6 +1528,7 @@ async function streamConversation(
 	let poll: NodeJS.Timeout | undefined;
 	let heartbeat: NodeJS.Timeout | undefined;
 	const seen = new Map<string, string>();
+	let pollInFlight = false;
 	const cleanup = (): void => {
 		if (!active) return;
 		active = false;
@@ -1537,6 +1548,8 @@ async function streamConversation(
 	for (const task of snapshot) seen.set(task.id, JSON.stringify(task));
 	send("snapshot", snapshot);
 	poll = setInterval(() => {
+		if (pollInFlight) return;
+		pollInFlight = true;
 		void tasks.listConversation(conversationId).then((current) => {
 			if (!active) return;
 			for (const task of current) {
@@ -1545,8 +1558,8 @@ async function streamConversation(
 				seen.set(task.id, serialized);
 				send("task", task);
 			}
-		});
-	}, 1_000);
+		}).finally(() => { pollInFlight = false; });
+	}, STREAM_POLL_INTERVAL_MS);
 	heartbeat = setInterval(() => {
 		if (active) response.write(": keep-alive\n\n");
 	}, 15_000);

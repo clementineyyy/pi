@@ -478,7 +478,10 @@ export async function openDurableTaskService(
 				models: modelRuntime.models,
 				registry,
 				env: () => projectFileEnvironment,
-				settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 2_000 } },
+			settings: {
+				retry: { enabled: true, maxRetries: 3, baseDelayMs: 2_000 },
+				progress: { partialIntervalMs: 50 },
+			},
 			},
 			BACKGROUND_CONTEXT,
 		);
