@@ -1670,13 +1670,21 @@ function renderTaskTurn(container, task) {
 	}
 	const assistantMessage = createMessage("assistant", "");
 	if (task.state === "queued" || task.state === "running") {
-		renderProgressSteps(assistantMessage.body, task);
-		const cancel = document.createElement("button");
-		cancel.type = "button";
-		cancel.className = "cancel-task-button";
-		cancel.textContent = "停止任务";
-		cancel.addEventListener("click", () => void cancelConversation(task.conversationId, cancel));
-		assistantMessage.body.append(cancel);
+		if (task.id.startsWith("overview-message-") && task.summary) {
+			const answer = document.createElement("div");
+			answer.className = "message-text assistant-answer is-streaming";
+			answer.setAttribute("aria-live", "polite");
+			answer.append(renderMarkdown(task.summary));
+			assistantMessage.body.append(answer);
+		} else renderProgressSteps(assistantMessage.body, task);
+		if (!task.id.startsWith("overview-message-")) {
+			const cancel = document.createElement("button");
+			cancel.type = "button";
+			cancel.className = "cancel-task-button";
+			cancel.textContent = "停止任务";
+			cancel.addEventListener("click", () => void cancelConversation(task.conversationId, cancel));
+			assistantMessage.body.append(cancel);
+		}
 	} else if (task.state === "failed") {
 		renderProgressSteps(assistantMessage.body, task);
 		const error = document.createElement("div");
@@ -2532,34 +2540,88 @@ function schedulePendingSubmissionRetry() {
 	pendingRetryDelay = Math.min(pendingRetryDelay * 2, 30_000);
 }
 
+async function readSubmittedTask(response, onResponseUpdate) {
+	if (!response.headers.get("content-type")?.includes("text/event-stream")) return response.json();
+	const reader = response.body?.getReader();
+	if (!reader) throw new Error("服务未返回对话流。");
+	const decoder = new TextDecoder();
+	let buffer = "";
+	while (true) {
+		const { done, value } = await reader.read();
+		buffer += decoder.decode(value, { stream: !done });
+		let boundary = buffer.indexOf("\n\n");
+		while (boundary >= 0) {
+			const block = buffer.slice(0, boundary);
+			buffer = buffer.slice(boundary + 2);
+			const event = block.split("\n").find((line) => line.startsWith("event: "))?.slice(7);
+			const data = block.split("\n").filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("\n");
+			if (event === "delta") {
+				const payload = JSON.parse(data);
+				if (isPlainObject(payload) && typeof payload.text === "string") onResponseUpdate(payload.text);
+			} else if (event === "result") return JSON.parse(data);
+			else if (event === "error") {
+				const payload = JSON.parse(data);
+				throw new Error(isPlainObject(payload) && typeof payload.error === "string" ? payload.error : "主对话暂时无法回复。");
+			}
+			boundary = buffer.indexOf("\n\n");
+		}
+		if (done) break;
+	}
+	throw new Error("主对话流提前结束。");
+}
+
 async function sendPendingSubmission() {
 	if (pendingSubmission === undefined || pendingSubmissionSending) return;
 	pendingSubmissionSending = true;
+	const submission = pendingSubmission;
+	const submissionShouldFollowNavigation = pendingSubmissionShouldFollowNavigation;
+	const submissionUsesWorkerComposer = !submissionShouldFollowNavigation;
+	const coordinatorConversation = submissionShouldFollowNavigation && (submission.conversationId === "coordinator-overview" || submission.conversationId?.startsWith("main-conversation-"));
+	const optimisticTaskId = coordinatorConversation ? `overview-message-${submission.requestId}` : `pending-${submission.requestId}`;
+	const existingOptimisticTask = tasks.find((task) => task.id === optimisticTaskId);
+	if (!existingOptimisticTask) updateTask({
+		id: optimisticTaskId,
+		conversationId: submission.conversationId ?? selectedConversationId ?? "coordinator-overview",
+		mode: submission.mode,
+		request: submission.request,
+		state: "running",
+		createdAt: new Date().toISOString(),
+		updatedAt: new Date().toISOString(),
+		summary: "",
+		sources: [],
+	});
+	if (submissionUsesWorkerComposer && workerRequestInput.value.trim() === submission.request) workerRequestInput.value = "";
+	if (submissionShouldFollowNavigation && requestInput.value.trim() === submission.request) requestInput.value = "";
+	formMessage.textContent = "已发送给 Cooky。";
+	if (submissionUsesWorkerComposer) workerFormMessage.textContent = formMessage.textContent;
 	submitButton.classList.add("is-loading");
 	workerSubmitButton.classList.add("is-loading");
 	submitButton.setAttribute("aria-label", "正在发送");
 	workerSubmitButton.setAttribute("aria-label", "正在发送");
 	updateCharacterCount();
 	try {
-		const submission = pendingSubmission;
 		const submissionNavigationVersion = pendingSubmissionNavigationVersion;
-		const submissionShouldFollowNavigation = pendingSubmissionShouldFollowNavigation;
-		const submissionUsesWorkerComposer = !submissionShouldFollowNavigation;
 		const response = await fetch("/api/tasks", {
 			method: "POST",
-			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			headers: { "Content-Type": "application/json", Accept: coordinatorConversation ? "text/event-stream" : "application/json" },
 			body: JSON.stringify(submission),
 			signal: AbortSignal.timeout(20_000),
 		});
 		if (response.status >= 400 && response.status < 500) {
 			const body = await response.json().catch(() => ({}));
 			clearPendingSubmission();
+			tasks = tasks.filter((task) => task.id !== optimisticTaskId);
+			renderHistory();
+			if (submission.conversationId === selectedConversationId) renderConversation();
 			formMessage.textContent = typeof body.error === "string" ? body.error : `请求失败 (${response.status})`;
 			if (submissionUsesWorkerComposer) workerFormMessage.textContent = formMessage.textContent;
 			return;
 		}
 		if (!response.ok) throw new Error(`服务暂不可用 (${response.status})`);
-		const task = await response.json();
+		const task = await readSubmittedTask(response, (text) => {
+			const current = tasks.find((item) => item.id === optimisticTaskId);
+			if (current) updateTask({ ...current, summary: text, state: "running", updatedAt: new Date().toISOString() });
+		});
 		if (!isResearchTask(task)) throw new Error("服务未返回有效任务，正在使用相同请求编号重试。");
 		const shouldFollowSubmission = submissionShouldFollowNavigation && submissionNavigationVersion === conversationNavigationVersion;
 		clearPendingSubmission();
@@ -2573,10 +2635,9 @@ async function sendPendingSubmission() {
 				openConversation(task.conversationId);
 			} else updateUrlState("push");
 		}
-		if (workerRequestInput.value.trim() === submission.request) workerRequestInput.value = "";
+		tasks = tasks.filter((item) => item.id !== optimisticTaskId || item.id === task.id);
 		updateWorkerComposerState();
 		updateTask(task);
-		if (shouldFollowSubmission && requestInput.value.trim() === submission.request) requestInput.value = "";
 		if (shouldFollowSubmission && !continuingFromProactiveHistory) connectConversationStream(task.conversationId);
 		formMessage.textContent = "已发送给 Cooky。";
 		if (submissionUsesWorkerComposer) workerFormMessage.textContent = formMessage.textContent;

@@ -128,6 +128,48 @@ test("the overview stream omits worker execution while worker context reports th
 	assert.equal(workerSnapshot.find((task) => task.id === completed.id)?.summary, completed.summary);
 });
 
+test("coordinator task submissions stream response text before the final task result", { timeout: 30_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-coordinator-stream-"));
+	const model = createStreamingCoordinatorModelServer();
+	await listen(model);
+	const modelAddress = model.address() as AddressInfo;
+	const service = await startPersonalAgentServer({
+		env: {
+			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+			AGENT_MODEL_ID: "coordinator-stream-test-model",
+			AGENT_MODEL_API_KEY: "coordinator-stream-test-key",
+			AGENT_STORAGE_PATH: join(directory, "coordinator.sqlite"),
+			AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
+			AGENT_MEMORY_DIR: join(directory, "memory"),
+			AGENT_COORDINATOR_STATE_DIR: join(directory, "workers"),
+			AGENT_WORKER_COUNT: "1",
+		},
+	});
+	t.after(async () => { await service.close(); await close(model); await rm(directory, { recursive: true, force: true }); });
+	const response = await fetch(`http://127.0.0.1:${service.port}/api/tasks`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+		body: JSON.stringify({ requestId: "streaming-coordinator-reply", request: "Say hello." }),
+	});
+	assert.equal(response.status, 202);
+	assert.equal(response.headers.get("content-type")?.includes("text/event-stream"), true);
+	assert.ok(response.body);
+	const stream = createEventReader(response.body);
+	const firstBlock = await readEventBlock(stream);
+	assert.match(firstBlock, /^event: delta$/mu);
+	const first = JSON.parse(readEventData(firstBlock)) as { readonly text: string };
+	assert.match(first.text, /The answer/u);
+	const secondBlock = await readEventBlock(stream);
+	assert.match(secondBlock, /^event: delta$/mu);
+	const second = JSON.parse(readEventData(secondBlock)) as { readonly text: string };
+	assert.match(second.text, /arrives in pieces/u);
+	const resultBlock = await readEventBlock(stream);
+	assert.match(resultBlock, /^event: result$/mu);
+	const result = JSON.parse(readEventData(resultBlock)) as ResearchTask;
+	assert.equal(result.state, "succeeded");
+	assert.equal(result.summary, "The answer arrives in pieces.");
+});
+
 test("deleting a main conversation deletes its worker and subagent conversations", { timeout: 45_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-main-worker-deletion-"));
 	const model = createWorkerDelegationModelServer();
@@ -559,6 +601,20 @@ function createCoordinatorModelServer(requestBodies: string[] = []): Server {
 	});
 }
 
+function createStreamingCoordinatorModelServer(): Server {
+	return createServer(async (request, response) => {
+		if (request.method !== "POST" || request.url !== "/chat/completions") return response.writeHead(404).end();
+		for await (const _chunk of request) { /* Consume the coordinator model request body. */ }
+		response.writeHead(200, { "Content-Type": "text/event-stream" });
+		response.write(`data: ${JSON.stringify({ choices: [{ delta: { role: "assistant", content: '{"response":"The answer' }, finish_reason: null }] })}\n\n`);
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: " arrives in pieces.", }, finish_reason: null }] })}\n\n`);
+		response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '","kind":"conversation"}' }, finish_reason: null }] })}\n\n`);
+		response.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`);
+		response.end("data: [DONE]\n\n");
+	});
+}
+
 function createDelayedWorkerModelServer(): { readonly server: Server; readonly workerStarted: Promise<void>; releaseWorker(): void } {
 	let requestCount = 0;
 	let announceWorkerStarted: () => void = () => {};
@@ -723,6 +779,12 @@ async function readEventSnapshot(url: string): Promise<readonly ResearchTask[]> 
 	const data = block.split("\n").find((line) => line.startsWith("data: "));
 	assert.ok(data);
 	return JSON.parse(data.slice("data: ".length)) as ResearchTask[];
+}
+
+function readEventData(block: string): string {
+	const data = block.split("\n").find((line) => line.startsWith("data: "));
+	assert.ok(data);
+	return data.slice("data: ".length);
 }
 
 function createEventReader(body: ReadableStream<Uint8Array>): { readonly reader: ReadableStreamDefaultReader<Uint8Array>; readonly decoder: TextDecoder; buffer: string } {

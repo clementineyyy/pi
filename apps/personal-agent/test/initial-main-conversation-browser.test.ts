@@ -9,9 +9,15 @@ import { findChromium, startChromium, type ChromiumPage } from "./chromium.ts";
 
 const chromium = findChromium();
 
-test("refreshing a main conversation does not show the new-chat welcome state", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
+test("main conversations preserve refresh state and stream replies after immediate submission", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
 	let taskRequestStarted = false;
 	let createdConversationCount = 0;
+	let signalFirstDelta: (() => void) | undefined;
+	let releaseSecondDelta: (() => void) | undefined;
+	let releaseTaskResult: (() => void) | undefined;
+	const firstDeltaSent = new Promise<void>((resolve) => { signalFirstDelta = resolve; });
+	const secondDeltaGate = new Promise<void>((resolve) => { releaseSecondDelta = resolve; });
+	const taskResultGate = new Promise<void>((resolve) => { releaseTaskResult = resolve; });
 	const server = createServer(async (request, response) => {
 		const url = new URL(request.url ?? "/", "http://localhost");
 		if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) return sendAsset(response, "index.html", "text/html; charset=utf-8");
@@ -33,8 +39,16 @@ test("refreshing a main conversation does not show the new-chat welcome state", 
 		if (request.method === "POST" && url.pathname === "/api/tasks") {
 			const chunks: Buffer[] = [];
 			for await (const chunk of request) chunks.push(Buffer.from(chunk));
-			const submission = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { readonly conversationId: string; readonly request: string };
-			return writeJson(response, { id: "first-main-message", conversationId: submission.conversationId, mode: "chat", request: submission.request, state: "succeeded", createdAt: "2026-12-23T13:21:00.000Z", updatedAt: "2026-12-23T13:21:00.000Z", summary: "First reply" });
+			const submission = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { readonly conversationId: string; readonly requestId: string; readonly request: string };
+			taskRequestStarted = true;
+			response.writeHead(202, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", Connection: "keep-alive" });
+			response.write(`event: delta\ndata: ${JSON.stringify({ text: "Cooky " })}\n\n`);
+			signalFirstDelta?.();
+			await secondDeltaGate;
+			response.write(`event: delta\ndata: ${JSON.stringify({ text: "Cooky is streaming" })}\n\n`);
+			await taskResultGate;
+			response.end(`event: result\ndata: ${JSON.stringify({ id: `overview-message-${submission.requestId}`, conversationId: submission.conversationId, mode: "chat", request: submission.request, state: "succeeded", createdAt: "2026-12-23T13:21:00.000Z", updatedAt: "2026-12-23T13:21:00.000Z", summary: "Cooky is streaming" })}\n\n`);
+			return;
 		}
 		if (request.method === "GET" && url.pathname.endsWith("/events")) {
 			response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
@@ -66,7 +80,19 @@ test("refreshing a main conversation does not show the new-chat welcome state", 
 	assert.equal(createdConversationCount, 0, "starting a blank chat must not persist a main conversation");
 	assert.equal(await browser.evaluate<boolean>("[...document.querySelectorAll('#task-list .history-item')].some((item) => item.textContent.includes('main-conversation-fresh'))"), false);
 	await browser.evaluate("const input = document.querySelector('#task-request'); input.value = 'First message'; input.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#task-form').requestSubmit()");
-	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('First message') === true");
+	await new Promise<void>((resolve) => {
+		const timer = setInterval(() => {
+			if (taskRequestStarted) { clearInterval(timer); resolve(); }
+		}, 5);
+	});
+	await firstDeltaSent;
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('#conversation-content')?.textContent.includes('First message') === true"), true, "the user's message must appear before the coordinator response finishes");
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('#conversation-content')?.textContent.includes('Cooky') === true"), true, "the first streamed response chunk should be visible");
+	releaseSecondDelta?.();
+	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('Cooky is streaming') === true");
+	releaseTaskResult?.();
+	await browser.waitFor("document.querySelector('#conversation-content .message-assistant .assistant-answer:not(.is-streaming)') !== null");
 	assert.equal(createdConversationCount, 1, "the first sent message should create and persist its main conversation");
 });
 

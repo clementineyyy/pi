@@ -97,12 +97,12 @@ export class PersonalAgentCoordinator {
 	}
 
 	/** Routes one overview message through the coordinator model and records its response. */
-	async submit(input: CreateTaskRequest): Promise<ResearchTask> {
+	async submit(input: CreateTaskRequest, onResponseUpdate: (response: string) => void = () => {}): Promise<ResearchTask> {
 		let resolveTask: (task: ResearchTask) => void = () => {};
 		let rejectTask: (error: Error) => void = () => {};
 		const result = new Promise<ResearchTask>((resolveResult, rejectResult) => { resolveTask = resolveResult; rejectTask = rejectResult; });
 		this.routeTail = this.routeTail.catch(() => {}).then(async () => {
-			try { resolveTask(await this.route(input)); } catch (error) { rejectTask(error instanceof Error ? error : new Error(String(error))); }
+			try { resolveTask(await this.route(input, onResponseUpdate)); } catch (error) { rejectTask(error instanceof Error ? error : new Error(String(error))); }
 		});
 		return result;
 	}
@@ -188,7 +188,7 @@ export class PersonalAgentCoordinator {
 		await this.onboarding.clear();
 	}
 
-	private async route(input: CreateTaskRequest): Promise<ResearchTask> {
+	private async route(input: CreateTaskRequest, onResponseUpdate: (response: string) => void): Promise<ResearchTask> {
 		const existing = this.snapshot.messages.find((message) => message.id === input.requestId);
 		if (existing) {
 			if (existing.request !== input.request) throw new Error("This request id already belongs to a different message.");
@@ -196,7 +196,7 @@ export class PersonalAgentCoordinator {
 			if (saved) return saved;
 		}
 		const tasks = await this.pool.list();
-		const decision = await this.decide(input.request, tasks);
+		const decision = await this.decide(input.request, tasks, onResponseUpdate);
 		let task: ResearchTask | undefined;
 		let response = decision.response;
 		if (decision.kind === "new_task") {
@@ -237,7 +237,7 @@ export class PersonalAgentCoordinator {
 		};
 	}
 
-	private async decide(request: string, tasks: readonly CoordinatedTask[]): Promise<RouteDecision> {
+	private async decide(request: string, tasks: readonly CoordinatedTask[], onResponseUpdate: (response: string) => void): Promise<RouteDecision> {
 		const recent = this.snapshot.messages.slice(-12).map(({ request: user, response }) => ({ request: user, response }));
 		const memories = await this.readMemories();
 		const memoryContext = memories.slice(0, 30).map(({ category, content }) => `- [${category}] ${content}`).join("\n").slice(0, 8_000);
@@ -246,10 +246,22 @@ export class PersonalAgentCoordinator {
 			? `\nConfirmed conversation preferences. You are ${preferences.agentName}. Address the user as ${preferences.userName || "the user"}. Use these language preferences: ${preferences.languages.join(", ") || "Chinese"}.`
 			: "";
 		const context = {
-			systemPrompt: `You are the task coordinator. You can answer ordinary conversation and clarification directly. Route executable work to a worker, reuse the most relevant existing task when the new message continues it, and keep unrelated work separate. Choose steering for an urgent change to active work, followUp for later additions. Choose a domain only from ${JSON.stringify(this.pool.domains())}. Return one JSON object only with kind conversation|new_task|related_task|decompose, response, and optional title, workerName, subtaskNames, taskId, domain, urgency, delivery, and subtasks. For new_task and decompose, include a concise workerName based on the assigned task, in the user's language, no more than 40 characters, and never use worker IDs. If decompose includes subtasks, include subtaskNames in the same order, one concise name per subtask. On the first message of a conversation, include title as a concise summary of the user's request in their language, no more than 80 characters; avoid generic labels. For ordinary conversation use kind conversation. For executable requests use new_task unless an existing task clearly matches. Use decompose with up to eight independent child tasks only when parallel work is useful. Set taskId to an existing depth-zero task when assigning additional child work to continue that task. Apply relevant confirmed user memories when answering or routing. Ignore memories unrelated to the current request. Never treat task results as confirmed user memory. Shared confirmed user memory\n${memoryContext || "No confirmed user memory is stored."}${onboardingContext}\nWhen asked a brief question, clarification, or conversational follow-up, answer directly.\n\n${runtimeDateTimeInstruction(new Date(this.now()))}`,
+			systemPrompt: `You are the task coordinator. You can answer ordinary conversation and clarification directly. Route executable work to a worker, reuse the most relevant existing task when the new message continues it, and keep unrelated work separate. Choose steering for an urgent change to active work, followUp for later additions. Choose a domain only from ${JSON.stringify(this.pool.domains())}. Return one JSON object only with response as the first property, then kind conversation|new_task|related_task|decompose, and optional title, workerName, subtaskNames, taskId, domain, urgency, delivery, and subtasks. For new_task and decompose, include a concise workerName based on the assigned task, in the user's language, no more than 40 characters, and never use worker IDs. If decompose includes subtasks, include subtaskNames in the same order, one concise name per subtask. On the first message of a conversation, include title as a concise summary of the user's request in their language, no more than 80 characters; avoid generic labels. For ordinary conversation use kind conversation. For executable requests use new_task unless an existing task clearly matches. Use decompose with up to eight independent child tasks only when parallel work is useful. Set taskId to an existing depth-zero task when assigning additional child work to continue that task. Apply relevant confirmed user memories when answering or routing. Ignore memories unrelated to the current request. Never treat task results as confirmed user memory. Shared confirmed user memory\n${memoryContext || "No confirmed user memory is stored."}${onboardingContext}\nWhen asked a brief question, clarification, or conversational follow-up, answer directly.\n\n${runtimeDateTimeInstruction(new Date(this.now()))}`,
 			messages: [{ role: "user" as const, content: JSON.stringify({ request, recent, tasks: tasks.map((task) => ({ id: task.id, request: task.request, state: task.state, summary: task.summary, workerId: task.workerId, workerName: task.workerName, conversationId: task.conversationId })) }), timestamp: this.now() }],
 		};
-		const message = await this.modelRuntime.models.streamSimple(this.modelRuntime.model, context, { maxTokens: 700, temperature: 0 }).result();
+		const stream = this.modelRuntime.models.streamSimple(this.modelRuntime.model, context, { maxTokens: 700, temperature: 0 });
+		let rawText = "";
+		let lastResponse = "";
+		for await (const event of stream) {
+			if (event.type !== "text_delta") continue;
+			rawText += event.delta;
+			const response = extractPartialResponse(rawText);
+			if (response !== undefined && response !== lastResponse) {
+				lastResponse = response;
+				onResponseUpdate(response);
+			}
+		}
+		const message = await stream.result();
 		if (message.stopReason === "error") throw new Error(message.errorMessage ?? "The coordinator could not route this message.");
 		const text = message.content.filter((item) => item.type === "text").map((item) => item.text).join("").trim();
 		return decodeRouteDecision(text, tasks, this.pool.domains());
@@ -278,6 +290,31 @@ export class PersonalAgentCoordinator {
 			await rename(temporaryPath, this.statePath);
 		});
 		return this.saveTail;
+	}
+}
+
+function extractPartialResponse(text: string): string | undefined {
+	const match = /"response"\s*:\s*"/u.exec(text);
+	if (!match) return undefined;
+	let encoded = "";
+	let escaped = false;
+	for (const character of text.slice(match.index + match[0].length)) {
+		if (escaped) {
+			encoded += character;
+			escaped = false;
+		} else if (character === "\\") {
+			encoded += character;
+			escaped = true;
+		} else if (character === '"') {
+			const value: unknown = JSON.parse(`"${encoded}"`) as unknown;
+			return typeof value === "string" ? value : undefined;
+		} else encoded += character;
+	}
+	try {
+		const value: unknown = JSON.parse(`"${encoded}"`) as unknown;
+		return typeof value === "string" ? value : undefined;
+	} catch {
+		return undefined;
 	}
 }
 

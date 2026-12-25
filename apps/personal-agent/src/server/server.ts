@@ -874,7 +874,19 @@ async function handleRequest(
 		if (input.requestId.length === 0 || input.requestId.length > 200)
 			return writeJson(response, 400, { error: "The request id is invalid." });
 		try {
-		const selectedCoordinator = coordinators.get(input.conversationId ?? PersonalAgentCoordinator.conversationId);
+			const selectedCoordinator = coordinators.get(input.conversationId ?? PersonalAgentCoordinator.conversationId);
+			if (selectedCoordinator && request.headers.accept?.includes("text/event-stream")) {
+				response.writeHead(202, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+				try {
+					const task = await selectedCoordinator.submit({ ...input, request: input.request.trim(), mode: input.mode ?? "chat" }, (text) => {
+						response.write(`event: delta\ndata: ${JSON.stringify({ text })}\n\n`);
+					});
+					response.end(`event: result\ndata: ${JSON.stringify(task)}\n\n`);
+				} catch (error) {
+					response.end(`event: error\ndata: ${JSON.stringify({ error: errorText(error) })}\n\n`);
+				}
+				return;
+			}
 			const task = selectedCoordinator
 				? await selectedCoordinator.submit({ ...input, request: input.request.trim(), mode: input.mode ?? "chat" })
 				: workerPool
