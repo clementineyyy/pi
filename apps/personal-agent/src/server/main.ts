@@ -24,6 +24,7 @@ const staticAssets = {
 	"delete.svg": await readFile(new URL("../../public/delete.svg", import.meta.url), "utf8"),
 	"edit.svg": await readFile(new URL("../../public/edit.svg", import.meta.url), "utf8"),
 	"memory-suggestion.svg": await readFile(new URL("../../public/memory-suggestion.svg", import.meta.url), "utf8"),
+	"branch.svg": await readFile(new URL("../../public/branch.svg", import.meta.url), "utf8"),
 	"pi-logo.jpg": await readFile(new URL("../../public/pi-logo.jpg", import.meta.url)),
 };
 const server = await startPersonalAgentServer({

@@ -23,6 +23,7 @@ export type PersonalAgentWorkerOptions = {
 
 type WorkerRequest =
 	| { readonly type: "assign"; readonly id: number; readonly input: CreateTaskRequest }
+	| { readonly type: "branchConversation"; readonly id: number; readonly conversationId: string; readonly requestId: string }
 	| { readonly type: "get"; readonly id: number; readonly taskId: string }
 	| { readonly type: "rename"; readonly id: number; readonly conversationId: string; readonly title: string }
 	| { readonly type: "deleteConversation"; readonly id: number; readonly conversationId: string }
@@ -39,6 +40,7 @@ type WorkerDelegationReply = { readonly type: "delegate-reply"; readonly id: num
 	| { readonly type: "delegate-reply"; readonly id: number; readonly ok: false; readonly error: string };
 type WorkerRequestInput =
 	| { readonly type: "assign"; readonly input: CreateTaskRequest }
+	| { readonly type: "branchConversation"; readonly conversationId: string; readonly requestId: string }
 	| { readonly type: "get"; readonly taskId: string }
 	| { readonly type: "rename"; readonly conversationId: string; readonly title: string }
 	| { readonly type: "deleteConversation"; readonly conversationId: string }
@@ -101,6 +103,13 @@ export class PersonalAgentWorker {
 	/** Assigns a task to this worker's private service. */
 	async assign(input: CreateTaskRequest): Promise<ResearchTask> {
 		return decodeResearchTask(await this.request({ type: "assign", input }));
+	}
+
+	/** Forks one worker conversation through the selected user message. */
+	async branchConversation(conversationId: string, requestId: string): Promise<string | undefined> {
+		const value = await this.request({ type: "branchConversation", conversationId, requestId });
+		if (!isRecord(value) || typeof value.conversationId !== "string") return undefined;
+		return value.conversationId;
 	}
 
 	/** Reads one task assigned to this worker. */
@@ -385,6 +394,14 @@ async function handleWorkerRequest(request: WorkerRequest, port: number): Promis
 			});
 			return await readWorkerResponse(request.id, response);
 		}
+		if (request.type === "branchConversation") {
+			const response = await fetch(`${origin}/api/conversations/${encodeURIComponent(request.conversationId)}/branches`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ requestId: request.requestId }),
+			});
+			return await readWorkerResponse(request.id, response);
+		}
 		if (request.type === "rename") {
 			const response = await fetch(`${origin}/api/conversations/${encodeURIComponent(request.conversationId)}/title`, {
 				method: "PATCH",
@@ -458,6 +475,8 @@ function workerRequest(value: unknown): WorkerRequest | undefined {
 	if ((value.type === "deleteConversation" || value.type === "cancelConversation") && typeof value.conversationId === "string")
 		return { type: value.type, id: value.id, conversationId: value.conversationId };
 	if (value.type === "assign" && isCreateTaskRequest(value.input)) return { type: "assign", id: value.id, input: value.input };
+	if (value.type === "branchConversation" && typeof value.conversationId === "string" && typeof value.requestId === "string")
+		return { type: "branchConversation", id: value.id, conversationId: value.conversationId, requestId: value.requestId };
 	return undefined;
 }
 

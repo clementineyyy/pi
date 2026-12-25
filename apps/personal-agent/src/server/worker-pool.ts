@@ -1,7 +1,7 @@
 // Persists coordinator assignments and dispatches them to bounded worker processes.
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import type { CreateTaskRequest, ResearchTask } from "../shared/contracts.ts";
 import type { PcApprovalRequest, PcCommand, PcCommandResult } from "./pc-companion.ts";
@@ -53,6 +53,20 @@ type PoolTaskRecord = {
 	failure?: string;
 };
 
+type WorkerConversationBranch = {
+	readonly conversationId: string;
+	readonly workerId: string;
+	readonly workerConversationId: string;
+	readonly domain: string;
+	readonly urgency: "urgent" | "normal";
+	readonly workerName?: string;
+	readonly parentTaskId?: string;
+	readonly depth: 0 | 1;
+	readonly preview: string;
+	readonly createdAt: string;
+	title: string;
+};
+
 type WorkerSlot = {
 	readonly id: string;
 	readonly domain: string;
@@ -60,7 +74,7 @@ type WorkerSlot = {
 	busy: boolean;
 };
 
-type PoolSnapshot = { readonly version: 1; readonly tasks: readonly PoolTaskRecord[] };
+type PoolSnapshot = { readonly version: 1; readonly tasks: readonly PoolTaskRecord[]; readonly branches?: readonly WorkerConversationBranch[] };
 
 /** Opens a persistent coordinator queue and its bounded set of isolated worker processes. */
 export class PersonalAgentWorkerPool {
@@ -71,6 +85,7 @@ export class PersonalAgentWorkerPool {
 	private readonly schedulerIntervalMs: number;
 	private readonly definitions: readonly WorkerDefinition[];
 	private readonly tasks = new Map<string, PoolTaskRecord>();
+	private readonly branches = new Map<string, WorkerConversationBranch>();
 	private readonly slots = new Map<string, WorkerSlot>();
 	private readonly pcCommandWorkers = new Map<string, WorkerSlot>();
 	private readonly pcProcessWorkers = new Map<string, WorkerSlot>();
@@ -140,26 +155,28 @@ export class PersonalAgentWorkerPool {
 		}
 		if (input.conversationId) {
 			const owner = [...this.tasks.values()].find((record) => record.publicConversationId === input.conversationId);
-			if (owner?.workerId) {
-				const workerConversationId = owner.workerConversationId;
+			const branch = this.branches.get(input.conversationId);
+			const workerId = branch?.workerId ?? owner?.workerId;
+			const workerConversationId = branch?.workerConversationId ?? owner?.workerConversationId;
+			if (workerId && workerConversationId) {
 				if (!workerConversationId) throw new Error("The assigned worker conversation is not ready yet.");
-				const slot = this.slots.get(owner.workerId);
+				const slot = this.slots.get(workerId);
 				if (!slot) throw new Error("The worker assigned to this conversation is unavailable.");
 				const task = await slot.worker.assign({ ...input, conversationId: workerConversationId });
-				const workerName = options.workerName ?? owner.workerName;
+				const workerName = options.workerName ?? branch?.workerName ?? owner?.workerName;
 				const record: PoolTaskRecord = {
 					input,
-					domain: owner.domain,
-					urgency: options.urgency ?? "normal",
+					domain: branch?.domain ?? owner?.domain ?? "general",
+					urgency: options.urgency ?? branch?.urgency ?? owner?.urgency ?? "normal",
 					acceptedAt: new Date(this.now()).toISOString(),
 					state: "assigned",
-					publicConversationId: owner.publicConversationId,
-					workerId: owner.workerId,
+					publicConversationId: input.conversationId,
+					workerId,
 					...(workerName === undefined ? {} : { workerName }),
-					workerConversationId: owner.workerConversationId,
+					workerConversationId,
 					task,
-					...(owner.parentTaskId === undefined ? {} : { parentTaskId: owner.parentTaskId }),
-					depth: owner.depth ?? 0,
+					...((branch?.parentTaskId ?? owner?.parentTaskId) === undefined ? {} : { parentTaskId: branch?.parentTaskId ?? owner?.parentTaskId }),
+					depth: branch?.depth ?? owner?.depth ?? 0,
 				};
 				this.tasks.set(input.requestId, record);
 				await this.save();
@@ -206,16 +223,83 @@ export class PersonalAgentWorkerPool {
 
 	/** Lists all task turns belonging to one worker conversation. */
 	async listConversation(conversationId: string): Promise<readonly CoordinatedTask[]> {
+		const branch = this.branches.get(conversationId);
+		if (branch) {
+			const slot = this.slots.get(branch.workerId);
+			if (!slot) return [];
+			const tasks = await slot.worker.list();
+			return tasks.filter((task) => task.conversationId === branch.workerConversationId).map((task) => ({
+				...task,
+				id: `${branch.conversationId}:${task.id}`,
+				conversationId,
+				conversationTitle: branch.title,
+				...(task.parentTaskId === undefined ? {} : { parentTaskId: `${branch.conversationId}:${task.parentTaskId}` }),
+				workerId: branch.workerId,
+				...(branch.workerName === undefined ? {} : { workerName: branch.workerName }),
+				...(branch.parentTaskId === undefined ? {} : { parentTaskId: `${branch.conversationId}:${branch.parentTaskId}` }),
+				depth: branch.depth,
+				urgency: branch.urgency,
+			}));
+		}
 		return (await this.list()).filter((task) => task.conversationId === conversationId);
+	}
+
+	/** Forks a worker transcript and returns its independent public conversation and visible turns. */
+	async branchConversation(conversationId: string, requestId: string): Promise<{ readonly conversationId: string; readonly title: string; readonly tasks: readonly CoordinatedTask[] } | undefined> {
+		await this.refresh();
+		const owner = [...this.tasks.values()].find((record) => record.publicConversationId === conversationId && record.workerId !== undefined);
+		const parentBranch = this.branches.get(conversationId);
+		const workerId = parentBranch?.workerId ?? owner?.workerId;
+		const sourceWorkerConversationId = parentBranch?.workerConversationId ?? owner?.workerConversationId;
+		if (!workerId || !sourceWorkerConversationId) return undefined;
+		const slot = this.slots.get(workerId);
+		if (!slot) return undefined;
+		const internalRequestId = parentBranch && requestId.startsWith(`${parentBranch.conversationId}:`)
+			? requestId.slice(parentBranch.conversationId.length + 1)
+			: requestId;
+		const workerConversationId = await slot.worker.branchConversation(sourceWorkerConversationId, internalRequestId);
+		if (!workerConversationId) return undefined;
+		const branchId = `worker-branch-${randomUUID()}`;
+		const sourceTitle = parentBranch?.title ?? owner?.task?.conversationTitle ?? owner?.workerName ?? owner?.input.request ?? "Worker 对话";
+		const title = `${sourceTitle}（分支）`.slice(0, 80);
+		const branch: WorkerConversationBranch = {
+			conversationId: branchId,
+			workerId,
+			workerConversationId,
+			domain: parentBranch?.domain ?? owner?.domain ?? "general",
+			urgency: parentBranch?.urgency ?? owner?.urgency ?? "normal",
+			...(parentBranch?.workerName ?? owner?.workerName ? { workerName: parentBranch?.workerName ?? owner?.workerName } : {}),
+			...(parentBranch?.parentTaskId ?? owner?.parentTaskId ? { parentTaskId: parentBranch?.parentTaskId ?? owner?.parentTaskId } : {}),
+			depth: parentBranch?.depth ?? owner?.depth ?? 0,
+			preview: parentBranch?.preview ?? owner?.input.request ?? "Worker 对话分支",
+			createdAt: new Date(this.now()).toISOString(),
+			title,
+		};
+		this.branches.set(branchId, branch);
+		await this.save();
+		return { conversationId: branchId, title, tasks: await this.listConversation(branchId) };
+	}
+
+	/** Lists persisted worker branches for the conversation history. */
+	listBranchConversations(): readonly WorkerConversationBranch[] {
+		return [...this.branches.values()];
 	}
 
 	/** Checks whether a conversation belongs to this worker pool. */
 	async hasConversation(conversationId: string): Promise<boolean> {
-		return [...this.tasks.values()].some((record) => record.publicConversationId === conversationId);
+		return this.branches.has(conversationId) || [...this.tasks.values()].some((record) => record.publicConversationId === conversationId);
 	}
 
 	/** Renames an assigned worker conversation. */
 	async renameConversation(conversationId: string, title: string): Promise<string | undefined> {
+		const branch = this.branches.get(conversationId);
+		if (branch) {
+			const slot = this.slots.get(branch.workerId);
+			if (!slot || await slot.worker.renameConversation(branch.workerConversationId, title) === undefined) return undefined;
+			branch.title = title;
+			await this.save();
+			return title;
+		}
 		const record = [...this.tasks.values()].find((item) => item.publicConversationId === conversationId && item.workerId !== undefined);
 		if (!record?.workerId) return undefined;
 		const slot = this.slots.get(record.workerId);
@@ -235,8 +319,10 @@ export class PersonalAgentWorkerPool {
 	async deleteConversation(conversationId: string): Promise<boolean> {
 		await this.refresh();
 		const records = [...this.tasks.values()].filter((item) => item.publicConversationId === conversationId);
-		if (records.length === 0) return false;
+		const branch = this.branches.get(conversationId);
+		if (records.length === 0 && !branch) return false;
 		const workerConversations = new Map<string, { readonly workerId: string; readonly conversationId: string }>();
+		if (branch) workerConversations.set(`${branch.workerId}:${branch.workerConversationId}`, { workerId: branch.workerId, conversationId: branch.workerConversationId });
 		for (const record of records) {
 			if (!record.workerId || !record.workerConversationId) continue;
 			workerConversations.set(`${record.workerId}:${record.workerConversationId}`, { workerId: record.workerId, conversationId: record.workerConversationId });
@@ -246,6 +332,7 @@ export class PersonalAgentWorkerPool {
 			if (!slot || !(await slot.worker.deleteConversation(workerConversation.conversationId))) return false;
 		}
 		for (const [id, item] of this.tasks) if (item.publicConversationId === conversationId) this.tasks.delete(id);
+		this.branches.delete(conversationId);
 		await this.save();
 		return true;
 	}
@@ -287,6 +374,7 @@ export class PersonalAgentWorkerPool {
 			if (failedClear) throw failedClear.reason;
 			if (this.env) clearRuntimeEnvironmentValues(this.env);
 			this.tasks.clear();
+			this.branches.clear();
 			this.pcCommandWorkers.clear();
 			this.pcProcessWorkers.clear();
 			this.approvalWorkers.clear();
@@ -305,6 +393,8 @@ export class PersonalAgentWorkerPool {
 
 	/** Cancels all active work in an assigned worker conversation. */
 	async cancelConversation(conversationId: string): Promise<boolean> {
+		const branch = this.branches.get(conversationId);
+		if (branch) return this.slots.get(branch.workerId)?.worker.cancelConversation(branch.workerConversationId) ?? false;
 		const record = [...this.tasks.values()].find((item) => item.publicConversationId === conversationId && item.workerId !== undefined);
 		if (!record?.workerId) return false;
 		const slot = this.slots.get(record.workerId);
@@ -423,6 +513,7 @@ export class PersonalAgentWorkerPool {
 		}
 		if (!isPoolSnapshot(value)) throw new Error("The worker task journal is invalid or has an unsupported version.");
 		for (const record of value.tasks) this.tasks.set(record.input.requestId, record);
+		for (const branch of value.branches ?? []) this.branches.set(branch.conversationId, branch);
 	}
 
 	private async restoreAssignments(): Promise<void> {
@@ -610,7 +701,7 @@ export class PersonalAgentWorkerPool {
 
 	private save(): Promise<void> {
 		this.saveTail = this.saveTail.catch(() => {}).then(async () => {
-			const snapshot: PoolSnapshot = { version: POOL_VERSION, tasks: [...this.tasks.values()] };
+			const snapshot: PoolSnapshot = { version: POOL_VERSION, tasks: [...this.tasks.values()], branches: [...this.branches.values()] };
 			const temporaryPath = `${this.journalPath}.${process.pid}.tmp`;
 			await writeFile(temporaryPath, JSON.stringify(snapshot), "utf8");
 			await rename(temporaryPath, this.journalPath);
@@ -646,7 +737,18 @@ function queuedTask(record: PoolTaskRecord): ResearchTask {
 }
 
 function isPoolSnapshot(value: unknown): value is PoolSnapshot {
-	return isRecord(value) && value.version === POOL_VERSION && Array.isArray(value.tasks) && value.tasks.every(isPoolTaskRecord);
+	return isRecord(value) && value.version === POOL_VERSION && Array.isArray(value.tasks) && value.tasks.every(isPoolTaskRecord) &&
+		(value.branches === undefined || Array.isArray(value.branches) && value.branches.every(isWorkerConversationBranch));
+}
+
+function isWorkerConversationBranch(value: unknown): value is WorkerConversationBranch {
+	return isRecord(value) && typeof value.conversationId === "string" && typeof value.workerId === "string" &&
+		typeof value.workerConversationId === "string" && typeof value.domain === "string" &&
+		(value.urgency === "urgent" || value.urgency === "normal") &&
+		(value.workerName === undefined || typeof value.workerName === "string") &&
+		(value.parentTaskId === undefined || typeof value.parentTaskId === "string") &&
+		(value.depth === 0 || value.depth === 1) && typeof value.preview === "string" &&
+		typeof value.createdAt === "string" && typeof value.title === "string";
 }
 
 function isPoolTaskRecord(value: unknown): value is PoolTaskRecord {

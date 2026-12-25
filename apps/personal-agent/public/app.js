@@ -1716,13 +1716,17 @@ function renderTaskTurn(container, task) {
 		}
 		renderSources(assistantMessage.body, task.sources, task.id);
 	}
-	if (!task.workerId && !task.parentTaskId && (!task.id.startsWith("overview-") || task.id.startsWith("overview-message-")) && (task.state === "succeeded" || task.state === "failed")) {
+	if ((!task.id.startsWith("overview-") || task.id.startsWith("overview-message-")) && (task.state === "succeeded" || task.state === "failed")) {
 		const branch = document.createElement("button");
 		branch.type = "button";
 		branch.className = "message-branch-button";
 		branch.setAttribute("aria-label", "从此处分支");
 		branch.title = "从此处分支";
-		branch.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4v4a3 3 0 0 0 3 3h4a3 3 0 0 1 3 3v2"/><path d="m12 13 3 3 3-3M5 4l-2 2m2-2 2 2"/></svg>';
+		const icon = document.createElement("img");
+		icon.src = "/branch.svg";
+		icon.alt = "";
+		icon.setAttribute("aria-hidden", "true");
+		branch.append(icon);
 		branch.addEventListener("click", () => void branchConversation(task, branch));
 		assistantMessage.footer.append(branch);
 	}
@@ -1742,8 +1746,18 @@ async function branchConversation(task, button) {
 			body: JSON.stringify({ requestId: task.id.startsWith("overview-message-") ? task.id.slice("overview-message-".length) : task.id }),
 		}));
 		if (typeof result.conversationId !== "string") throw new Error("服务未返回新会话。");
-		await loadTasks();
-		openConversation(result.conversationId);
+		if (Array.isArray(result.tasks)) {
+			const branchTasks = result.tasks.filter(isResearchTask);
+			tasks = tasks.filter((item) => item.conversationId !== result.conversationId);
+			tasks.push(...branchTasks);
+			allConversationEntries.push({ conversationId: result.conversationId, title: result.title || "Worker 对话分支", recency: branchTasks.at(-1)?.updatedAt || new Date().toISOString() });
+			selectedWorkerContextTaskId = branchTasks.at(-1)?.id;
+			renderHistory();
+			renderWorkerContext();
+		} else {
+			await loadTasks();
+			openConversation(result.conversationId);
+		}
 	} catch (error) {
 		button.disabled = false;
 		button.setAttribute("aria-label", "从此处分支");

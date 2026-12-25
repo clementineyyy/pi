@@ -39,7 +39,7 @@ export type PersonalAgentServerOptions = {
 	readonly authorize?: (request: IncomingMessage) => boolean | Promise<boolean>;
 	readonly pcCommandBroker?: PcCommandBroker;
 	readonly pcCompanionToken?: string;
-	readonly staticAssets?: Readonly<Partial<Record<"index.html" | "app.js" | "markdown-it.min.js" | "style.css" | "schedule.svg" | "plugins.svg" | "settings.svg" | "permission-classifier.svg" | "account-danger.svg" | "delete.svg" | "edit.svg" | "memory-suggestion.svg" | "pi-logo.jpg", string | Uint8Array>>>;
+	readonly staticAssets?: Readonly<Partial<Record<"index.html" | "app.js" | "markdown-it.min.js" | "style.css" | "schedule.svg" | "plugins.svg" | "settings.svg" | "permission-classifier.svg" | "account-danger.svg" | "delete.svg" | "edit.svg" | "memory-suggestion.svg" | "branch.svg" | "pi-logo.jpg", string | Uint8Array>>>;
 	readonly onBackgroundError?: (error: unknown) => void;
 };
 
@@ -856,7 +856,7 @@ async function handleRequest(
 		return task ? writeJson(response, 200, task) : writeJson(response, 404, { error: "Task not found." });
 	}
 	if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, 200, workerPool
-		? [...await tasks.list(), ...await workerPool.list(), ...(coordinator ? coordinator.listMessages() : [])]
+		? [...await tasks.list(), ...await workerPool.list(), ...await Promise.all(workerPool.listBranchConversations().map((branch) => workerPool.listConversation(branch.conversationId))), ...(coordinator ? coordinator.listMessages() : [])].flat()
 		: await tasks.list());
 	if (request.method === "POST" && url.pathname === "/api/tasks") {
 		let input: unknown;
@@ -916,11 +916,20 @@ async function handleRequest(
 			recency: task.updatedAt,
 			tasks: [],
 		}));
+		const workerBranches = workerPool.listBranchConversations().map((branch) => ({
+			conversationId: branch.conversationId,
+			sessionId: branch.conversationId,
+			preview: branch.preview,
+			title: branch.title,
+			cwd: process.cwd(),
+			recency: branch.createdAt,
+			tasks: [],
+		}));
 		const mainConversations = await Promise.all([...coordinators.values()].map(async (item) => {
 			const overview = await item.overview();
 			return { conversationId: item.conversationId, sessionId: item.conversationId, preview: "主对话", title: overview.title, cwd: process.cwd(), recency: overview.messages.at(-1)?.createdAt ?? new Date().toISOString(), tasks: [] };
 		}));
-		return writeJson(response, 200, [...tasks.listConversations(), ...mainConversations, ...workerConversations]);
+		return writeJson(response, 200, [...tasks.listConversations(), ...mainConversations, ...workerConversations, ...workerBranches]);
 	}
 	if (request.method === "GET" && url.pathname === "/api/export")
 		return writeJson(response, 200, await tasks.exportSessions());
@@ -942,6 +951,10 @@ async function handleRequest(
 			if (!branch) return writeJson(response, 404, { error: "Conversation message not found." });
 			coordinators.set(branch.conversationId, branch);
 			return writeJson(response, 201, { conversationId: branch.conversationId });
+		}
+		if (workerPool && await workerPool.hasConversation(id)) {
+			const branch = await workerPool.branchConversation(id, input.requestId);
+			return branch ? writeJson(response, 201, branch) : writeJson(response, 404, { error: "Conversation message not found." });
 		}
 		const branchId = await tasks.branchConversation(id, input.requestId);
 		return branchId ? writeJson(response, 201, { conversationId: branchId }) : writeJson(response, 404, { error: "Conversation message not found." });
@@ -1551,7 +1564,7 @@ function serveStatic(
 	assets: NonNullable<PersonalAgentServerOptions["staticAssets"]>,
 ): boolean {
 	const file = pathname === "/" || pathname === "/index.html" ? "index.html" : pathname.slice(1);
-	if (file !== "index.html" && file !== "app.js" && file !== "markdown-it.min.js" && file !== "style.css" && file !== "schedule.svg" && file !== "plugins.svg" && file !== "settings.svg" && file !== "permission-classifier.svg" && file !== "account-danger.svg" && file !== "delete.svg" && file !== "edit.svg" && file !== "memory-suggestion.svg" && file !== "pi-logo.jpg") return false;
+	if (file !== "index.html" && file !== "app.js" && file !== "markdown-it.min.js" && file !== "style.css" && file !== "schedule.svg" && file !== "plugins.svg" && file !== "settings.svg" && file !== "permission-classifier.svg" && file !== "account-danger.svg" && file !== "delete.svg" && file !== "edit.svg" && file !== "memory-suggestion.svg" && file !== "branch.svg" && file !== "pi-logo.jpg") return false;
 	const body = assets[file];
 	if (body === undefined) {
 		writeJson(response, 404, { error: "The browser UI assets have not been loaded by this host." });
