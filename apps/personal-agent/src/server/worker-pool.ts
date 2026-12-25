@@ -32,6 +32,7 @@ export type CoordinatedTask = ResearchTask & {
 	readonly parentTaskId?: string;
 	readonly depth: 0 | 1;
 	readonly urgency: "urgent" | "normal";
+	readonly responseSuperseded?: boolean;
 };
 
 type PoolTaskRecord = {
@@ -43,10 +44,12 @@ type PoolTaskRecord = {
 	readonly parentTaskId?: string;
 	readonly depth: 0 | 1;
 	readonly returnedThroughWorker?: boolean;
+	readonly supersedesTaskId?: string;
 	state: "queued" | "assigned";
 	readonly publicConversationId: string;
 	workerId?: string;
 	workerConversationId?: string;
+	responseSupersededBy?: string;
 	task?: ResearchTask;
 	failure?: string;
 };
@@ -122,7 +125,7 @@ export class PersonalAgentWorkerPool {
 	/** Accepts an independent task or routes a message to the worker that owns its conversation. */
 	async create(
 		input: CreateTaskRequest,
-		options: { readonly domain?: string; readonly urgency?: "urgent" | "normal"; readonly workerName?: string; readonly parentTaskId?: string; readonly depth?: 0 | 1; readonly returnedThroughWorker?: boolean } = {},
+		options: { readonly domain?: string; readonly urgency?: "urgent" | "normal"; readonly workerName?: string; readonly parentTaskId?: string; readonly depth?: 0 | 1; readonly returnedThroughWorker?: boolean; readonly supersedesTaskId?: string } = {},
 	): Promise<CoordinatedTask> {
 		if (this.closed) throw new Error("The worker pool is closed.");
 		if (options.depth === 1) {
@@ -156,9 +159,11 @@ export class PersonalAgentWorkerPool {
 					...(workerName === undefined ? {} : { workerName }),
 					workerConversationId: owner.workerConversationId,
 					task,
+					...(options.supersedesTaskId === undefined ? {} : { supersedesTaskId: options.supersedesTaskId }),
 					...(owner.parentTaskId === undefined ? {} : { parentTaskId: owner.parentTaskId }),
 					depth: owner.depth ?? 0,
 				};
+				if (options.supersedesTaskId !== undefined) this.markRelatedResponsesSuperseded(owner.publicConversationId, options.supersedesTaskId, input.requestId);
 				this.tasks.set(input.requestId, record);
 				await this.save();
 				return this.publicTask(record);
@@ -511,6 +516,23 @@ export class PersonalAgentWorkerPool {
 		}
 	}
 
+	private markRelatedResponsesSuperseded(conversationId: string, taskId: string, supersededBy: string): void {
+		const relatedTaskIds = new Set([taskId]);
+		let expanded = true;
+		while (expanded) {
+			expanded = false;
+			for (const record of this.tasks.values()) {
+				if (record.publicConversationId === conversationId && record.supersedesTaskId !== undefined && relatedTaskIds.has(record.supersedesTaskId) && !relatedTaskIds.has(record.input.requestId)) {
+					relatedTaskIds.add(record.input.requestId);
+					expanded = true;
+				}
+			}
+		}
+		for (const record of this.tasks.values()) {
+			if (record.publicConversationId === conversationId && relatedTaskIds.has(record.input.requestId)) record.responseSupersededBy = supersededBy;
+		}
+	}
+
 	private async delegateChildren(workerId: string, conversationId: string, callId: string, requests: readonly string[]): Promise<readonly WorkerChildResult[]> {
 		const parent = [...this.tasks.values()].find((task) => task.workerId === workerId && task.workerConversationId === conversationId);
 		if (!parent || parent.depth !== 0) throw new Error("Only a parent worker can assign child tasks.");
@@ -571,6 +593,7 @@ export class PersonalAgentWorkerPool {
 			depth: record.depth ?? 0,
 			urgency: record.urgency,
 			...(failure === undefined ? {} : { failure }),
+			...(record.responseSupersededBy === undefined ? {} : { responseSuperseded: true }),
 		};
 	}
 
@@ -624,6 +647,8 @@ function isPoolTaskRecord(value: unknown): value is PoolTaskRecord {
 		(value.depth === 0 ? value.parentTaskId === undefined : typeof value.parentTaskId === "string") &&
 		(value.returnedThroughWorker === undefined || typeof value.returnedThroughWorker === "boolean") &&
 		(value.returnedThroughWorker !== true || value.depth === 1) &&
+		(value.supersedesTaskId === undefined || typeof value.supersedesTaskId === "string") &&
+		(value.responseSupersededBy === undefined || typeof value.responseSupersededBy === "string") &&
 		(value.workerId === undefined || typeof value.workerId === "string") &&
 		(value.workerName === undefined || typeof value.workerName === "string") &&
 		typeof value.publicConversationId === "string" &&

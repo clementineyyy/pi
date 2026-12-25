@@ -212,7 +212,7 @@ export class PersonalAgentCoordinator {
 			}
 		} else if (decision.kind === "related_task" && decision.taskId) {
 			const target = tasks.find((item) => item.id === decision.taskId);
-			if (target) task = await this.pool.create({ ...input, conversationId: target.conversationId, delivery: input.delivery ?? decision.delivery ?? "steer" }, { urgency: decision.urgency ?? "normal", workerName: target.workerName });
+			if (target) task = await this.pool.create({ ...input, conversationId: target.conversationId, delivery: input.delivery ?? decision.delivery ?? "steer" }, { urgency: decision.urgency ?? "normal", workerName: target.workerName, supersedesTaskId: target.id });
 			else response = "我没有找到仍可继续的匹配任务。请说明是否要创建新任务。";
 		}
 		const now = new Date(this.now()).toISOString();
