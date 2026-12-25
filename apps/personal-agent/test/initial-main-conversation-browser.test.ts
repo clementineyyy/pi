@@ -11,6 +11,7 @@ const chromium = findChromium();
 
 test("refreshing a main conversation does not show the new-chat welcome state", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
 	let taskRequestStarted = false;
+	let createdConversationCount = 0;
 	const server = createServer(async (request, response) => {
 		const url = new URL(request.url ?? "/", "http://localhost");
 		if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) return sendAsset(response, "index.html", "text/html; charset=utf-8");
@@ -25,6 +26,16 @@ test("refreshing a main conversation does not show the new-chat welcome state", 
 		}
 		if (request.method === "GET" && url.pathname === "/api/conversations") return writeJson(response, [{ conversationId: "coordinator-overview", title: "A saved main conversation", recency: "2026-12-23T13:21:00.000Z" }]);
 		if (request.method === "GET" && url.pathname === "/api/coordinator/overview") return writeJson(response, { conversationId: "coordinator-overview", title: "A saved main conversation", messages: [{ id: "saved-greeting", request: "Existing greeting", response: "Existing main-conversation reply", createdAt: "2026-12-23T13:21:00.000Z" }], tasks: [], summary: "" });
+		if (request.method === "POST" && url.pathname === "/api/coordinator/conversations") {
+			createdConversationCount++;
+			return writeJson(response, { conversationId: "main-conversation-fresh", title: "主对话", messages: [], tasks: [], summary: "" });
+		}
+		if (request.method === "POST" && url.pathname === "/api/tasks") {
+			const chunks: Buffer[] = [];
+			for await (const chunk of request) chunks.push(Buffer.from(chunk));
+			const submission = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { readonly conversationId: string; readonly request: string };
+			return writeJson(response, { id: "first-main-message", conversationId: submission.conversationId, mode: "chat", request: submission.request, state: "succeeded", createdAt: "2026-12-23T13:21:00.000Z", updatedAt: "2026-12-23T13:21:00.000Z", summary: "First reply" });
+		}
 		if (request.method === "GET" && url.pathname.endsWith("/events")) {
 			response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
 			return;
@@ -50,6 +61,13 @@ test("refreshing a main conversation does not show the new-chat welcome state", 
 	assert.equal(await browser.evaluate<boolean>("getComputedStyle(document.querySelector('#conversation-content')).visibility === 'hidden'"), true);
 	await browser.waitFor("document.querySelector('#conversation-content').innerText.includes('Existing main-conversation reply')", 5_000);
 	await browser.waitFor("document.querySelector('.assistant-avatar img')?.complete && document.querySelector('.assistant-avatar img')?.naturalWidth > 0");
+	await browser.click("#new-chat");
+	await browser.waitFor("document.querySelector('#welcome-state') !== null");
+	assert.equal(createdConversationCount, 0, "starting a blank chat must not persist a main conversation");
+	assert.equal(await browser.evaluate<boolean>("[...document.querySelectorAll('#task-list .history-item')].some((item) => item.textContent.includes('main-conversation-fresh'))"), false);
+	await browser.evaluate("const input = document.querySelector('#task-request'); input.value = 'First message'; input.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#task-form').requestSubmit()");
+	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('First message') === true");
+	assert.equal(createdConversationCount, 1, "the first sent message should create and persist its main conversation");
 });
 
 async function sendAsset(response: import("node:http").ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css" | "pi-logo.jpg", contentType: string): Promise<void> {

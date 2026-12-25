@@ -2222,31 +2222,12 @@ function openConversation(conversationId, historyMode = "push") {
 	if (conversationId === "coordinator-overview" || conversationId.startsWith("main-conversation-")) void loadCoordinatorOverview();
 }
 
-async function newConversation(historyMode = "push") {
-	try {
-		const created = await readJson(await fetch("/api/coordinator/conversations", { method: "POST", headers: { Accept: "application/json" } }));
-		const entry = { conversationId: created.conversationId, title: created.title || "新主对话", recency: new Date().toISOString() };
-		mainConversationEntries.push(entry);
-		allConversationEntries.push(entry);
-		coordinatorOverview = created;
-		coordinatorOverviewLoaded = true;
-		selectedConversationId = created.conversationId;
-		conversationSelectionInitialized = true;
-		conversationNavigationVersion++;
-		showView("chat", "restore");
-		updateUrlState(historyMode);
-		renderHistory();
-		renderConversation();
-		formMessage.textContent = "";
-		requestInput.value = "";
-		updateCharacterCount();
-		requestInput.focus();
-		connectConversationStream(created.conversationId);
-		return;
-	} catch { /* keep the composer available when the coordinator API is not configured */ }
+function newConversation(historyMode = "push") {
 	conversationSelectionInitialized = true;
 	conversationNavigationVersion++;
 	selectedConversationId = null;
+	coordinatorOverview = undefined;
+	coordinatorOverviewLoaded = false;
 	eventStream?.close();
 	eventStream = undefined;
 	streamedConversationId = undefined;
