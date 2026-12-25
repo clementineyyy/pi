@@ -137,6 +137,7 @@ const expandedProgressTaskIds = new Set();
 let streamedConversationId;
 let pollTimer;
 let listRefreshing = false;
+let taskListRefreshPromise;
 let initialMainConversationLoadSettled = false;
 const pendingSubmissionKey = "pi.personal-agent.pending-submission";
 const pendingSubmissionFollowNavigationKey = "pi.personal-agent.pending-submission-follow-navigation";
@@ -2373,8 +2374,13 @@ function replaceConversationTasks(conversationId, snapshot) {
 	}
 }
 
-async function loadTasks() {
-	if (listRefreshing) return;
+function loadTasks() {
+	if (taskListRefreshPromise) return taskListRefreshPromise;
+	taskListRefreshPromise = refreshTasks().finally(() => { taskListRefreshPromise = undefined; });
+	return taskListRefreshPromise;
+}
+
+async function refreshTasks() {
 	listRefreshing = true;
 	try {
 		const body = await readJson(await fetch("/api/tasks", { headers: { Accept: "application/json" } }));
@@ -2670,6 +2676,7 @@ async function sendPendingSubmission() {
 			if (current) updateTask({ ...current, summary: text, state: "running", updatedAt: new Date().toISOString() });
 		});
 		if (!isResearchTask(task)) throw new Error("服务未返回有效任务，正在使用相同请求编号重试。");
+		if (coordinatorConversation) await loadTasks();
 		const shouldFollowSubmission = submissionShouldFollowNavigation && submissionNavigationVersion === conversationNavigationVersion;
 		clearPendingSubmission();
 		const continuingFromProactiveHistory = shouldFollowSubmission && activeView === "proactive" && proactiveScreen === "detail";
