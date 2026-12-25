@@ -1,7 +1,8 @@
 // Routes overview messages and persists the coordinator conversation.
 
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
 import type { CreateTaskRequest, ResearchTask } from "../shared/contracts.ts";
 import type { ModelRuntime } from "./model.ts";
 import type { CoordinatedTask, PersonalAgentWorkerPool } from "./worker-pool.ts";
@@ -161,6 +162,24 @@ export class PersonalAgentCoordinator {
 	/** Lists transcript turns for overview event snapshots. */
 	async listConversation(conversationId: string): Promise<readonly ResearchTask[]> {
 		return conversationId === this.conversationId ? this.list() : [];
+	}
+
+	/** Creates an independent coordinator conversation containing messages through the selected message. */
+	async branchConversation(requestId: string): Promise<PersonalAgentCoordinator | undefined> {
+		await this.routeTail;
+		const index = this.snapshot.messages.findIndex((message) => message.id === requestId);
+		if (index < 0) return undefined;
+		const branch = await PersonalAgentCoordinator.open(
+			dirname(this.statePath), this.pool, this.modelRuntime, this.readMemories, this.onboarding, this.now,
+			`main-conversation-${randomUUID()}`,
+		);
+		branch.snapshot = {
+			version: OVERVIEW_VERSION,
+			title: `${this.snapshot.title}（分支）`.slice(0, 80),
+			messages: this.snapshot.messages.slice(0, index + 1),
+		};
+		await branch.save();
+		return branch;
 	}
 
 	/** Renames the overview conversation. */

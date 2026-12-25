@@ -925,9 +925,27 @@ async function handleRequest(
 	if (request.method === "GET" && url.pathname === "/api/export")
 		return writeJson(response, 200, await tasks.exportSessions());
 	const conversationEvents = /^\/api\/conversations\/([^/]+)\/events$/u.exec(url.pathname);
+	const conversationBranch = /^\/api\/conversations\/([^/]+)\/branches$/u.exec(url.pathname);
 	const conversationTitle = /^\/api\/conversations\/([^/]+)\/title$/u.exec(url.pathname);
 	const conversationCancel = /^\/api\/conversations\/([^/]+)\/cancel$/u.exec(url.pathname);
 	const conversationDelete = /^\/api\/conversations\/([^/]+)$/u.exec(url.pathname);
+	if (request.method === "POST" && conversationBranch) {
+		let id: string;
+		try { id = decodeURIComponent(conversationBranch[1]!); } catch { return writeJson(response, 400, { error: "Invalid conversation id." }); }
+		let input: unknown;
+		try { input = await readRequest(request); } catch (error) { return writeJson(response, 400, { error: errorText(error) }); }
+		if (input === null || typeof input !== "object" || !("requestId" in input) || typeof input.requestId !== "string" || !input.requestId)
+			return writeJson(response, 400, { error: "Provide the user message to branch from." });
+		const coordinator = coordinators.get(id);
+		if (coordinator) {
+			const branch = await coordinator.branchConversation(input.requestId);
+			if (!branch) return writeJson(response, 404, { error: "Conversation message not found." });
+			coordinators.set(branch.conversationId, branch);
+			return writeJson(response, 201, { conversationId: branch.conversationId });
+		}
+		const branchId = await tasks.branchConversation(id, input.requestId);
+		return branchId ? writeJson(response, 201, { conversationId: branchId }) : writeJson(response, 404, { error: "Conversation message not found." });
+	}
 	if (request.method === "PATCH" && conversationTitle) {
 		let id: string;
 		try {

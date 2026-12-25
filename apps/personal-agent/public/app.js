@@ -1716,9 +1716,36 @@ function renderTaskTurn(container, task) {
 		}
 		renderSources(assistantMessage.body, task.sources, task.id);
 	}
+	if (!task.workerId && !task.parentTaskId && (!task.id.startsWith("overview-") || task.id.startsWith("overview-message-")) && (task.state === "succeeded" || task.state === "failed")) {
+		const branch = document.createElement("button");
+		branch.type = "button";
+		branch.className = "branch-conversation-button";
+		branch.textContent = "从此处分支";
+		branch.addEventListener("click", () => void branchConversation(task, branch));
+		assistantMessage.body.append(branch);
+	}
 	assistantMessage.footer.prepend(messageTimestamp(task.updatedAt));
 	assistantMessage.body.append(assistantMessage.footer);
 	container.append(assistantMessage.row);
+}
+
+async function branchConversation(task, button) {
+	button.disabled = true;
+	button.textContent = "正在创建分支…";
+	try {
+		const result = await readJson(await fetch(`/api/conversations/${encodeURIComponent(task.conversationId)}/branches`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Accept: "application/json" },
+			body: JSON.stringify({ requestId: task.id.startsWith("overview-message-") ? task.id.slice("overview-message-".length) : task.id }),
+		}));
+		if (typeof result.conversationId !== "string") throw new Error("服务未返回新会话。");
+		await loadTasks();
+		openConversation(result.conversationId);
+	} catch (error) {
+		button.disabled = false;
+		button.textContent = "从此处分支";
+		formMessage.textContent = error instanceof Error ? error.message : "无法创建会话分支。";
+	}
 }
 
 function renderCoordinatorGreeting(onboarding) {

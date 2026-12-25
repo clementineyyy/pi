@@ -2323,6 +2323,70 @@ export class DurableTaskService {
 		return [...new Map([...archivedTasks, ...durableTasks].map((task) => [task.id, task])).values()];
 	}
 
+	/** Forks a conversation through one accepted user entry, leaving the source conversation intact. */
+	async branchConversation(conversationId: string, requestId: string): Promise<string | undefined> {
+		const source = await this.conversation(conversationId);
+		if (!source || await this.isConversationDeleted(conversationId)) return undefined;
+		const entries = await this.scanEntries(source);
+		const requestIndex = entries.findIndex((entry) => requestIdFrom(entry) === requestId);
+		if (requestIndex < 0) return undefined;
+		const nextRequestIndex = entries.findIndex((entry, index) => index > requestIndex && isPersonalAgentInput(entry));
+		const prefix = entries.slice(0, nextRequestIndex < 0 ? undefined : nextRequestIndex);
+		const branchPoint = prefix.at(-1);
+		if (!branchPoint) return undefined;
+		const branch = await source.fork(branchPoint.id, { ownership: { kind: "ownerless" } }, BACKGROUND_CONTEXT);
+		const branchId = this.publicConversationId(String(branch.id));
+		this.durableConversationIds.set(branchId, String(branch.id));
+		const archive = this.sessionArchive(branchId);
+		for (const entry of prefix) {
+			for (const [messageIndex, message] of (entry.model ?? []).entries()) {
+				const messageHash = createHash("sha256").update(JSON.stringify(message)).digest("hex");
+				archive.appendMigratedMessage({
+					type: "migration.message",
+					eventId: `branch:${branchId}:message:${entry.id}:${messageIndex}:${messageHash}`,
+					...(requestIdFrom(entry) ? { requestId: requestIdFrom(entry) } : {}),
+					sourceEntryId: String(entry.id),
+					messageIndex,
+					message,
+				});
+			}
+		}
+		const prefixRequests = new Set(prefix.map(requestIdFrom).filter((id): id is string => id !== undefined));
+		const sourceTasks = await this.listConversation(conversationId);
+		for (const task of sourceTasks) {
+			if (!prefixRequests.has(task.id)) continue;
+			archive.append({
+				type: "submission.accepted",
+				eventId: `branch:${branchId}:submission:${task.id}`,
+				requestId: task.id,
+				mode: task.mode,
+				request: task.request,
+				...(task.fileReferences ? { fileReferences: task.fileReferences } : {}),
+				submittedAt: task.createdAt,
+			});
+			archive.append({
+				type: "submission.state",
+				eventId: `branch:${branchId}:state:${task.id}:${task.state}:${task.updatedAt}`,
+				requestId: task.id,
+				state: task.state,
+				updatedAt: task.updatedAt,
+			});
+			if (task.state === "succeeded" || task.state === "failed") archive.append({
+				type: "submission.result",
+				eventId: `branch:${branchId}:result:${task.id}:${task.updatedAt}`,
+				requestId: task.id,
+				...(task.summary ? { summary: task.summary } : {}),
+				sources: task.sources,
+				...(task.failure ? { failure: task.failure } : {}),
+				updatedAt: task.updatedAt,
+			});
+		}
+		const parentTitle = this.sessionIndex.title(conversationId);
+		if (parentTitle) archive.setTitle(`${parentTitle}（分支）`.slice(0, 80));
+		this.sessionIndex.upsert(archive.snapshot());
+		return branchId;
+	}
+
 	/** Cancels all current work owned by one conversation and waits for its durable tasks to settle. */
 	async cancelConversation(conversationId: string): Promise<boolean> {
 		const conversation = await this.conversation(conversationId);

@@ -1,0 +1,145 @@
+<!doctype html>
+<!-- Prototype question: compare three ways to show per-conversation jump-to-bottom controls after scrolling up. -->
+<html lang="zh-CN">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>对话回到底部按钮原型 · Cooky</title>
+		<style>
+			:root { color-scheme: light; font-family: Inter, "Noto Sans SC", system-ui, sans-serif; color: #292a2e; background: #fff; font-synthesis: none; --line: #e5e5e9; --muted: #81838a; --pink: #d94f9a; --pink-soft: #fff3f8; }
+			* { box-sizing: border-box; }
+			body { min-width: 360px; min-height: 100vh; margin: 0; }
+			button { color: inherit; font: inherit; cursor: pointer; }
+			button:focus-visible { outline: 3px solid #d94f9a66; outline-offset: 2px; }
+			.app { display: grid; width: 100%; height: 100dvh; grid-template-columns: 218px minmax(0, 1fr); overflow: hidden; }
+			.sidebar { display: flex; min-height: 0; flex-direction: column; gap: 26px; padding: 22px 15px 14px; border-right: 1px solid var(--line); background: #fafafb; }
+			.brand { display: flex; align-items: center; gap: 9px; font-size: 20px; font-weight: 700; }
+			.brand-mark { display: grid; width: 35px; height: 35px; place-items: center; border: 2px solid #f0b4d0; border-radius: 12px; background: #fff7fb; color: #bc3c7e; font-size: 19px; }
+			.brand small { display: block; color: var(--muted); font-size: 9px; letter-spacing: .12em; }
+			.new-chat { min-height: 47px; border: 1px solid var(--line); border-radius: 11px; background: #fff; text-align: left; padding: 0 12px; }
+			.side-label { margin: 8px 0 5px; color: #777982; font-size: 11px; font-weight: 600; }
+			.side-item { display: flex; min-height: 38px; align-items: center; padding: 0 10px; border-radius: 9px; color: #62646c; font-size: 12px; }
+			.side-item.active { background: #eeeef1; color: #33343a; }
+			.history { min-height: 0; overflow: auto; }
+			.main { position: relative; display: grid; min-width: 0; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: 58px minmax(0, 1fr); }
+			.main.has-worker { grid-template-columns: minmax(0, 1fr) minmax(320px, 40%); }
+			.topbar { display: flex; min-width: 0; grid-column: 1 / -1; align-items: center; justify-content: space-between; gap: 12px; padding: 0 20px; border-bottom: 1px solid #f0f0f2; background: #fff; }
+			.top-title { overflow: hidden; color: #55575f; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+			.worker-head { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 600; }
+			.small-muted { color: var(--muted); font-size: 10px; font-weight: 400; }
+			.conversation { position: relative; display: flex; min-width: 0; min-height: 0; flex-direction: column; background: #fff; }
+			.conversation + .conversation { border-left: 1px solid var(--line); }
+			.conversation-scroll { position: relative; min-height: 0; flex: 1; overflow-y: auto; padding: 22px clamp(17px, 3vw, 38px) 26px; scroll-behavior: smooth; }
+			.message-stack { display: flex; width: min(100%, 700px); flex-direction: column; gap: 24px; margin: 0 auto; }
+			.message { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; align-items: start; }
+			.avatar { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid #f2cfdf; border-radius: 10px; background: #fff4f9; color: #bd3c80; font-size: 13px; }
+			.message p { margin: 0; color: #414249; font-size: 13px; line-height: 1.8; }
+			.message time { display: block; margin-top: 8px; color: #a0a1a7; font-size: 10px; }
+			.user-message { width: fit-content; max-width: 85%; margin-left: auto; padding: 9px 13px; border-radius: 14px 14px 3px 14px; background: #f3f3f5; color: #414249; font-size: 13px; line-height: 1.65; }
+			.composer-dock { position: relative; z-index: 2; padding: 10px 18px 12px; background: linear-gradient(180deg, rgb(255 255 255 / 0%), #fff 16%); }
+			.composer { width: min(100%, 700px); margin: 0 auto; padding: 10px 12px 7px 15px; border: 1px solid #dedee2; border-radius: 16px; background: #fff; box-shadow: 0 5px 22px #1e1e2312; }
+			.composer textarea { display: block; width: 100%; min-height: 36px; resize: none; border: 0; outline: 0; color: #303137; font-size: 14px; }
+			.composer textarea::placeholder { color: #9a9ca2; }
+			.composer-toolbar { display: flex; min-height: 38px; align-items: center; justify-content: space-between; }
+			.tools { display: flex; align-items: center; gap: 7px; }
+			.tool { display: grid; width: 38px; height: 38px; place-items: center; border: 0; border-radius: 50%; background: transparent; color: #686a72; }
+			.tool:hover { background: #f4f4f6; }
+			.tool svg, .send svg, .jump svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
+			.auto { display: inline-flex; min-height: 33px; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid #ecd1df; border-radius: 999px; background: #fff9fc; color: #b63777; font-size: 10px; }
+			.send { display: grid; width: 40px; height: 40px; place-items: center; border: 0; border-radius: 50%; background: #292a2e; color: #fff; }
+			.send svg { transform: rotate(0deg); }
+			.disclaimer { margin: 6px auto 0; color: #a0a1a7; font-size: 9px; text-align: center; }
+			.jump { display: none; position: absolute; z-index: 4; align-items: center; justify-content: center; gap: 7px; border: 1px solid #e4d8df; background: #fff; color: #55565d; box-shadow: 0 4px 16px #25252d1a; }
+			.conversation.away .jump { display: inline-flex; }
+			/* A: a round floating arrow, centered above each composer. */
+			.variant-a .jump { bottom: 140px; left: 50%; width: 43px; height: 43px; border-radius: 50%; transform: translateX(-50%); }
+			.variant-a .jump:hover { border-color: #e6a8c7; color: #b83275; }
+			/* B: a labeled pill at the right edge of the composer dock. */
+			.variant-b .jump { right: 22px; bottom: 109px; min-height: 36px; padding: 0 13px; border-radius: 999px; color: #a52f70; font-size: 11px; }
+			.variant-b .jump:hover { border-color: #eab4ce; background: #fff7fb; }
+			/* C: an inline full-width bar before the composer. */
+			.variant-c .jump { right: 0; bottom: 103px; left: 0; min-height: 37px; border-right: 0; border-left: 0; border-radius: 0; background: #fffafd; color: #ad3977; font-size: 11px; }
+			.variant-c .jump:hover { background: #fff2f8; }
+			.prototype-switcher { position: fixed; z-index: 20; bottom: 13px; left: calc(50% + 105px); display: flex; min-height: 48px; align-items: center; gap: 9px; padding: 5px 8px; border: 1px solid #30313a; border-radius: 999px; background: #25262d; box-shadow: 0 8px 28px #0003; color: #fff; transform: translateX(-50%); }
+			.prototype-switcher button { width: 36px; height: 36px; border: 0; border-radius: 50%; background: #393a43; color: #fff; font-size: 20px; }
+			.prototype-switcher span { min-width: 190px; color: #fff; font-size: 11px; text-align: center; }
+			.prototype-switcher small { display: block; margin-top: 2px; color: #c4c5cc; font-size: 9px; }
+			.prototype-state { position: fixed; z-index: 10; top: 65px; right: 12px; padding: 6px 9px; border: 1px solid #eee1e8; border-radius: 7px; background: #fffafd; color: #87516d; font-size: 9px; }
+			@media (max-width: 820px) { .app { grid-template-columns: 56px minmax(0, 1fr); } .sidebar { align-items: center; padding: 13px 5px; } .brand { font-size: 0; } .brand small, .new-chat, .side-label, .side-item span { display: none; } .side-item { width: 40px; justify-content: center; } .main.has-worker { grid-template-columns: minmax(0, 1fr); } .main.has-worker .worker-conversation { position: absolute; z-index: 8; top: 58px; right: 0; bottom: 0; width: min(88vw, 460px); border-left: 1px solid var(--line); box-shadow: -10px 0 35px #20202a22; } .prototype-switcher { left: 50%; } }
+			@media (max-width: 520px) { .app { grid-template-columns: 0 minmax(0, 1fr); } .sidebar { display: none; } .topbar { padding: 0 10px; } .top-title { max-width: 40vw; } .conversation-scroll { padding-right: 13px; padding-left: 13px; } .composer-dock { padding-right: 9px; padding-left: 9px; } .variant-b .jump { right: 12px; } .prototype-switcher span { min-width: 145px; } }
+		</style>
+	</head>
+	<body>
+		<div class="app">
+			<aside class="sidebar" aria-label="原型导航">
+				<div class="brand"><span class="brand-mark">C</span><span>Cooky<small>PERSONAL AGENT</small></span></div>
+				<button class="new-chat" type="button">＋　新对话</button>
+				<div><div class="side-item">◷　<span>定时任务</span></div><div class="side-item">◇　<span>能力包</span></div><div class="side-item">♧　<span>长期记忆</span></div></div>
+				<div class="history"><p class="side-label">对话历史</p><div class="side-item active">主对话</div><p class="side-label">调研国内 personal agent</p><div class="side-item">Worker：行业分析</div><div class="side-item">Worker：竞品梳理</div></div>
+			</aside>
+			<main id="main" class="main has-worker">
+				<header class="topbar"><div class="worker-head">Cooky <span class="small-muted">Personal Agent　● 服务已连接</span></div><div class="top-title">调研国内 personal agent 发展现状</div><span class="small-muted">•••</span></header>
+				<section class="conversation main-conversation" aria-label="主对话">
+					<div class="conversation-scroll" id="main-scroll"><div class="message-stack" id="main-messages"></div></div>
+					<button class="jump" type="button" aria-label="回到主对话底部" title="回到主对话底部"><svg viewBox="0 0 20 20"><path d="M10 4v12m-5-5 5 5 5-5"/></svg><span class="jump-label">回到最新消息</span></button>
+					<div class="composer-dock"><div class="composer"><textarea aria-label="主对话消息" placeholder="给 Cooky 发消息"></textarea><div class="composer-toolbar"><div class="tools"><button class="tool" aria-label="选择能力包"><svg viewBox="0 0 20 20"><path d="M7 3v4m6-4v4M5 7h10v3a5 5 0 0 1-10 0V7Zm5 8v2"/></svg></button><button class="auto">◇　Auto mode</button></div><button class="send" aria-label="发送"><svg viewBox="0 0 20 20"><path d="M10 16V4m-5 5 5-5 5 5"/></svg></button></div></div><p class="disclaimer">Cooky 可能会犯错。重要信息请核对。</p></div>
+				</section>
+				<aside class="conversation worker-conversation" aria-label="Worker 对话上下文">
+					<div class="conversation-scroll" id="worker-scroll"><div class="message-stack" id="worker-messages"></div></div>
+					<button class="jump" type="button" aria-label="回到 Worker 对话底部" title="回到 Worker 对话底部"><svg viewBox="0 0 20 20"><path d="M10 4v12m-5-5 5 5 5-5"/></svg><span class="jump-label">回到最新消息</span></button>
+					<div class="composer-dock"><div class="composer"><textarea aria-label="Worker 对话消息" placeholder="继续此 Worker 对话"></textarea><div class="composer-toolbar"><div class="tools"><button class="tool" aria-label="选择能力包"><svg viewBox="0 0 20 20"><path d="M7 3v4m6-4v4M5 7h10v3a5 5 0 0 1-10 0V7Zm5 8v2"/></svg></button><button class="auto">◇　Auto mode</button></div><button class="send" aria-label="发送"><svg viewBox="0 0 20 20"><path d="M10 16V4m-5 5 5-5 5 5"/></svg></button></div></div><p class="disclaimer">Cooky 可能会犯错。重要信息请核对。</p></div>
+				</aside>
+			</main>
+		</div>
+		<div class="prototype-state" id="state"></div>
+		<nav class="prototype-switcher" aria-label="切换原型方案"><button id="previous" type="button" aria-label="上一个方案">‹</button><span id="variant-label"></span><button id="next" type="button" aria-label="下一个方案">›</button></nav>
+		<script>
+			const variants = { A: "居中圆形箭头", B: "右侧文字胶囊", C: "输入框上方整行提示" };
+			const variantKeys = Object.keys(variants);
+			let variant = new URLSearchParams(location.search).get("variant")?.toUpperCase() ?? "A";
+			if (!variantKeys.includes(variant)) variant = "A";
+			const messageText = ["我来继续梳理这个方向。", "先确认一下目前的上下文和目标，再按要点展开。", "这部分我会分成背景、主要参与者和落地场景来整理。", "从公开资料看，当前产品大致可以分成几类。", "我会补充每类产品的主要特点和适用场景。", "下面再看技术演进和市场变化。", "综合来看，关键变化集中在模型能力、工具调用和端侧体验。", "我已经整理好这部分结果，接下来可以继续补充来源或比较维度。"];
+			for (const [id, role] of [["main-messages", "主对话"], ["worker-messages", "Worker"]]) {
+				const list = document.querySelector(`#${id}`);
+				for (let index = 0; index < 12; index++) {
+					const message = document.createElement("article");
+					message.className = "message";
+					const avatar = document.createElement("span"); avatar.className = "avatar"; avatar.textContent = index % 2 === 0 ? "你" : "C";
+					const body = document.createElement("div");
+					const paragraph = document.createElement("p"); paragraph.textContent = `${role}：${messageText[index % messageText.length]} ${index % 3 === 1 ? "我会把相关背景、重点和结论分别整理，便于继续对话。" : ""}`;
+					body.append(paragraph);
+					if (index % 2 === 1) { const time = document.createElement("time"); time.textContent = "2026年12月24日 10:42"; body.append(time); }
+					message.append(avatar, body); list.append(message);
+				}
+			}
+			const main = document.querySelector("#main");
+			const state = document.querySelector("#state");
+			function setVariant(nextVariant) {
+				variant = nextVariant;
+				main.classList.remove("variant-a", "variant-b", "variant-c");
+				main.classList.add(`variant-${variant.toLowerCase()}`);
+				document.querySelectorAll(".jump").forEach((button) => {
+					button.querySelector(".jump-label").hidden = variant === "A";
+					button.setAttribute("aria-label", button.closest(".worker-conversation") ? "回到 Worker 对话底部" : "回到主对话底部");
+				});
+				const url = new URL(location.href); url.searchParams.set("variant", variant); history.replaceState(null, "", url);
+				document.querySelector("#variant-label").innerHTML = `${variant}（${variants[variant]}）<small>滚动主对话和 Worker 面板可分别体验</small>`;
+				updateState();
+			}
+			function updateState() {
+				const states = [...document.querySelectorAll(".conversation")].map((pane) => `${pane.classList.contains("worker-conversation") ? "Worker" : "主对话"}：${pane.classList.contains("away") ? "按钮显示" : "位于底部，按钮隐藏"}`);
+				state.textContent = `${variant} · ${states.join("　｜　")}`;
+			}
+			for (const pane of document.querySelectorAll(".conversation")) {
+				const scroll = pane.querySelector(".conversation-scroll");
+				scroll.addEventListener("scroll", () => { pane.classList.toggle("away", scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight > 48); updateState(); }, { passive: true });
+				pane.querySelector(".jump").addEventListener("click", () => { scroll.scrollTo({ top: scroll.scrollHeight, behavior: "smooth" }); });
+			}
+			function cycle(direction) { const index = variantKeys.indexOf(variant); setVariant(variantKeys[(index + direction + variantKeys.length) % variantKeys.length]); }
+			document.querySelector("#previous").addEventListener("click", () => cycle(-1));
+			document.querySelector("#next").addEventListener("click", () => cycle(1));
+			window.addEventListener("keydown", (event) => { if (event.target instanceof HTMLElement && (event.target.matches("input, textarea, select, [contenteditable='true']"))) return; if (event.key === "ArrowLeft") cycle(-1); if (event.key === "ArrowRight") cycle(1); });
+			requestAnimationFrame(() => { for (const scroll of document.querySelectorAll(".conversation-scroll")) scroll.scrollTop = scroll.scrollHeight; setVariant(variant); });
+		</script>
+	</body>
+</html>
