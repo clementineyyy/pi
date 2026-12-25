@@ -47,6 +47,7 @@ test("a worker is immediately available when its coordinator reply is shown", { 
 	assert.ok(taskListReads >= 2, "the app should reload worker tasks when the coordinator reply arrives");
 	assert.match(await browser.evaluate<string>("document.querySelector('#task-list')?.textContent ?? ''"), /国内 Personal Agent 调研/u, "the sidebar should contain the worker before the task context button is available");
 	await browser.click("#worker-menu-trigger");
+	await browser.waitFor("document.querySelectorAll('#worker-menu-popup [data-worker-context-task-id=\"routed-worker\"]').length === 1");
 	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#worker-menu-popup [data-worker-context-task-id=\"routed-worker\"]').length"), 1, "the worker menu should contain the worker before the task context button is available");
 	await browser.click(".open-coordinated-task");
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('#worker-context-panel')?.hidden === false"), true);

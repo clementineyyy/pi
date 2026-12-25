@@ -166,6 +166,7 @@ test("the first main conversation visit completes and restores onboarding", { sk
 	await browser.waitFor("document.querySelector('#welcome-state') !== null");
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('#welcome-state') !== null"), true);
 	await browser.click(".brand");
+	await browser.waitFor("document.querySelector('#welcome-state') === null && document.querySelector('.first-run-onboarding') !== null");
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('#welcome-state') === null && document.querySelector('.first-run-onboarding') !== null"), true);
 	assert.match(await browser.evaluate<string>("document.querySelector('.first-run-onboarding')?.textContent ?? ''"), /怎么称呼自己/u);
 	assert.equal(await browser.evaluate<string>("getComputedStyle(document.querySelector('.onboarding-primary')).backgroundColor"), "rgb(217, 79, 154)");
