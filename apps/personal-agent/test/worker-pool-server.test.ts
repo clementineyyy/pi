@@ -417,11 +417,11 @@ test("the coordinator sends a matched follow-up to the existing worker conversat
 	assert.equal(followUp.state, "succeeded");
 });
 
-test("a related main-conversation follow-up replaces the earlier worker reply in its context", { timeout: 30_000 }, async (t) => {
+test("a related main-conversation follow-up aborts the incomplete worker answer and generates from both messages", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-related-follow-up-"));
 	const model = createRelatedFollowUpModelServer();
-	await listen(model);
-	const modelAddress = model.address() as AddressInfo;
+	await listen(model.server);
+	const modelAddress = model.server.address() as AddressInfo;
 	const service = await startPersonalAgentServer({
 		env: {
 			AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
@@ -434,16 +434,23 @@ test("a related main-conversation follow-up replaces the earlier worker reply in
 			AGENT_WORKER_COUNT: "1",
 		},
 	});
-	t.after(async () => { await service.close(); await close(model); await rm(directory, { recursive: true, force: true }); });
+	t.after(async () => { model.releaseFirstWorker(); await service.close(); await close(model.server); await rm(directory, { recursive: true, force: true }); });
 	const origin = `http://127.0.0.1:${service.port}`;
-	await fetch(`${origin}/api/tasks`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId: "related-root", request: "Review all recent releases." }) });
-	await waitForTask(origin, "related-root");
-	await fetch(`${origin}/api/tasks`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId: "related-update", request: "Limit the review to the last month.", conversationId: "coordinator-overview" }) });
-	await waitForTask(origin, "related-update");
-	const firstTask = await fetch(`${origin}/api/tasks/related-root`).then((response) => response.json()) as ResearchTask & { readonly responseSuperseded?: boolean };
-	const latestTask = await fetch(`${origin}/api/tasks/related-update`).then((response) => response.json()) as ResearchTask & { readonly responseSuperseded?: boolean };
-	assert.equal(firstTask.responseSuperseded, true, "the earlier related answer must be hidden after its request is supplemented");
-	assert.notEqual(latestTask.responseSuperseded, true, "the latest answer remains visible");
+	const firstAccepted = await fetch(`${origin}/api/tasks`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId: "related-root", request: "Review all recent releases." }) });
+	assert.equal(firstAccepted.status, 202);
+	await model.workerStarted;
+	const latestAccepted = await fetch(`${origin}/api/tasks`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requestId: "related-update", request: "Limit the review to the last month.", conversationId: "coordinator-overview" }) });
+	assert.equal(latestAccepted.status, 202);
+	await waitFor(() => model.firstWorkerAborted() ? true : undefined, 5_000);
+	const latestTask = await waitForTask(origin, "related-update");
+	const firstTask = await fetch(`${origin}/api/tasks/related-root`).then((response) => response.json()) as ResearchTask & { readonly responseDiscarded?: boolean };
+	const contextTasks = await readEventSnapshot(`${origin}/api/conversations/${encodeURIComponent(latestTask.conversationId)}/events`) as (ResearchTask & { readonly responseDiscarded?: boolean })[];
+	assert.equal(firstTask.state, "failed", "the incomplete task is aborted before it can produce an answer");
+	assert.equal(firstTask.responseDiscarded, true, "the aborted task has no assistant reply to render");
+	assert.equal(latestTask.summary, "Final answer based on both requests.");
+	assert.equal(model.generatedWorkerAnswers(), 1, "only the final worker generation is allowed to finish");
+	assert.match(model.workerBodies().at(-1) ?? "", /Review all recent releases\.[\s\S]*Limit the review to the last month\./u);
+	assert.equal(contextTasks.filter((task) => task.summary === "Final answer based on both requests.").length, 1);
 });
 
 test("the coordinator bounds decomposition to child tasks and folds child results into the parent", { timeout: 45_000 }, async (t) => {
@@ -673,17 +680,40 @@ function createRoutingModelServer(): Server {
 	});
 }
 
-function createRelatedFollowUpModelServer(): Server {
-	let responseCount = 0;
-	return createServer(async (request, response) => {
+function createRelatedFollowUpModelServer(): { readonly server: Server; readonly workerStarted: Promise<void>; readonly workerBodies: () => readonly string[]; readonly firstWorkerAborted: () => boolean; readonly generatedWorkerAnswers: () => number; releaseFirstWorker(): void } {
+	let coordinatorRequests = 0;
+	let workerAnswers = 0;
+	const workerBodies: string[] = [];
+	let announceWorkerStarted: () => void = () => {};
+	const workerStarted = new Promise<void>((resolve) => { announceWorkerStarted = resolve; });
+	let markFirstWorkerAborted: () => void = () => {};
+	let firstWorkerWasAborted = false;
+	const firstWorkerAborted = new Promise<void>((resolve) => { markFirstWorkerAborted = () => { firstWorkerWasAborted = true; resolve(); }; });
+	let releaseFirstWorker: () => void = () => {};
+	const firstWorkerGate = new Promise<void>((resolve) => { releaseFirstWorker = resolve; });
+	const server = createServer(async (request, response) => {
 		if (request.method !== "POST" || request.url !== "/chat/completions") return response.writeHead(404).end();
-		for await (const _chunk of request) { /* Consume the model request body. */ }
-		if (responseCount === 0) writeTextAnswer(response, JSON.stringify({ kind: "new_task", response: "我来检查近期发布。", workerName: "发布记录检查" }));
-		else if (responseCount === 1) writeTextAnswer(response, "共检查到 12 项发布。");
-		else if (responseCount === 2) writeTextAnswer(response, JSON.stringify({ kind: "related_task", taskId: "related-root", delivery: "followUp", response: "我会把范围缩小到一个月。" }));
-		else writeTextAnswer(response, "近一个月共有 3 项发布。");
-		responseCount++;
+		let body = "";
+		for await (const chunk of request) body += chunk.toString();
+		if (body.includes("You are the task coordinator.")) {
+			if (coordinatorRequests++ === 0) writeTextAnswer(response, JSON.stringify({ kind: "new_task", response: "我来检查近期发布。", workerName: "发布记录检查" }));
+			else writeTextAnswer(response, JSON.stringify({ kind: "related_task", taskId: "related-root", delivery: "followUp", response: "我会把范围缩小到一个月。" }));
+			return;
+		}
+		workerBodies.push(body);
+		if (workerBodies.length === 1) {
+			response.once("close", markFirstWorkerAborted);
+			announceWorkerStarted();
+			await Promise.race([firstWorkerGate, firstWorkerAborted]);
+			if (firstWorkerWasAborted) return;
+			workerAnswers++;
+			writeTextAnswer(response, "The outdated broad review.");
+			return;
+		}
+		workerAnswers++;
+		writeTextAnswer(response, "Final answer based on both requests.");
 	});
+	return { server, workerStarted, workerBodies: () => workerBodies, firstWorkerAborted: () => firstWorkerWasAborted, generatedWorkerAnswers: () => workerAnswers, releaseFirstWorker: releaseFirstWorker };
 }
 
 function createDecompositionModelServer(): Server {

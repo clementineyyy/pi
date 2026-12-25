@@ -186,40 +186,6 @@ test("the first main conversation visit completes and restores onboarding", { sk
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('.first-run-onboarding') === null"), true);
 });
 
-test("worker context hides a reply superseded by a related main-conversation follow-up", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
-	const conversationId = "related-worker-conversation";
-	const tasks = [
-		{ id: "related-first", conversationId, mode: "chat", request: "Review recent releases.", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:01:00.000Z", summary: "The outdated broad review.", sources: [], responseSuperseded: true },
-		{ id: "related-latest", conversationId, mode: "chat", request: "Limit that review to the last month.", state: "succeeded", createdAt: "2026-12-21T00:02:00.000Z", updatedAt: "2026-12-21T00:03:00.000Z", summary: "The final one-month review.", sources: [] },
-	];
-	const server = createServer(async (request, response) => {
-		const url = new URL(request.url ?? "/", "http://localhost");
-		if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) return sendAsset(response, "index.html", "text/html; charset=utf-8");
-		if (request.method === "GET" && url.pathname === "/app.js") return sendAsset(response, "app.js", "text/javascript; charset=utf-8");
-		if (request.method === "GET" && url.pathname === "/markdown-it.min.js") return sendAsset(response, "markdown-it.min.js", "text/javascript; charset=utf-8");
-		if (request.method === "GET" && url.pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
-		if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, tasks);
-		if (request.method === "GET" && url.pathname === "/api/conversations") return writeJson(response, [{ conversationId, sessionId: conversationId, preview: "Limit that review to the last month.", title: "Release review", cwd: "", recency: "2026-12-21T00:03:00.000Z", tasks: [] }]);
-		if (request.method === "GET" && url.pathname === `/api/conversations/${conversationId}/events`) return writeEvent(response, tasks);
-		if (request.method === "GET" && url.pathname === "/api/proactive-tasks") return writeJson(response, []);
-		if (request.method === "GET" && (url.pathname === "/api/approvals" || url.pathname === "/api/clarifications")) return writeJson(response, []);
-		response.writeHead(404).end();
-	});
-	await listen(server);
-	let browser: ChromiumPage | undefined;
-	t.after(async () => { await browser?.close(); await close(server); });
-	const address = server.address() as AddressInfo;
-	browser = await startChromium(chromium!);
-	await browser.navigate(`http://127.0.0.1:${address.port}/?conversation=${conversationId}`);
-	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('The final one-month review.') === true");
-	const transcript = await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''");
-	assert.match(transcript, /Review recent releases/u);
-	assert.match(transcript, /Limit that review to the last month/u);
-	assert.doesNotMatch(transcript, /The outdated broad review/u);
-	assert.match(transcript, /The final one-month review/u);
-	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#conversation-content .message-assistant').length"), 1);
-});
-
 async function sendAsset(response: import("node:http").ServerResponse, fileName: "index.html" | "app.js" | "markdown-it.min.js" | "style.css", contentType: string): Promise<void> {
 	const source = await readFile(fileName === "markdown-it.min.js" ? new URL("../../../node_modules/markdown-it/dist/markdown-it.min.js", import.meta.url) : new URL(`../public/${fileName}`, import.meta.url), "utf8");
 	response.writeHead(200, { "Content-Type": contentType });

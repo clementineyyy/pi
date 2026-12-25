@@ -1668,7 +1668,7 @@ function renderTaskTurn(container, task) {
 		const userMessage = createMessage("user", task.request, "", task.createdAt);
 		container.append(userMessage.row);
 	}
-	if (task.responseSuperseded === true) return;
+	if (task.responseDiscarded === true) return;
 	const assistantMessage = createMessage("assistant", "");
 	if (task.state === "queued" || task.state === "running") {
 		if (task.id.startsWith("overview-message-") && task.summary) {

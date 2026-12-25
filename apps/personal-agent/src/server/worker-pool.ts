@@ -32,7 +32,7 @@ export type CoordinatedTask = ResearchTask & {
 	readonly parentTaskId?: string;
 	readonly depth: 0 | 1;
 	readonly urgency: "urgent" | "normal";
-	readonly responseSuperseded?: boolean;
+	readonly responseDiscarded?: boolean;
 };
 
 type PoolTaskRecord = {
@@ -44,12 +44,11 @@ type PoolTaskRecord = {
 	readonly parentTaskId?: string;
 	readonly depth: 0 | 1;
 	readonly returnedThroughWorker?: boolean;
-	readonly supersedesTaskId?: string;
 	state: "queued" | "assigned";
 	readonly publicConversationId: string;
 	workerId?: string;
 	workerConversationId?: string;
-	responseSupersededBy?: string;
+	responseDiscarded?: boolean;
 	task?: ResearchTask;
 	failure?: string;
 };
@@ -125,7 +124,7 @@ export class PersonalAgentWorkerPool {
 	/** Accepts an independent task or routes a message to the worker that owns its conversation. */
 	async create(
 		input: CreateTaskRequest,
-		options: { readonly domain?: string; readonly urgency?: "urgent" | "normal"; readonly workerName?: string; readonly parentTaskId?: string; readonly depth?: 0 | 1; readonly returnedThroughWorker?: boolean; readonly supersedesTaskId?: string } = {},
+		options: { readonly domain?: string; readonly urgency?: "urgent" | "normal"; readonly workerName?: string; readonly parentTaskId?: string; readonly depth?: 0 | 1; readonly returnedThroughWorker?: boolean } = {},
 	): Promise<CoordinatedTask> {
 		if (this.closed) throw new Error("The worker pool is closed.");
 		if (options.depth === 1) {
@@ -159,11 +158,9 @@ export class PersonalAgentWorkerPool {
 					...(workerName === undefined ? {} : { workerName }),
 					workerConversationId: owner.workerConversationId,
 					task,
-					...(options.supersedesTaskId === undefined ? {} : { supersedesTaskId: options.supersedesTaskId }),
 					...(owner.parentTaskId === undefined ? {} : { parentTaskId: owner.parentTaskId }),
 					depth: owner.depth ?? 0,
 				};
-				if (options.supersedesTaskId !== undefined) this.markRelatedResponsesSuperseded(owner.publicConversationId, options.supersedesTaskId, input.requestId);
 				this.tasks.set(input.requestId, record);
 				await this.save();
 				return this.publicTask(record);
@@ -314,6 +311,37 @@ export class PersonalAgentWorkerPool {
 		const workerConversationId = record.workerConversationId;
 		if (!slot || !workerConversationId) return false;
 		return slot.worker.cancelConversation(workerConversationId);
+	}
+
+	/** Aborts a running task before a related request replaces its incomplete answer. */
+	async discardActiveResponse(taskId: string): Promise<boolean> {
+		const record = this.tasks.get(taskId);
+		if (!record?.workerId || record.task?.state !== "running") return false;
+		const slot = this.slots.get(record.workerId);
+		if (!slot || !record.workerConversationId) return false;
+		record.responseDiscarded = true;
+		await this.save();
+		try {
+			if (!await slot.worker.cancelConversation(record.workerConversationId)) {
+				delete record.responseDiscarded;
+				await this.save();
+				return false;
+			}
+			const settled = await slot.worker.get(taskId);
+			if (settled?.state === "succeeded") {
+				record.task = settled;
+				delete record.responseDiscarded;
+				await this.save();
+				return false;
+			}
+			if (settled) record.task = settled;
+			await this.save();
+			return true;
+		} catch (error) {
+			delete record.responseDiscarded;
+			await this.save();
+			throw error;
+		}
 	}
 
 	/** Pulls the next PC command from any worker and remembers its owner for result routing. */
@@ -516,23 +544,6 @@ export class PersonalAgentWorkerPool {
 		}
 	}
 
-	private markRelatedResponsesSuperseded(conversationId: string, taskId: string, supersededBy: string): void {
-		const relatedTaskIds = new Set([taskId]);
-		let expanded = true;
-		while (expanded) {
-			expanded = false;
-			for (const record of this.tasks.values()) {
-				if (record.publicConversationId === conversationId && record.supersedesTaskId !== undefined && relatedTaskIds.has(record.supersedesTaskId) && !relatedTaskIds.has(record.input.requestId)) {
-					relatedTaskIds.add(record.input.requestId);
-					expanded = true;
-				}
-			}
-		}
-		for (const record of this.tasks.values()) {
-			if (record.publicConversationId === conversationId && relatedTaskIds.has(record.input.requestId)) record.responseSupersededBy = supersededBy;
-		}
-	}
-
 	private async delegateChildren(workerId: string, conversationId: string, callId: string, requests: readonly string[]): Promise<readonly WorkerChildResult[]> {
 		const parent = [...this.tasks.values()].find((task) => task.workerId === workerId && task.workerConversationId === conversationId);
 		if (!parent || parent.depth !== 0) throw new Error("Only a parent worker can assign child tasks.");
@@ -593,7 +604,7 @@ export class PersonalAgentWorkerPool {
 			depth: record.depth ?? 0,
 			urgency: record.urgency,
 			...(failure === undefined ? {} : { failure }),
-			...(record.responseSupersededBy === undefined ? {} : { responseSuperseded: true }),
+			...(record.responseDiscarded === true ? { responseDiscarded: true } : {}),
 		};
 	}
 
@@ -647,8 +658,7 @@ function isPoolTaskRecord(value: unknown): value is PoolTaskRecord {
 		(value.depth === 0 ? value.parentTaskId === undefined : typeof value.parentTaskId === "string") &&
 		(value.returnedThroughWorker === undefined || typeof value.returnedThroughWorker === "boolean") &&
 		(value.returnedThroughWorker !== true || value.depth === 1) &&
-		(value.supersedesTaskId === undefined || typeof value.supersedesTaskId === "string") &&
-		(value.responseSupersededBy === undefined || typeof value.responseSupersededBy === "string") &&
+		(value.responseDiscarded === undefined || typeof value.responseDiscarded === "boolean") &&
 		(value.workerId === undefined || typeof value.workerId === "string") &&
 		(value.workerName === undefined || typeof value.workerName === "string") &&
 		typeof value.publicConversationId === "string" &&
