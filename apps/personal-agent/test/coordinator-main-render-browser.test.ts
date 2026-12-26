@@ -13,7 +13,7 @@ test("main replies keep task-context links and never render worker transcripts",
 	const message = { id: "overview-message-main-request", conversationId: "coordinator-overview", mode: "chat", request: "Research personal agents.", conversationTitle: "Research personal agents", state: "succeeded", createdAt: "2026-12-23T13:21:00.000Z", updatedAt: "2026-12-23T13:21:00.000Z", summary: "Here is the coordinator acknowledgement.", sources: [], coordinatedTaskId: "worker-task-1" };
 	const worker = { id: "worker-task-1", conversationId: "worker-conversation-1", workerId: "worker-1", depth: 0, urgency: "normal", mode: "chat", request: "Research personal agents.", conversationTitle: "Research personal agents", state: "succeeded", createdAt: "2026-12-23T13:21:00.000Z", updatedAt: "2026-12-23T13:24:00.000Z", summary: "Worker-only final report content.", sources: [], steps: [] };
 	const overviewMessage = { id: "main-request", request: message.request, response: message.summary, createdAt: message.createdAt, taskId: worker.id };
-	const completionMessage = { id: "completion-worker-task-1", kind: "task_completion", request: "", response: "“Personal agent 调研”已完成。\n\n主对话中的完成通知结果。", createdAt: worker.updatedAt, taskId: worker.id };
+	const completionMessage = { id: "completion-worker-task-1", kind: "task_completion", request: "", response: "主对话中的完成通知结果。", createdAt: worker.updatedAt, taskId: worker.id, completionNotice: { workerName: "Personal agent 调研", state: "succeeded" } };
 	const server = createServer(async (request, response) => {
 		const url = new URL(request.url ?? "/", "http://localhost");
 		if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) return sendAsset(response, "index.html", "text/html; charset=utf-8");
@@ -44,6 +44,8 @@ test("main replies keep task-context links and never render worker transcripts",
 	assert.match(await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''"), /“Personal agent 调研”已完成。/u);
 	assert.match(await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''"), /主对话中的完成通知结果。/u);
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('.open-coordinated-task') !== null"), true);
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('.coordinator-completion-notice .open-coordinated-task')?.textContent === '打开任务上下文'"), true);
+	assert.equal(await browser.evaluate<string>("document.querySelector('.coordinator-completion-notice')?.textContent ?? ''"), "✓“Personal agent 调研”已完成。打开任务上下文");
 	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#conversation-content .message-user').length"), 1, "a completion notice should not render an empty user message");
 	assert.doesNotMatch(await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''"), /Worker-only final report content/u);
 	await browser.click(".open-coordinated-task");

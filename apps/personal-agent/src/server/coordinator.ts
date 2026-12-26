@@ -3,7 +3,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { CreateTaskRequest, ResearchTask } from "../shared/contracts.ts";
+import type { CoordinatorCompletionNotice, CreateTaskRequest, ResearchTask } from "../shared/contracts.ts";
 import type { ModelRuntime } from "./model.ts";
 import type { CoordinatedTask, PersonalAgentWorkerPool } from "./worker-pool.ts";
 import type { UserMemory } from "./memory-store.ts";
@@ -20,6 +20,7 @@ export type CoordinatorMessage = {
 	readonly createdAt: string;
 	readonly kind?: "task_completion";
 	readonly taskId?: string;
+	readonly completionNotice?: CoordinatorCompletionNotice;
 };
 
 export type CoordinatorOverview = {
@@ -84,6 +85,11 @@ export class PersonalAgentCoordinator {
 			const value: unknown = JSON.parse(await readFile(coordinator.statePath, "utf8")) as unknown;
 			if (!isCoordinatorSnapshot(value)) throw new Error("The coordinator overview journal is invalid.");
 			coordinator.snapshot = value;
+			const migratedMessages = value.messages.map(migrateCompletionMessage);
+			if (migratedMessages.some((message, index) => message !== value.messages[index])) {
+				coordinator.snapshot.messages = migratedMessages;
+				await coordinator.save();
+			}
 			if (value.title === "任务总览" && value.messages.length > 0) {
 				coordinator.snapshot.title = await coordinator.generateConversationTitle(value.messages[0]!.request);
 				await coordinator.save();
@@ -147,7 +153,8 @@ export class PersonalAgentCoordinator {
 			updatedAt: message.createdAt,
 			summary: message.response,
 			sources: [],
-			...(message.kind === "task_completion" || message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }),
+			...(message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }),
+			...(message.completionNotice === undefined ? {} : { completionNotice: message.completionNotice }),
 		}));
 	}
 
@@ -166,9 +173,7 @@ export class PersonalAgentCoordinator {
 				.sort((left, right) => left.updatedAt.localeCompare(right.updatedAt));
 			for (const task of completedTasks) {
 				const workerName = task.workerName || task.conversationTitle || "任务";
-				const response = task.state === "succeeded"
-					? `“${workerName}”已完成。\n\n${task.summary || "任务已完成。"}`
-					: `“${workerName}”未能完成：${task.failure || "任务执行失败。"}`;
+				const response = task.state === "succeeded" ? task.summary || "任务已完成。" : task.failure || "任务执行失败。";
 				this.snapshot.messages.push({
 					id: `completion-${task.id}`,
 					request: "",
@@ -176,6 +181,7 @@ export class PersonalAgentCoordinator {
 					createdAt: task.updatedAt,
 					kind: "task_completion",
 					taskId: task.id,
+					completionNotice: { workerName, state: task.state === "failed" ? "failed" : "succeeded" },
 				});
 			}
 			if (completedTasks.length > 0) await this.save();
@@ -376,6 +382,15 @@ function compareMessageRecency(left: CoordinatorMessage, right: CoordinatorMessa
 	return left.createdAt.localeCompare(right.createdAt) || Number(left.kind === "task_completion") - Number(right.kind === "task_completion");
 }
 
+function migrateCompletionMessage(message: CoordinatorMessage): CoordinatorMessage {
+	if (message.kind !== "task_completion" || message.completionNotice !== undefined) return message;
+	const succeeded = /^“(.+?)”已完成。\n\n([\s\S]*)$/u.exec(message.response);
+	if (succeeded) return { ...message, response: succeeded[2]!, completionNotice: { workerName: succeeded[1]!, state: "succeeded" } };
+	const failed = /^“(.+?)”未能完成：([\s\S]*)$/u.exec(message.response);
+	if (failed) return { ...message, response: failed[2]!, completionNotice: { workerName: failed[1]!, state: "failed" } };
+	return message;
+}
+
 function decodeRouteDecision(text: string, tasks: readonly CoordinatedTask[], domains: readonly string[]): RouteDecision {
 	let value: unknown;
 	try { value = JSON.parse(text) as unknown; } catch { throw new Error("The coordinator returned an invalid routing decision."); }
@@ -394,8 +409,12 @@ function decodeRouteDecision(text: string, tasks: readonly CoordinatedTask[], do
 
 function isCoordinatorSnapshot(value: unknown): value is CoordinatorSnapshot {
 	return isRecord(value) && value.version === OVERVIEW_VERSION && typeof value.title === "string" && Array.isArray(value.messages) &&
-		value.messages.every((message) => isRecord(message) && typeof message.id === "string" && typeof message.request === "string" && typeof message.response === "string" && typeof message.createdAt === "string" && (message.kind === undefined || message.kind === "task_completion") && (message.taskId === undefined || typeof message.taskId === "string")) &&
+		value.messages.every((message) => isRecord(message) && typeof message.id === "string" && typeof message.request === "string" && typeof message.response === "string" && typeof message.createdAt === "string" && (message.kind === undefined || message.kind === "task_completion") && (message.taskId === undefined || typeof message.taskId === "string") && (message.completionNotice === undefined || isCoordinatorCompletionNotice(message.completionNotice))) &&
 		(value.onboarding === undefined || (isRecord(value.onboarding) && typeof value.onboarding.agentName === "string" && typeof value.onboarding.userName === "string" && Array.isArray(value.onboarding.languages) && value.onboarding.languages.every((language) => typeof language === "string") && typeof value.onboarding.greeting === "string"));
+}
+
+function isCoordinatorCompletionNotice(value: unknown): value is CoordinatorCompletionNotice {
+	return isRecord(value) && typeof value.workerName === "string" && (value.state === "succeeded" || value.state === "failed");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

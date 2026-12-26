@@ -1674,6 +1674,30 @@ function renderTaskTurn(container, task) {
 	}
 	if (task.responseDiscarded === true) return;
 	const assistantMessage = createMessage("assistant", "");
+	if (task.completionNotice) {
+		const notice = document.createElement("section");
+		notice.className = "coordinator-completion-notice";
+		notice.setAttribute("role", "status");
+		const icon = document.createElement("span");
+		icon.className = "coordinator-completion-icon";
+		icon.setAttribute("aria-hidden", "true");
+		icon.textContent = task.completionNotice.state === "succeeded" ? "✓" : "!";
+		const title = document.createElement("strong");
+		title.className = "coordinator-completion-title";
+		title.textContent = task.completionNotice.state === "succeeded"
+			? `“${task.completionNotice.workerName}”已完成。`
+			: `“${task.completionNotice.workerName}”未能完成。`;
+		notice.append(icon, title);
+		if (task.coordinatedTaskId) {
+			const taskDetail = document.createElement("button");
+			taskDetail.type = "button";
+			taskDetail.className = "open-coordinated-task";
+			taskDetail.textContent = "打开任务上下文";
+			taskDetail.addEventListener("click", () => openWorkerContext(task.coordinatedTaskId));
+			notice.append(taskDetail);
+		}
+		assistantMessage.body.append(notice);
+	}
 	if (task.state === "queued" || task.state === "running") {
 		if (task.summary) {
 			renderProgressSteps(assistantMessage.body, task);
@@ -1710,7 +1734,7 @@ function renderTaskTurn(container, task) {
 		if (capabilityUsage) answer.append(capabilityUsage);
 		answer.append(renderMarkdown(task.summary || "Cooky 没有返回内容。"));
 		assistantMessage.body.append(answer);
-		if (task.coordinatedTaskId) {
+		if (task.coordinatedTaskId && !task.completionNotice) {
 			const taskDetail = document.createElement("button");
 			taskDetail.type = "button";
 			taskDetail.className = "open-coordinated-task";
@@ -2431,7 +2455,7 @@ async function loadCoordinatorOverview() {
 			coordinatorOverview = await readJson(response);
 			const value = coordinatorOverview;
 			const existing = tasks.filter((task) => task.conversationId !== value.conversationId);
-			const messages = value.messages.map((message) => ({ id: message.kind === "task_completion" ? `overview-task-completion-${message.taskId}` : `overview-message-${message.id}`, conversationId: value.conversationId, mode: "chat", request: message.request, conversationTitle: value.title, state: "succeeded", createdAt: message.createdAt, updatedAt: message.createdAt, summary: message.response, sources: [], ...(message.kind === "task_completion" || message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }) }));
+			const messages = value.messages.map((message) => ({ id: message.kind === "task_completion" ? `overview-task-completion-${message.taskId}` : `overview-message-${message.id}`, conversationId: value.conversationId, mode: "chat", request: message.request, conversationTitle: value.title, state: "succeeded", createdAt: message.createdAt, updatedAt: message.createdAt, summary: message.response, sources: [], ...(message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }), ...(message.completionNotice === undefined ? {} : { completionNotice: message.completionNotice }) }));
 			tasks = [...existing, ...messages];
 			loaded = true;
 		}

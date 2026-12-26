@@ -66,6 +66,11 @@ a { color: inherit; }
 .task-tree-item-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-tree-spinner { width: 12px; height: 12px; flex: 0 0 12px; border: 1.5px solid #e8c3d4; border-top-color: #c23f83; border-radius: 50%; animation: task-tree-spin 850ms linear infinite; }
 @keyframes task-tree-spin { to { transform: rotate(360deg); } }
+.coordinator-completion-notice { display: flex; min-height: 54px; align-items: center; gap: 11px; margin-bottom: 10px; padding: 10px 13px; border: 1px solid #f1d1e0; border-radius: 11px; background: var(--accent-soft); color: var(--foreground); }
+.coordinator-completion-icon { display: grid; width: 22px; height: 22px; flex: 0 0 22px; place-items: center; border-radius: 50%; background: #f9d9e9; color: #ad3675; font-size: 13px; font-weight: 700; }
+.coordinator-completion-title { min-width: 0; color: #a72f70; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.coordinator-completion-notice .open-coordinated-task { flex: 0 0 auto; margin: 0 0 0 auto; padding: 7px 10px; border: 1px solid #edbfd5; border-radius: 7px; background: #fff; color: #a72f70; font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; }
+.coordinator-completion-notice .open-coordinated-task:hover { border-color: var(--accent); background: #fff8fc; }
 .open-coordinated-task { margin-top: 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--foreground); font: inherit; font-size: 12px; cursor: pointer; }
 .icon-button { display: grid; width: 44px; height: 44px; flex: 0 0 auto; place-items: center; border: 0; border-radius: 8px; background: transparent; color: #696b71; cursor: pointer; transition: background-color 150ms ease; }
 .icon-button:hover { background: var(--surface-hover); }

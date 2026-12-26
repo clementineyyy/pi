@@ -29,6 +29,11 @@ export type TaskFileReference = {
 	readonly pcPath?: string;
 };
 
+export type CoordinatorCompletionNotice = {
+	readonly workerName: string;
+	readonly state: "succeeded" | "failed";
+};
+
 export type ResearchTask = {
 	readonly id: string;
 	readonly conversationId: string;
@@ -36,6 +41,7 @@ export type ResearchTask = {
 	readonly workerName?: string;
 	readonly parentTaskId?: string;
 	readonly coordinatedTaskId?: string;
+	readonly completionNotice?: CoordinatorCompletionNotice;
 	readonly depth?: 0 | 1;
 	readonly urgency?: "urgent" | "normal";
 	readonly mode: TaskMode;

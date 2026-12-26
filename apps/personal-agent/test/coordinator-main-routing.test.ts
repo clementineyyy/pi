@@ -173,9 +173,10 @@ test("the main transcript omits active worker execution records", async (t) => {
 	const completedTranscript = await coordinator.listConversation(PersonalAgentCoordinator.conversationId);
 	assert.deepEqual(completedTranscript.map((task) => task.summary), [
 		"好的，我来帮你调研国内 personal agent 发展现状，并整理成一份报告。",
-		"“行业调研”已完成。\n\n已整理国内个人 AI 助手发展报告。",
+		"已整理国内个人 AI 助手发展报告。",
 	]);
 	assert.equal(completedTranscript[1]?.request, "", "the completion notice should not render a duplicate user message");
+	assert.deepEqual(completedTranscript[1]?.completionNotice, { workerName: "行业调研", state: "succeeded" });
 	assert.equal((await coordinator.listConversation(PersonalAgentCoordinator.conversationId)).length, 2, "refreshing the transcript should not duplicate the completion notice");
 	const restored = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding);
 	assert.equal((await restored.listConversation(PersonalAgentCoordinator.conversationId)).length, 2, "the completion notice should persist across coordinator reloads");
