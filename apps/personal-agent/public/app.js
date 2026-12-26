@@ -2393,6 +2393,11 @@ function loadTasks() {
 	return taskListRefreshPromise;
 }
 
+async function loadTasksAfterCoordinatorReply() {
+	if (taskListRefreshPromise) await taskListRefreshPromise;
+	await loadTasks();
+}
+
 async function refreshTasks() {
 	listRefreshing = true;
 	try {
@@ -2689,7 +2694,7 @@ async function sendPendingSubmission() {
 			if (current) updateTask({ ...current, summary: text, state: "running", updatedAt: new Date().toISOString() });
 		});
 		if (!isResearchTask(task)) throw new Error("服务未返回有效任务，正在使用相同请求编号重试。");
-		if (coordinatorConversation) await loadTasks();
+		if (coordinatorConversation) await loadTasksAfterCoordinatorReply();
 		const shouldFollowSubmission = submissionShouldFollowNavigation && submissionNavigationVersion === conversationNavigationVersion;
 		clearPendingSubmission();
 		const continuingFromProactiveHistory = shouldFollowSubmission && activeView === "proactive" && proactiveScreen === "detail";
