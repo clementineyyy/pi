@@ -46,6 +46,7 @@ test("a worker is immediately available when its coordinator reply is shown", { 
 	await browser.evaluate("const input = document.querySelector('#task-request'); input.value = 'Research recent personal agents.'; input.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#task-form').requestSubmit()");
 	await browser.waitFor("document.querySelector('.open-coordinated-task') !== null");
 	assert.ok(taskListReads >= 2, "the app should reload worker tasks when the coordinator reply arrives");
+	await browser.waitFor("document.querySelector('#task-list')?.textContent.includes('国内 Personal Agent 调研') === true");
 	assert.match(await browser.evaluate<string>("document.querySelector('#task-list')?.textContent ?? ''"), /国内 Personal Agent 调研/u, "the sidebar should contain the worker before the task context button is available");
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('.coordinator-overview-summary') !== null"), false, "the main conversation should not show a task overview summary");
 	await browser.click("#worker-menu-trigger");
