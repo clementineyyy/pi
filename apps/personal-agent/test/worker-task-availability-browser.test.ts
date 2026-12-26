@@ -42,7 +42,7 @@ test("a worker is immediately available when its coordinator reply is shown", { 
 	const address = server.address() as AddressInfo;
 	browser = await startChromium(chromium!);
 	await browser.navigate(`http://127.0.0.1:${address.port}/?conversation=coordinator-overview`);
-	await browser.waitFor("document.documentElement.classList.contains('is-loading-initial-main-conversation') === false");
+	await browser.waitFor("document.documentElement?.classList.contains('is-loading-initial-main-conversation') === false");
 	await browser.evaluate("const input = document.querySelector('#task-request'); input.value = 'Research recent personal agents.'; input.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#task-form').requestSubmit()");
 	await browser.waitFor("document.querySelector('.open-coordinated-task') !== null");
 	assert.ok(taskListReads >= 2, "the app should reload worker tasks when the coordinator reply arrives");
