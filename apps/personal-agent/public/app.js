@@ -2376,8 +2376,9 @@ function readPendingSubmission() {
 			typeof value.request === "string" &&
 			(value.mode === "chat" || value.mode === "research") &&
 			(value.conversationId === undefined || typeof value.conversationId === "string") &&
+			(value.createConversation === undefined || value.createConversation === true) &&
 			(value.delivery === undefined || value.delivery === "steer" || value.delivery === "followUp")
-		) return { requestId: value.requestId, request: value.request, mode: value.mode, ...(value.conversationId === undefined ? {} : { conversationId: value.conversationId }) };
+		) return { requestId: value.requestId, request: value.request, mode: value.mode, ...(value.conversationId === undefined ? {} : { conversationId: value.conversationId }), ...(value.createConversation === true ? { createConversation: true } : {}) };
 	} catch {
 		// Ignore malformed local storage and allow the normal chat UI to load.
 	}
@@ -2691,6 +2692,21 @@ async function sendPendingSubmission() {
 	updateCharacterCount();
 	try {
 		const submissionNavigationVersion = pendingSubmissionNavigationVersion;
+		if (submission.createConversation) {
+			const created = await readJson(await fetch("/api/coordinator/conversations", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Accept: "application/json" },
+				body: JSON.stringify({ conversationId: submission.conversationId }),
+				signal: AbortSignal.timeout(20_000),
+			}));
+			submission.conversationId = created.conversationId;
+			delete submission.createConversation;
+			if (!persistPendingSubmission(submission)) throw new Error("无法保存待发送消息状态。");
+			coordinatorOverview = created;
+			coordinatorOverviewLoaded = true;
+			connectConversationStream(created.conversationId);
+			renderConversation();
+		}
 		const response = await fetch("/api/tasks", {
 			method: "POST",
 			headers: { "Content-Type": "application/json", Accept: coordinatorConversation ? "text/event-stream" : "application/json" },
@@ -3483,27 +3499,27 @@ taskForm.addEventListener("submit", async (event) => {
 	const request = requestInput.value.trim();
 	if (!request) return requestInput.focus();
 	formMessage.textContent = "";
-	if (!selectedConversationId) {
-		try {
-			const created = await readJson(await fetch("/api/coordinator/conversations", { method: "POST", headers: { Accept: "application/json" } }));
-			const entry = { conversationId: created.conversationId, title: created.title || "新对话", recency: new Date().toISOString() };
-			mainConversationEntries.push(entry);
-			allConversationEntries.push(entry);
-			selectedConversationId = created.conversationId;
-			coordinatorOverview = created;
-			coordinatorOverviewLoaded = true;
-			conversationSelectionInitialized = true;
-			conversationNavigationVersion++;
-			updateUrlState("push");
-			renderHistory();
-			connectConversationStream(created.conversationId);
-		} catch { /* legacy task service accepts messages without an explicit conversation id */ }
+	const createConversation = selectedConversationId === null;
+	if (createConversation) {
+		selectedConversationId = `main-conversation-${crypto.randomUUID()}`;
+		coordinatorOverview = { conversationId: selectedConversationId, title: "新对话", messages: [], tasks: [], summary: "" };
+		coordinatorOverviewLoaded = true;
+		conversationSelectionInitialized = true;
+		conversationNavigationVersion++;
+		updateUrlState("push");
+		const entry = { conversationId: selectedConversationId, title: "新对话", recency: new Date().toISOString() };
+		mainConversationEntries.push(entry);
+		allConversationEntries.push(entry);
+		renderHistory();
+		connectConversationStream(selectedConversationId);
+		renderConversation();
 	}
 	const submission = {
 		requestId: crypto.randomUUID(),
 		request,
 		mode: searchEnabled ? "research" : "chat",
 		...(selectedConversationId ? { conversationId: selectedConversationId } : {}),
+		...(createConversation ? { createConversation: true } : {}),
 	};
 	pendingSubmissionShouldFollowNavigation = true;
 	if (!persistPendingSubmission(submission)) return;

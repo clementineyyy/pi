@@ -284,10 +284,13 @@ async function handleRequest(
 	if (request.method === "GET" && url.pathname === "/api/memories") return writeJson(response, 200, await tasks.listMemories());
 	if (request.method === "POST" && url.pathname === "/api/coordinator/conversations") {
 		if (!workerPool) return writeJson(response, 503, { error: "The coordinator is not configured." });
-		const id = `main-conversation-${crypto.randomUUID()}`;
+		let input: unknown;
+		try { input = await readRequest(request); } catch (error) { return writeJson(response, 400, { error: errorText(error) }); }
+		if (!isCreateCoordinatorConversationRequest(input)) return writeJson(response, 400, { error: "Provide a valid main conversation id." });
+		const id = input.conversationId;
 		const created = await PersonalAgentCoordinator.open(runtimeEnvironment.AGENT_COORDINATOR_STATE_DIR ?? resolve(process.cwd(), "state", "coordinator"), workerPool, modelRuntime, () => tasks.listMemories(), onboarding, Date.now, id);
 		coordinators.set(id, created);
-		return writeJson(response, 201, await created.overview());
+		return writeJson(response, 201, { conversationId: id, title: "新对话", messages: [], tasks: [], summary: "" });
 	}
 	if (request.method === "GET" && url.pathname === "/api/coordinator/overview") {
 		const id = url.searchParams.get("conversationId") ?? PersonalAgentCoordinator.conversationId;
@@ -1267,6 +1270,11 @@ function isCreateTaskRequest(value: unknown): value is CreateTaskRequest {
 		(!("delivery" in value) || value.delivery === undefined || value.delivery === "steer" || value.delivery === "followUp") &&
 		(!("fileReferences" in value) || value.fileReferences === undefined || isTaskFileReferences(value.fileReferences))
 	);
+}
+
+function isCreateCoordinatorConversationRequest(value: unknown): value is { readonly conversationId: string } {
+	return value !== null && typeof value === "object" && !Array.isArray(value) &&
+		"conversationId" in value && typeof value.conversationId === "string" && /^main-conversation-[a-zA-Z0-9-]{1,64}$/u.test(value.conversationId);
 }
 
 function isCoordinatorOnboardingInput(value: unknown): value is CoordinatorOnboardingInput {
