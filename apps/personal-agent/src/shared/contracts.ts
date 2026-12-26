@@ -32,6 +32,7 @@ export type TaskFileReference = {
 export type CoordinatorCompletionNotice = {
 	readonly workerName: string;
 	readonly state: "succeeded" | "failed";
+	readonly taskId?: string;
 };
 
 export type ResearchTask = {

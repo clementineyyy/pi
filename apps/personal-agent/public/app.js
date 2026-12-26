@@ -1688,12 +1688,12 @@ function renderTaskTurn(container, task) {
 			? `“${task.completionNotice.workerName}”已完成。`
 			: `“${task.completionNotice.workerName}”未能完成。`;
 		notice.append(icon, title);
-		if (task.coordinatedTaskId) {
+		if (task.completionNotice.taskId) {
 			const taskDetail = document.createElement("button");
 			taskDetail.type = "button";
 			taskDetail.className = "open-coordinated-task";
 			taskDetail.textContent = "打开任务上下文";
-			taskDetail.addEventListener("click", () => openWorkerContext(task.coordinatedTaskId));
+			taskDetail.addEventListener("click", () => openWorkerContext(task.completionNotice.taskId));
 			notice.append(taskDetail);
 		}
 		assistantMessage.body.append(notice);
@@ -2455,7 +2455,7 @@ async function loadCoordinatorOverview() {
 			coordinatorOverview = await readJson(response);
 			const value = coordinatorOverview;
 			const existing = tasks.filter((task) => task.conversationId !== value.conversationId);
-			const messages = value.messages.map((message) => ({ id: message.kind === "task_completion" ? `overview-task-completion-${message.taskId}` : `overview-message-${message.id}`, conversationId: value.conversationId, mode: "chat", request: message.request, conversationTitle: value.title, state: "succeeded", createdAt: message.createdAt, updatedAt: message.createdAt, summary: message.response, sources: [], ...(message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }), ...(message.completionNotice === undefined ? {} : { completionNotice: message.completionNotice }) }));
+			const messages = value.messages.map((message) => ({ id: message.kind === "task_completion" ? `overview-task-completion-${message.taskId}` : `overview-message-${message.id}`, conversationId: value.conversationId, mode: "chat", request: message.request, conversationTitle: value.title, state: "succeeded", createdAt: message.createdAt, updatedAt: message.createdAt, summary: message.response, sources: [], ...(message.kind === "task_completion" || message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }), ...(message.completionNotice === undefined ? {} : { completionNotice: message.completionNotice }) }));
 			tasks = [...existing, ...messages];
 			loaded = true;
 		}

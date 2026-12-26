@@ -153,7 +153,7 @@ export class PersonalAgentCoordinator {
 			updatedAt: message.createdAt,
 			summary: message.response,
 			sources: [],
-			...(message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }),
+			...(message.kind === "task_completion" || message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }),
 			...(message.completionNotice === undefined ? {} : { completionNotice: message.completionNotice }),
 		}));
 	}
@@ -181,7 +181,7 @@ export class PersonalAgentCoordinator {
 					createdAt: task.updatedAt,
 					kind: "task_completion",
 					taskId: task.id,
-					completionNotice: { workerName, state: task.state === "failed" ? "failed" : "succeeded" },
+					completionNotice: { workerName, state: task.state === "failed" ? "failed" : "succeeded", taskId: task.id },
 				});
 			}
 			if (completedTasks.length > 0) await this.save();
@@ -385,9 +385,9 @@ function compareMessageRecency(left: CoordinatorMessage, right: CoordinatorMessa
 function migrateCompletionMessage(message: CoordinatorMessage): CoordinatorMessage {
 	if (message.kind !== "task_completion" || message.completionNotice !== undefined) return message;
 	const succeeded = /^“(.+?)”已完成。\n\n([\s\S]*)$/u.exec(message.response);
-	if (succeeded) return { ...message, response: succeeded[2]!, completionNotice: { workerName: succeeded[1]!, state: "succeeded" } };
+	if (succeeded) return { ...message, response: succeeded[2]!, completionNotice: { workerName: succeeded[1]!, state: "succeeded", ...(message.taskId === undefined ? {} : { taskId: message.taskId }) } };
 	const failed = /^“(.+?)”未能完成：([\s\S]*)$/u.exec(message.response);
-	if (failed) return { ...message, response: failed[2]!, completionNotice: { workerName: failed[1]!, state: "failed" } };
+	if (failed) return { ...message, response: failed[2]!, completionNotice: { workerName: failed[1]!, state: "failed", ...(message.taskId === undefined ? {} : { taskId: message.taskId }) } };
 	return message;
 }
 
@@ -414,7 +414,7 @@ function isCoordinatorSnapshot(value: unknown): value is CoordinatorSnapshot {
 }
 
 function isCoordinatorCompletionNotice(value: unknown): value is CoordinatorCompletionNotice {
-	return isRecord(value) && typeof value.workerName === "string" && (value.state === "succeeded" || value.state === "failed");
+	return isRecord(value) && typeof value.workerName === "string" && (value.state === "succeeded" || value.state === "failed") && (value.taskId === undefined || typeof value.taskId === "string");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
