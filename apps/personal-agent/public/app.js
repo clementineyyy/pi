@@ -2402,14 +2402,25 @@ function replaceConversationTasks(conversationId, snapshot) {
 		void loadTasks();
 		return;
 	}
+	const pendingTask = pendingSubmissionTask(conversationId);
 	tasks = tasks.filter((task) => (task.conversationId || task.id) !== conversationId);
 	tasks.push(...snapshot.filter((task) => task.conversationId === conversationId));
+	if (pendingTask && !tasks.some((task) => task.id === pendingTask.id)) tasks.push(pendingTask);
 	renderHistory();
 	if (tasks.find((task) => task.id === selectedWorkerContextTaskId)?.conversationId === conversationId) renderWorkerContext();
 	if (conversationId === selectedConversationId) {
 		renderConversation();
 		updateCharacterCount();
 	}
+}
+
+function pendingSubmissionTask(conversationId) {
+	if (pendingSubmission === undefined) return undefined;
+	const pendingConversationId = pendingSubmission.conversationId ?? selectedConversationId ?? "coordinator-overview";
+	if (pendingConversationId !== conversationId) return undefined;
+	const pendingIsCoordinatorConversation = pendingSubmissionShouldFollowNavigation && (pendingConversationId === "coordinator-overview" || pendingConversationId.startsWith("main-conversation-"));
+	const pendingTaskId = `${pendingIsCoordinatorConversation ? "overview-message" : "pending"}-${pendingSubmission.requestId}`;
+	return tasks.find((task) => task.id === pendingTaskId);
 }
 
 function loadTasks() {
@@ -2427,10 +2438,7 @@ async function refreshTasks() {
 	listRefreshing = true;
 	try {
 		const body = await readJson(await fetch("/api/tasks", { headers: { Accept: "application/json" } }));
-		const pendingConversationId = pendingSubmission?.conversationId;
-		const pendingIsCoordinatorConversation = pendingSubmissionShouldFollowNavigation && (pendingConversationId === "coordinator-overview" || pendingConversationId?.startsWith("main-conversation-"));
-		const pendingTaskId = pendingSubmission === undefined ? undefined : `${pendingIsCoordinatorConversation ? "overview-message" : "pending"}-${pendingSubmission.requestId}`;
-		const pendingTask = pendingTaskId === undefined ? undefined : tasks.find((task) => task.id === pendingTaskId);
+		const pendingTask = pendingSubmissionTask(pendingSubmission?.conversationId ?? selectedConversationId ?? "coordinator-overview");
 		tasks = Array.isArray(body) ? body : Array.isArray(body.tasks) ? body.tasks : [];
 		if (pendingTask && !tasks.some((task) => task.id === pendingTask.id)) tasks.push(pendingTask);
 		try {
