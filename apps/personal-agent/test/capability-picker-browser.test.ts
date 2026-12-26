@@ -15,6 +15,8 @@ test(
 	{ skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 45_000 },
 	async (t) => {
 		let submittedRequest: CreateTaskRequest | undefined;
+		let signalTaskSubmitted: (() => void) | undefined;
+		const taskSubmitted = new Promise<void>((resolve) => { signalTaskSubmitted = resolve; });
 		const server = createServer(async (request, response) => {
 			const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
 			if (request.method === "GET" && (pathname === "/" || pathname === "/index.html"))
@@ -23,8 +25,13 @@ test(
 			if (request.method === "GET" && pathname === "/markdown-it.min.js") return sendAsset(response, "markdown-it.min.js", "text/javascript; charset=utf-8");
 			if (request.method === "GET" && pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
 			if (request.method === "GET" && pathname === "/api/tasks") return writeJson(response, []);
+			if (request.method === "POST" && pathname === "/api/coordinator/conversations") {
+				const input = JSON.parse(await requestText(request)) as { readonly conversationId: string };
+				return writeJson(response, { conversationId: input.conversationId, title: "新对话", messages: [], tasks: [], summary: "" }, 201);
+			}
 			if (request.method === "POST" && pathname === "/api/tasks") {
 				submittedRequest = await readTaskRequest(request);
+				signalTaskSubmitted?.();
 				return writeJson(response, {
 					id: "selected-search-task",
 					conversationId: "selected-search-conversation",
@@ -102,6 +109,7 @@ test(
 			document.querySelector("#task-form").requestSubmit();
 		})()`);
 		await browser.waitFor(`document.querySelector("#form-message")?.textContent === "已发送给 Cooky。"`);
+		await taskSubmitted;
 		assert.equal(submittedRequest?.request, "Search for current public information.");
 		assert.equal(submittedRequest?.mode, "research");
 
@@ -145,9 +153,13 @@ async function sendAsset(response: ServerResponse, fileName: "index.html" | "app
 }
 
 async function readTaskRequest(request: IncomingMessage): Promise<CreateTaskRequest> {
+	return JSON.parse(await requestText(request)) as CreateTaskRequest;
+}
+
+async function requestText(request: AsyncIterable<Uint8Array>): Promise<string> {
 	const chunks: Buffer[] = [];
 	for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-	return JSON.parse(Buffer.concat(chunks).toString("utf8")) as CreateTaskRequest;
+	return Buffer.concat(chunks).toString("utf8");
 }
 
 function writeJson(response: ServerResponse, value: unknown, status = 200): void {

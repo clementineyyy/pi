@@ -19,6 +19,8 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 	];
 	const decisions: unknown[] = [];
 	const submissions: unknown[] = [];
+	let signalTaskSubmitted: (() => void) | undefined;
+	const taskSubmitted = new Promise<void>((resolve) => { signalTaskSubmitted = resolve; });
 	const memories: { id: string; category: string; content: string; createdAt: string; path: string; markdown: string }[] = [];
 	const server = createServer(async (request, response) => {
 		const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
@@ -27,6 +29,10 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 		if (request.method === "GET" && pathname === "/markdown-it.min.js") return sendAsset(response, "markdown-it.min.js", "text/javascript; charset=utf-8");
 		if (request.method === "GET" && pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
 		if (request.method === "GET" && pathname === "/memory-suggestion.svg") return sendAsset(response, "memory-suggestion.svg", "image/svg+xml");
+		if (request.method === "POST" && pathname === "/api/coordinator/conversations") {
+			const input = JSON.parse(await requestText(request)) as { readonly conversationId: string };
+			return writeJson(response, { conversationId: input.conversationId, title: "新对话", messages: [], tasks: [], summary: "" }, 201);
+		}
 		if (request.method === "GET" && pathname === "/api/memory-proposals") return writeJson(response, proposals);
 		if (request.method === "GET" && pathname === "/api/memories") return writeJson(response, memories);
 		if (request.method === "POST" && pathname === "/api/memories") {
@@ -48,6 +54,7 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 		}
 		if (request.method === "POST" && pathname === "/api/tasks") {
 			submissions.push(JSON.parse(await requestText(request)));
+			signalTaskSubmitted?.();
 			return writeJson(response, { id: "new-task", conversationId: "new-conversation", mode: "chat", request: "Independent task", state: "queued", createdAt: "2026-12-18T00:00:00.000Z", updatedAt: "2026-12-18T00:00:00.000Z", sources: [] }, 202);
 		}
 		writeJson(response, { error: "Not found" }, 404);
@@ -67,6 +74,7 @@ test("memory cards persist, queue one at a time, and do not block task submissio
 
 	await browser.evaluate("document.querySelector('#task-request').value = 'Continue the independent task'; document.querySelector('#task-form').requestSubmit()");
 	await browser.waitFor("document.querySelector('#form-message')?.textContent?.includes('已发送')");
+	await taskSubmitted;
 	assert.equal(submissions.length, 1);
 	assert.equal(await browser.evaluate<string>("document.querySelector('#memory-proposal-content')?.textContent ?? ''"), "Use concise answers.");
 
