@@ -1214,7 +1214,7 @@ function renderWorkerConversationMenu() {
 	const latestTaskByConversation = new Map();
 	for (const task of tasks
 		.filter((task) => task.workerId && !task.parentTaskId)
-		.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))) {
+		.sort(compareTaskRecency)) {
 		if (!latestTaskByConversation.has(task.conversationId)) latestTaskByConversation.set(task.conversationId, task);
 	}
 	const menuTasks = isWorkerConversation ? subagentTasks : [...latestTaskByConversation.values()];
@@ -1244,6 +1244,10 @@ function renderWorkerConversationMenu() {
 		button.append(title, state);
 		workerMenuPopup.append(button);
 	}
+}
+
+function compareTaskRecency(left, right) {
+	return right.updatedAt.localeCompare(left.updatedAt) || right.createdAt.localeCompare(left.createdAt);
 }
 
 function taskStateLabel(state) {
@@ -1905,7 +1909,11 @@ function createOnboardingChoice(label, selected, onSelect) {
 }
 
 function renderCoordinatorOverviewSummary() {
-	const roots = (coordinatorOverview?.tasks ?? []).filter((task) => task.workerId && !task.parentTaskId && (task.state === "succeeded" || task.state === "failed"));
+	const latestRootByConversation = new Map();
+	for (const task of (coordinatorOverview?.tasks ?? []).filter((item) => item.workerId && !item.parentTaskId).sort(compareTaskRecency)) {
+		if (!latestRootByConversation.has(task.conversationId)) latestRootByConversation.set(task.conversationId, task);
+	}
+	const roots = [...latestRootByConversation.values()].filter((task) => task.state === "succeeded" || task.state === "failed");
 	if (roots.length === 0) return;
 	const summary = document.createElement("section");
 	summary.className = "coordinator-overview-summary";
@@ -1913,7 +1921,9 @@ function renderCoordinatorOverviewSummary() {
 	const title = document.createElement("strong");
 	title.textContent = "任务总览";
 	const status = document.createElement("p");
-	status.textContent = `${roots.length} 项任务已完成。`;
+	const succeededCount = roots.filter((task) => task.state === "succeeded").length;
+	const failedCount = roots.length - succeededCount;
+	status.textContent = failedCount === 0 ? `${succeededCount} 项任务已完成。` : `${succeededCount} 项任务已完成，${failedCount} 项失败。`;
 	summary.append(title, status);
 	conversationContent.append(summary);
 }
