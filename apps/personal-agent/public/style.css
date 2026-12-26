@@ -166,6 +166,8 @@ body:has(.chat-view.has-worker-context) { position: fixed; inset: 0; overflow: h
 .current-conversation-title { min-width: 0; transform: translateY(2px); color: #414247; font-size: 12px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
 .conversation-scroll { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; padding: 18px 24px 24px; scroll-behavior: smooth; }
 .conversation-content { display: flex; width: min(100%, 770px); flex: 1; flex-direction: column; align-self: center; margin: 0 auto; }
+.conversation-loading { display: flex; min-height: min(68vh, 690px); align-items: center; justify-content: center; gap: 10px; color: var(--foreground-muted); font-size: 13px; }
+.conversation-loading-spinner { width: 15px; height: 15px; border: 2px solid var(--accent-soft); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 .welcome-state { display: flex; min-height: min(68vh, 690px); flex-direction: column; align-items: center; justify-content: center; padding: 70px 0 40px; text-align: center; }
 .welcome-symbol { display: grid; width: 52px; height: 52px; place-items: center; margin-bottom: 17px; border: 1px solid #f6d9e7; border-radius: 17px; background: linear-gradient(145deg, #fff5f9, #fff); }
 .welcome-state h1 { margin: 0; color: #292a2e; font-size: clamp(24px, 3vw, 30px); font-weight: 600; letter-spacing: -.8px; }

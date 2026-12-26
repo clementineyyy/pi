@@ -105,6 +105,7 @@ const views = {
 let tasks = [];
 let coordinatorOverview;
 let coordinatorOverviewLoaded = false;
+let coordinatorOverviewLoadingConversationId;
 let mainConversationEntries = [];
 let allConversationEntries = [];
 let onboardingStep = 0;
@@ -1641,6 +1642,18 @@ function renderConversation() {
 	conversationContent.replaceChildren();
 	const conversation = conversations().find((item) => item.id === selectedConversationId);
 	if (!conversation) {
+		if (coordinatorOverviewLoadingConversationId === selectedConversationId) {
+			const loading = document.createElement("div");
+			loading.className = "conversation-loading";
+			loading.setAttribute("role", "status");
+			loading.setAttribute("aria-busy", "true");
+			const spinner = document.createElement("span");
+			spinner.className = "conversation-loading-spinner";
+			spinner.setAttribute("aria-hidden", "true");
+			loading.append(spinner, document.createTextNode("正在打开主对话…"));
+			conversationContent.append(loading);
+			return;
+		}
 		if (selectedConversationId?.startsWith("main-conversation-") && coordinatorOverview?.messages.length === 0) {
 			conversationContent.append(createWelcome());
 			return;
@@ -2282,6 +2295,10 @@ function openConversation(conversationId, historyMode = "push") {
 	conversationSelectionInitialized = true;
 	conversationNavigationVersion++;
 	selectedConversationId = conversationId;
+	if (conversationId === "coordinator-overview" || conversationId.startsWith("main-conversation-")) {
+		coordinatorOverviewLoadingConversationId = conversationId;
+		coordinatorOverviewLoaded = false;
+	}
 	showView("chat", "restore");
 	updateUrlState(historyMode);
 	renderConversation();
@@ -2447,6 +2464,7 @@ async function refreshTasks() {
 async function loadCoordinatorOverview() {
 	let loaded = false;
 	const requestedId = selectedConversationId || "coordinator-overview";
+	coordinatorOverviewLoadingConversationId = requestedId;
 	try {
 		const response = await fetch(`/api/coordinator/overview?conversationId=${encodeURIComponent(requestedId)}`, { headers: { Accept: "application/json" } });
 		if (response.status === 404) {
@@ -2468,6 +2486,7 @@ async function loadCoordinatorOverview() {
 		coordinatorOverview = undefined;
 	} finally {
 		if (loaded) coordinatorOverviewLoaded = true;
+		if (coordinatorOverviewLoadingConversationId === requestedId) coordinatorOverviewLoadingConversationId = undefined;
 		if (loaded && (selectedConversationId === requestedId || selectedConversationId === null)) renderConversation();
 	}
 }
