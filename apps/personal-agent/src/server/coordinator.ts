@@ -18,6 +18,7 @@ export type CoordinatorMessage = {
 	readonly request: string;
 	readonly response: string;
 	readonly createdAt: string;
+	readonly kind?: "task_completion";
 	readonly taskId?: string;
 };
 
@@ -63,6 +64,7 @@ export class PersonalAgentCoordinator {
 	private snapshot: CoordinatorSnapshot = { version: OVERVIEW_VERSION, title: "主对话", messages: [] };
 	private routeTail: Promise<void> = Promise.resolve();
 	private saveTail: Promise<void> = Promise.resolve();
+	private completionSyncTail: Promise<void> = Promise.resolve();
 
 	private constructor(stateDirectory: string, pool: PersonalAgentWorkerPool, modelRuntime: ModelRuntime, readMemories: () => Promise<readonly UserMemory[]>, onboarding: CoordinatorOnboardingStore, conversationId: string, now: () => number) {
 		this.conversationId = conversationId;
@@ -110,6 +112,7 @@ export class PersonalAgentCoordinator {
 
 	/** Returns the overview transcript, task tree, and current task-result summary. */
 	async overview(): Promise<CoordinatorOverview> {
+		await this.syncCompletedTaskMessages();
 		const tasks = this.tasksForMessages(await this.pool.list());
 		const terminal = tasks.filter((task) => task.parentTaskId === undefined && (task.state === "succeeded" || task.state === "failed"));
 		const summary = terminal.length === 0
@@ -119,7 +122,7 @@ export class PersonalAgentCoordinator {
 		return {
 			conversationId: this.conversationId,
 			title: this.snapshot.title,
-			messages: [...this.snapshot.messages],
+			messages: [...this.snapshot.messages].sort(compareMessageRecency),
 			tasks,
 			summary,
 			...(onboarding === undefined ? {} : { onboarding }),
@@ -133,8 +136,8 @@ export class PersonalAgentCoordinator {
 
 	/** Lists overview messages as conversation task records for the existing transcript renderer. */
 	listMessages(): readonly ResearchTask[] {
-		return this.snapshot.messages.map((message) => ({
-			id: `overview-message-${message.id}`,
+		return [...this.snapshot.messages].sort(compareMessageRecency).map((message) => ({
+			id: message.kind === "task_completion" ? `overview-task-completion-${message.taskId}` : `overview-message-${message.id}`,
 			conversationId: this.conversationId,
 			mode: "chat",
 			request: message.request,
@@ -144,13 +147,40 @@ export class PersonalAgentCoordinator {
 			updatedAt: message.createdAt,
 			summary: message.response,
 			sources: [],
-			...(message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }),
+			...(message.kind === "task_completion" || message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }),
 		}));
 	}
 
 	/** Lists coordinator replies in their persisted conversation order. */
 	async list(): Promise<readonly ResearchTask[]> {
+		await this.syncCompletedTaskMessages();
 		return this.listMessages();
+	}
+
+	private syncCompletedTaskMessages(): Promise<void> {
+		this.completionSyncTail = this.completionSyncTail.catch(() => {}).then(async () => {
+			const assignedTaskIds = new Set(this.snapshot.messages.flatMap((message) => message.kind !== "task_completion" && message.taskId !== undefined ? [message.taskId] : []));
+			const notifiedTaskIds = new Set(this.snapshot.messages.filter((message) => message.kind === "task_completion").map((message) => message.taskId));
+			const completedTasks = (await this.pool.list())
+				.filter((task) => assignedTaskIds.has(task.id) && !notifiedTaskIds.has(task.id) && !task.parentTaskId && !task.responseDiscarded && (task.state === "succeeded" || task.state === "failed"))
+				.sort((left, right) => left.updatedAt.localeCompare(right.updatedAt));
+			for (const task of completedTasks) {
+				const workerName = task.workerName || task.conversationTitle || "任务";
+				const response = task.state === "succeeded"
+					? `“${workerName}”已完成。\n\n${task.summary || "任务已完成。"}`
+					: `“${workerName}”未能完成：${task.failure || "任务执行失败。"}`;
+				this.snapshot.messages.push({
+					id: `completion-${task.id}`,
+					request: "",
+					response,
+					createdAt: task.updatedAt,
+					kind: "task_completion",
+					taskId: task.id,
+				});
+			}
+			if (completedTasks.length > 0) await this.save();
+		});
+		return this.completionSyncTail;
 	}
 
 	private tasksForMessages(tasks: readonly CoordinatedTask[]): readonly CoordinatedTask[] {
@@ -192,6 +222,7 @@ export class PersonalAgentCoordinator {
 	/** Deletes overview messages while leaving independently assigned task contexts intact. */
 	async delete(): Promise<boolean> {
 		await this.routeTail;
+		await this.completionSyncTail.catch(() => {});
 		await this.saveTail.catch(() => {});
 		await this.pool.deleteConversationsForTasks(this.snapshot.messages.flatMap((message) => message.taskId === undefined ? [] : [message.taskId]));
 		this.snapshot.messages = [];
@@ -202,6 +233,7 @@ export class PersonalAgentCoordinator {
 	/** Clears the overview transcript and first-use profile for account deletion. */
 	async clearAccountData(): Promise<void> {
 		await this.routeTail;
+		await this.completionSyncTail.catch(() => {});
 		this.snapshot = { version: OVERVIEW_VERSION, title: "主对话", messages: [] };
 		await this.save();
 		await this.onboarding.clear();
@@ -260,7 +292,7 @@ export class PersonalAgentCoordinator {
 	}
 
 	private async decide(request: string, tasks: readonly CoordinatedTask[], onResponseUpdate: (response: string) => void): Promise<RouteDecision> {
-		const recent = this.snapshot.messages.slice(-12).map(({ request: user, response }) => ({ request: user, response }));
+		const recent = this.snapshot.messages.filter((message) => message.kind !== "task_completion").slice(-12).map(({ request: user, response }) => ({ request: user, response }));
 		const memories = await this.readMemories();
 		const memoryContext = memories.slice(0, 30).map(({ category, content }) => `- [${category}] ${content}`).join("\n").slice(0, 8_000);
 		const preferences = this.onboarding.current();
@@ -340,6 +372,10 @@ function extractPartialResponse(text: string): string | undefined {
 	}
 }
 
+function compareMessageRecency(left: CoordinatorMessage, right: CoordinatorMessage): number {
+	return left.createdAt.localeCompare(right.createdAt) || Number(left.kind === "task_completion") - Number(right.kind === "task_completion");
+}
+
 function decodeRouteDecision(text: string, tasks: readonly CoordinatedTask[], domains: readonly string[]): RouteDecision {
 	let value: unknown;
 	try { value = JSON.parse(text) as unknown; } catch { throw new Error("The coordinator returned an invalid routing decision."); }
@@ -358,7 +394,7 @@ function decodeRouteDecision(text: string, tasks: readonly CoordinatedTask[], do
 
 function isCoordinatorSnapshot(value: unknown): value is CoordinatorSnapshot {
 	return isRecord(value) && value.version === OVERVIEW_VERSION && typeof value.title === "string" && Array.isArray(value.messages) &&
-		value.messages.every((message) => isRecord(message) && typeof message.id === "string" && typeof message.request === "string" && typeof message.response === "string" && typeof message.createdAt === "string" && (message.taskId === undefined || typeof message.taskId === "string")) &&
+		value.messages.every((message) => isRecord(message) && typeof message.id === "string" && typeof message.request === "string" && typeof message.response === "string" && typeof message.createdAt === "string" && (message.kind === undefined || message.kind === "task_completion") && (message.taskId === undefined || typeof message.taskId === "string")) &&
 		(value.onboarding === undefined || (isRecord(value.onboarding) && typeof value.onboarding.agentName === "string" && typeof value.onboarding.userName === "string" && Array.isArray(value.onboarding.languages) && value.onboarding.languages.every((language) => typeof language === "string") && typeof value.onboarding.greeting === "string"));
 }
 

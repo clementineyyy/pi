@@ -29,12 +29,7 @@ test("main conversation messages create new worker tasks without reusing the mai
 	const modelRuntime = {
 		model: {},
 		models: {
-			streamSimple: () => ({
-				result: async () => ({
-					stopReason: "stop",
-					content: [{ type: "text", text: JSON.stringify({ kind: "new_task", response: "已安排 worker 执行。", workerName: "每周优先级整理", domain: "general" }) }],
-				}),
-			}),
+			streamSimple: () => textStream(JSON.stringify({ kind: "new_task", response: "已安排 worker 执行。", workerName: "每周优先级整理", domain: "general" })),
 		},
 	} as unknown as ModelRuntime;
 	const coordinator = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding);
@@ -62,12 +57,7 @@ test("the coordinator prompt ends with the authoritative runtime date and time",
 		models: {
 			streamSimple: (_model: unknown, context: { readonly systemPrompt?: string }) => {
 				systemPrompt = context.systemPrompt;
-				return {
-					result: async () => ({
-						stopReason: "stop",
-						content: [{ type: "text", text: JSON.stringify({ kind: "conversation", response: "今天是当前日期。" }) }],
-					}),
-				};
+				return textStream(JSON.stringify({ kind: "conversation", response: "今天是当前日期。" }));
 			},
 		},
 	} as unknown as ModelRuntime;
@@ -107,12 +97,7 @@ test("the coordinator names each worker in a decomposed assignment", async (t) =
 	const modelRuntime = {
 		model: {},
 		models: {
-			streamSimple: () => ({
-				result: async () => ({
-					stopReason: "stop",
-					content: [{ type: "text", text: JSON.stringify({ kind: "decompose", response: "已分派两项并行工作。", workerName: "报告统筹", subtasks: ["检查产品案例。", "整理行业趋势。"], subtaskNames: ["产品案例整理", "行业趋势分析"] }) }],
-				}),
-			}),
+			streamSimple: () => textStream(JSON.stringify({ kind: "decompose", response: "已分派两项并行工作。", workerName: "报告统筹", subtasks: ["检查产品案例。", "整理行业趋势。"], subtaskNames: ["产品案例整理", "行业趋势分析"] })),
 		},
 	} as unknown as ModelRuntime;
 	const coordinator = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding);
@@ -132,7 +117,7 @@ test("new main conversations persist independently from the original transcript"
 	const modelRuntime = {
 		model: {},
 		models: {
-			streamSimple: () => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: JSON.stringify({ kind: "conversation", response: "收到。", title: "新的对话主题" }) }] }) }),
+			streamSimple: () => textStream(JSON.stringify({ kind: "conversation", response: "收到。", title: "新的对话主题" })),
 		},
 	} as unknown as ModelRuntime;
 	const original = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding);
@@ -149,11 +134,11 @@ test("deleting a main conversation removes its persisted transcript", async (t) 
 	const directory = await mkdtemp(join(tmpdir(), "pi-coordinator-main-delete-"));
 	t.after(async () => rm(directory, { recursive: true, force: true }));
 	const onboarding = await CoordinatorOnboardingStore.open(directory);
-	const pool = { domains: () => ["general"], list: async () => [] } as unknown as PersonalAgentWorkerPool;
+	const pool = { domains: () => ["general"], list: async () => [], deleteConversationsForTasks: async () => {} } as unknown as PersonalAgentWorkerPool;
 	const modelRuntime = {
 		model: {},
 		models: {
-			streamSimple: () => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: JSON.stringify({ kind: "conversation", response: "收到。" }) }] }) }),
+			streamSimple: () => textStream(JSON.stringify({ kind: "conversation", response: "收到。" })),
 		},
 	} as unknown as ModelRuntime;
 	const coordinator = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding, Date.now, "main-conversation-delete-id");
@@ -167,13 +152,13 @@ test("the main transcript omits active worker execution records", async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-coordinator-main-worker-view-"));
 	t.after(async () => rm(directory, { recursive: true, force: true }));
 	const onboarding = await CoordinatorOnboardingStore.open(directory);
-	const activeWorker = { id: "worker-task-active", conversationId: "worker-conversation-1", mode: "chat", request: "Research personal agents.", workerId: "worker-1", depth: 0, urgency: "normal", state: "running", createdAt: "2026-12-23T13:21:00.000Z", updatedAt: "2026-12-23T13:23:00.000Z", summary: "Searching the web.", sources: [], steps: [{ id: "search", summary: "搜索网页", state: "running", updatedAt: "2026-12-23T13:23:00.000Z" }] } as CoordinatedTask;
+	const activeWorker = { id: "worker-task-active", conversationId: "worker-conversation-1", mode: "chat", request: "Research personal agents.", workerName: "行业调研", workerId: "worker-1", depth: 0, urgency: "normal", state: "running", createdAt: "2026-12-23T13:21:00.000Z", updatedAt: "2026-12-23T13:23:00.000Z", summary: "Searching the web.", sources: [], steps: [{ id: "search", summary: "搜索网页", state: "running", updatedAt: "2026-12-23T13:23:00.000Z" }] } as CoordinatedTask;
 	let workerTasks: CoordinatedTask[] = [activeWorker];
 	const pool = { domains: () => ["research"], list: async () => workerTasks, create: async () => activeWorker } as unknown as PersonalAgentWorkerPool;
 	const modelRuntime = {
 		model: {},
 		models: {
-			streamSimple: () => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: JSON.stringify({ kind: "new_task", title: "国内 personal agent 发展调研", response: "好的，我来帮你调研国内 personal agent 发展现状，并整理成一份报告。", domain: "research" }) }] }) }),
+			streamSimple: () => textStream(JSON.stringify({ kind: "new_task", title: "国内 personal agent 发展调研", response: "好的，我来帮你调研国内 personal agent 发展现状，并整理成一份报告。", domain: "research" })),
 		},
 	} as unknown as ModelRuntime;
 	const coordinator = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding);
@@ -184,7 +169,39 @@ test("the main transcript omits active worker execution records", async (t) => {
 	assert.equal(mainTranscript[0]?.summary, "好的，我来帮你调研国内 personal agent 发展现状，并整理成一份报告。");
 	assert.equal(mainTranscript.some((task) => task.steps?.some((step) => step.summary === "搜索网页")), false);
 
-	workerTasks = [{ ...activeWorker, state: "succeeded", updatedAt: "2026-12-23T13:24:00.000Z", summary: "已整理国内个人 AI 助手发展报告。", steps: [] } as CoordinatedTask];
+	workerTasks = [{ ...activeWorker, state: "succeeded", updatedAt: new Date(Date.now() + 1_000).toISOString(), summary: "已整理国内个人 AI 助手发展报告。", steps: [] } as CoordinatedTask];
 	const completedTranscript = await coordinator.listConversation(PersonalAgentCoordinator.conversationId);
-	assert.deepEqual(completedTranscript.map((task) => task.summary), ["好的，我来帮你调研国内 personal agent 发展现状，并整理成一份报告。"]);
+	assert.deepEqual(completedTranscript.map((task) => task.summary), [
+		"好的，我来帮你调研国内 personal agent 发展现状，并整理成一份报告。",
+		"“行业调研”已完成。\n\n已整理国内个人 AI 助手发展报告。",
+	]);
+	assert.equal(completedTranscript[1]?.request, "", "the completion notice should not render a duplicate user message");
+	assert.equal((await coordinator.listConversation(PersonalAgentCoordinator.conversationId)).length, 2, "refreshing the transcript should not duplicate the completion notice");
+	const restored = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding);
+	assert.equal((await restored.listConversation(PersonalAgentCoordinator.conversationId)).length, 2, "the completion notice should persist across coordinator reloads");
 });
+
+test("the main transcript does not announce a discarded worker response", async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-coordinator-discarded-result-"));
+	t.after(async () => rm(directory, { recursive: true, force: true }));
+	const onboarding = await CoordinatorOnboardingStore.open(directory);
+	const discardedWorker = { id: "worker-task-discarded", conversationId: "worker-conversation-1", mode: "chat", request: "Research personal agents.", workerName: "行业调研", workerId: "worker-1", depth: 0, urgency: "normal", state: "failed", responseDiscarded: true, failure: "aborted", createdAt: "2026-12-23T13:21:00.000Z", updatedAt: "2026-12-23T13:23:00.000Z", summary: "Incomplete output.", sources: [] } as CoordinatedTask;
+	const pool = { domains: () => ["research"], list: async () => [discardedWorker], create: async () => discardedWorker } as unknown as PersonalAgentWorkerPool;
+	const modelRuntime = {
+		model: {},
+		models: {
+			streamSimple: () => textStream(JSON.stringify({ kind: "new_task", response: "好的，我来处理。", workerName: "行业调研", domain: "research" })),
+		},
+	} as unknown as ModelRuntime;
+	const coordinator = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding);
+	await coordinator.submit({ requestId: "discarded-main-request", request: "Research personal agents." });
+
+	assert.equal((await coordinator.listConversation(PersonalAgentCoordinator.conversationId)).length, 1);
+});
+
+function textStream(text: string) {
+	return {
+		async *[Symbol.asyncIterator]() { yield { type: "text_delta" as const, delta: text }; },
+		result: async () => ({ stopReason: "stop" as const, content: [{ type: "text" as const, text }] }),
+	};
+}
