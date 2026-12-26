@@ -158,6 +158,11 @@ export class PersonalAgentCoordinator {
 		}));
 	}
 
+	/** Lists worker task IDs still referenced by this coordinator conversation. */
+	referencedTaskIds(): readonly string[] {
+		return this.snapshot.messages.flatMap((message) => message.taskId === undefined ? [] : [message.taskId]);
+	}
+
 	/** Lists coordinator replies in their persisted conversation order. */
 	async list(): Promise<readonly ResearchTask[]> {
 		await this.syncCompletedTaskMessages();
@@ -226,11 +231,12 @@ export class PersonalAgentCoordinator {
 	}
 
 	/** Deletes overview messages while leaving independently assigned task contexts intact. */
-	async delete(): Promise<boolean> {
+	async delete(protectedTaskIds: readonly string[] = []): Promise<boolean> {
 		await this.routeTail;
 		await this.completionSyncTail.catch(() => {});
 		await this.saveTail.catch(() => {});
-		await this.pool.deleteConversationsForTasks(this.snapshot.messages.flatMap((message) => message.taskId === undefined ? [] : [message.taskId]));
+		const protectedTaskIdSet = new Set(protectedTaskIds);
+		await this.pool.deleteConversationsForTasks(this.referencedTaskIds().filter((taskId) => !protectedTaskIdSet.has(taskId)), protectedTaskIds);
 		this.snapshot.messages = [];
 		await rm(this.statePath, { force: true });
 		return true;

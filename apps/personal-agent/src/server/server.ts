@@ -994,7 +994,10 @@ async function handleRequest(
 		}
 		const selectedCoordinator = coordinators.get(id);
 		if (selectedCoordinator) {
-			await selectedCoordinator.delete();
+			const protectedTaskIds = [...coordinators.entries()]
+				.filter(([conversationId]) => conversationId !== id)
+				.flatMap(([, coordinator]) => coordinator.referencedTaskIds());
+			await selectedCoordinator.delete(protectedTaskIds);
 			coordinators.delete(id);
 			if (id === PersonalAgentCoordinator.conversationId)
 				await writeFile(resolve(runtimeEnvironment.AGENT_COORDINATOR_STATE_DIR ?? resolve(process.cwd(), "state", "coordinator"), "coordinator-overview.deleted"), "deleted", "utf8");

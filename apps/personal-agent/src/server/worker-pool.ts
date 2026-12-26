@@ -338,8 +338,12 @@ export class PersonalAgentWorkerPool {
 	}
 
 	/** Deletes worker conversations referenced by a coordinator and their complete task trees. */
-	async deleteConversationsForTasks(taskIds: readonly string[]): Promise<void> {
+	async deleteConversationsForTasks(taskIds: readonly string[], protectedTaskIds: readonly string[] = []): Promise<void> {
 		await this.refresh();
+		const protectedTaskIdSet = new Set(protectedTaskIds);
+		const protectedConversationIds = new Set([...this.tasks.values()]
+			.filter((record) => protectedTaskIdSet.has(record.input.requestId))
+			.map((record) => record.publicConversationId));
 		const targetTaskIds = new Set(taskIds);
 		let expanded = true;
 		while (expanded) {
@@ -357,7 +361,8 @@ export class PersonalAgentWorkerPool {
 		}
 		const conversationIds = new Set([...this.tasks.values()]
 			.filter((record) => targetTaskIds.has(record.input.requestId))
-			.map((record) => record.publicConversationId));
+			.map((record) => record.publicConversationId)
+			.filter((conversationId) => !protectedConversationIds.has(conversationId)));
 		for (const conversationId of conversationIds)
 			if (!await this.deleteConversation(conversationId)) throw new Error(`Worker conversation ${conversationId} could not be deleted.`);
 	}

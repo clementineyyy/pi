@@ -87,6 +87,46 @@ test("the HTTP task API creates and restores tasks through its worker pool", { t
 	assert.equal(conversationsAfterMainDeletion.some((conversation) => conversation.conversationId === completed.conversationId), false, "deleting the main conversation must remove its worker conversation from history");
 });
 
+test("deleting a main-conversation branch preserves its shared worker conversation", { timeout: 30_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-branch-worker-deletion-"));
+	const model = createModelServer();
+	await listen(model);
+	const modelAddress = model.address() as AddressInfo;
+	const service = await startPersonalAgentServer({ env: {
+		AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+		AGENT_MODEL_ID: "branch-worker-deletion-test-model",
+		AGENT_MODEL_API_KEY: "branch-worker-deletion-test-key",
+		AGENT_STORAGE_PATH: join(directory, "coordinator.sqlite"),
+		AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
+		AGENT_MEMORY_DIR: join(directory, "memory"),
+		AGENT_COORDINATOR_STATE_DIR: join(directory, "workers"),
+		AGENT_WORKER_COUNT: "1",
+	} });
+	t.after(async () => { await service.close(); await close(model); await rm(directory, { recursive: true, force: true }); });
+	const origin = `http://127.0.0.1:${service.port}`;
+	const accepted = await fetch(`${origin}/api/tasks`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ requestId: "branch-delete-source-task", request: "Create a worker conversation to share with a branch." }),
+	});
+	assert.equal(accepted.status, 202);
+	const sourceTask = await waitForTask(origin, "branch-delete-source-task");
+	assert.equal(sourceTask.state, "succeeded");
+	const branchResponse = await fetch(`${origin}/api/conversations/coordinator-overview/branches`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ requestId: "branch-delete-source-task" }),
+	});
+	assert.equal(branchResponse.status, 201);
+	const branch = await branchResponse.json() as { readonly conversationId: string };
+	const deleted = await fetch(`${origin}/api/conversations/${encodeURIComponent(branch.conversationId)}`, { method: "DELETE" });
+	assert.equal(deleted.status, 200);
+	const tasks = await fetch(`${origin}/api/tasks`).then((response) => response.json()) as ResearchTask[];
+	assert.equal(tasks.some((task) => task.id === sourceTask.id && task.conversationId === sourceTask.conversationId), true, "deleting a branch must preserve the worker task referenced by the source main conversation");
+	const conversations = await fetch(`${origin}/api/conversations`).then((response) => response.json()) as { readonly conversationId: string }[];
+	assert.equal(conversations.some((conversation) => conversation.conversationId === sourceTask.conversationId), true, "the source worker conversation must remain available after deleting a branch");
+});
+
 test("worker task responses reach the task API before the model finishes streaming", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-worker-stream-"));
 	const model = createStreamingWorkerModelServer();
