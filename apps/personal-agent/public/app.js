@@ -2427,13 +2427,18 @@ async function refreshTasks() {
 	listRefreshing = true;
 	try {
 		const body = await readJson(await fetch("/api/tasks", { headers: { Accept: "application/json" } }));
+		const pendingConversationId = pendingSubmission?.conversationId;
+		const pendingIsCoordinatorConversation = pendingSubmissionShouldFollowNavigation && (pendingConversationId === "coordinator-overview" || pendingConversationId?.startsWith("main-conversation-"));
+		const pendingTaskId = pendingSubmission === undefined ? undefined : `${pendingIsCoordinatorConversation ? "overview-message" : "pending"}-${pendingSubmission.requestId}`;
+		const pendingTask = pendingTaskId === undefined ? undefined : tasks.find((task) => task.id === pendingTaskId);
 		tasks = Array.isArray(body) ? body : Array.isArray(body.tasks) ? body.tasks : [];
+		if (pendingTask && !tasks.some((task) => task.id === pendingTask.id)) tasks.push(pendingTask);
 		try {
 			const entries = await readJson(await fetch("/api/conversations", { headers: { Accept: "application/json" } }));
 			allConversationEntries = entries.map((item) => ({ conversationId: item.conversationId, title: item.title || "主对话", recency: item.recency || "" }));
 			mainConversationEntries = allConversationEntries.filter((item) => item.conversationId === "coordinator-overview" || item.conversationId.startsWith("main-conversation-"));
 		} catch { mainConversationEntries = []; allConversationEntries = []; }
-		if (selectedConversationId === "coordinator-overview" || selectedConversationId?.startsWith("main-conversation-") || !coordinatorOverviewLoaded && tasks.some((task) => task.conversationId === "coordinator-overview"))
+		if ((selectedConversationId === "coordinator-overview" || selectedConversationId?.startsWith("main-conversation-") || !coordinatorOverviewLoaded && tasks.some((task) => task.conversationId === "coordinator-overview")) && !(pendingSubmission?.createConversation === true && pendingSubmission.conversationId === selectedConversationId))
 			await loadCoordinatorOverview();
 		setConnection(true, "服务已连接");
 		if (!conversationSelectionInitialized) {
@@ -3518,7 +3523,6 @@ taskForm.addEventListener("submit", async (event) => {
 		mainConversationEntries.push(entry);
 		allConversationEntries.push(entry);
 		renderHistory();
-		connectConversationStream(selectedConversationId);
 		renderConversation();
 	}
 	const submission = {

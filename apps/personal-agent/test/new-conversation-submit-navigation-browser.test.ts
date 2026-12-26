@@ -12,6 +12,8 @@ const chromium = findChromium();
 test("submitting the first message navigates away from the new-chat welcome screen immediately", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
 	let releaseCreation: (() => void) | undefined;
 	let signalCreationStarted: (() => void) | undefined;
+	let conversationCreated = false;
+	let unknownOverviewRequested = false;
 	const creationStarted = new Promise<void>((resolve) => { signalCreationStarted = resolve; });
 	let conversationId = "";
 	const server = createServer(async (request, response) => {
@@ -22,7 +24,14 @@ test("submitting the first message navigates away from the new-chat welcome scre
 		if (request.method === "GET" && url.pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
 		if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, []);
 		if (request.method === "GET" && url.pathname === "/api/conversations") return writeJson(response, [{ conversationId: "coordinator-overview", title: "主对话", recency: "2026-12-26T00:00:00.000Z" }]);
-		if (request.method === "GET" && url.pathname === "/api/coordinator/overview") return writeJson(response, { conversationId: "coordinator-overview", title: "主对话", messages: [], tasks: [], summary: "" });
+		if (request.method === "GET" && url.pathname === "/api/coordinator/overview") {
+			const requestedId = url.searchParams.get("conversationId");
+			if (requestedId && requestedId !== "coordinator-overview" && !conversationCreated) {
+				unknownOverviewRequested = true;
+				return writeJson(response, { error: "Conversation not found." }, 404);
+			}
+			return writeJson(response, { conversationId: requestedId ?? "coordinator-overview", title: "主对话", messages: [], tasks: [], summary: "" });
+		}
 		if (request.method === "GET" && url.pathname === "/api/conversations/coordinator-overview/events") {
 			response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
 			return;
@@ -34,6 +43,7 @@ test("submitting the first message navigates away from the new-chat welcome scre
 			conversationId = creation.conversationId;
 			signalCreationStarted?.();
 			await new Promise<void>((resolve) => { releaseCreation = resolve; });
+			conversationCreated = true;
 			return writeJson(response, { conversationId: creation.conversationId, title: "新对话", messages: [], tasks: [], summary: "" });
 		}
 		if (request.method === "POST" && url.pathname === "/api/tasks") {
@@ -61,8 +71,11 @@ test("submitting the first message navigates away from the new-chat welcome scre
 	await browser.click("#new-chat");
 	await browser.evaluate("const input = document.querySelector('#task-request'); input.value = 'Start a new conversation.'; input.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#task-form').requestSubmit()");
 	await creationStarted;
+	await browser.click("#refresh-tasks");
+	await new Promise<void>((resolve) => setTimeout(resolve, 100));
 	conversationId = await browser.evaluate<string>("new URLSearchParams(location.search).get('conversation') ?? ''");
 	assert.match(conversationId, /^main-conversation-/u, "the URL should switch to the new main conversation without waiting for the create request response");
+	assert.equal(unknownOverviewRequested, false, "task refresh must not load an overview before its new conversation has been created");
 	assert.equal(await browser.evaluate<boolean>("document.querySelector('#welcome-state') === null"), true, "the new-chat welcome screen should disappear as soon as the first message is submitted");
 	assert.match(await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''"), /Start a new conversation\./u);
 	releaseCreation?.();
@@ -75,8 +88,8 @@ async function sendAsset(response: ServerResponse, fileName: "index.html" | "app
 	response.end(fileName === "index.html" ? source.replace(/<link[^>]+fonts\.googleapis\.com[^>]*>/gu, "") : source);
 }
 
-function writeJson(response: ServerResponse, value: unknown): void {
-	response.writeHead(200, { "Content-Type": "application/json" });
+function writeJson(response: ServerResponse, value: unknown, status = 200): void {
+	response.writeHead(status, { "Content-Type": "application/json" });
 	response.end(JSON.stringify(value));
 }
 
