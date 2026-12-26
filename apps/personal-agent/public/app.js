@@ -1255,7 +1255,7 @@ function taskStateLabel(state) {
 	if (state === "queued") return "排队中";
 	if (state === "running") return "运行中";
 	if (state === "failed") return "失败";
-	if (state === "cancelled") return "已停止";
+	if (state === "cancelled") return "已取消";
 	return "已完成";
 }
 
@@ -1694,11 +1694,13 @@ function renderTaskTurn(container, task) {
 		const icon = document.createElement("span");
 		icon.className = "coordinator-completion-icon";
 		icon.setAttribute("aria-hidden", "true");
-		icon.textContent = task.completionNotice.state === "succeeded" ? "✓" : "!";
+		icon.textContent = task.completionNotice.state === "succeeded" ? "✓" : task.completionNotice.state === "cancelled" ? "×" : "!";
 		const title = document.createElement("strong");
 		title.className = "coordinator-completion-title";
 		title.textContent = task.completionNotice.state === "succeeded"
 			? `“${task.completionNotice.workerName}”已完成。`
+			: task.completionNotice.state === "cancelled"
+			? `“${task.completionNotice.workerName}”已取消。`
 			: `“${task.completionNotice.workerName}”未能完成。`;
 		notice.append(icon, title);
 		if (task.completionNotice.taskId) {
@@ -1728,6 +1730,11 @@ function renderTaskTurn(container, task) {
 			cancel.addEventListener("click", () => void cancelConversation(task.conversationId, cancel));
 			assistantMessage.body.append(cancel);
 		}
+	} else if (task.state === "cancelled") {
+		const answer = document.createElement("div");
+		answer.className = "message-text assistant-answer";
+		answer.textContent = "这条任务已由你手动终止。还有什么需要我继续做的吗？";
+		assistantMessage.body.append(answer);
 	} else if (task.state === "failed") {
 		renderProgressSteps(assistantMessage.body, task);
 		const error = document.createElement("div");

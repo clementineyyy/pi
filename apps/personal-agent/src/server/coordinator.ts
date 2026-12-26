@@ -120,10 +120,10 @@ export class PersonalAgentCoordinator {
 	async overview(): Promise<CoordinatorOverview> {
 		await this.syncCompletedTaskMessages();
 		const tasks = this.tasksForMessages(await this.pool.list());
-		const terminal = tasks.filter((task) => task.parentTaskId === undefined && (task.state === "succeeded" || task.state === "failed"));
+		const terminal = tasks.filter((task) => task.parentTaskId === undefined && (task.state === "succeeded" || task.state === "failed" || task.state === "cancelled"));
 		const summary = terminal.length === 0
 			? "任务正在处理中。"
-			: terminal.map((task) => `${task.request}\n${task.state === "failed" ? task.failure ?? "任务失败。" : task.summary ?? "任务已完成。"}`).join("\n\n");
+			: terminal.map((task) => `${task.request}\n${task.state === "cancelled" ? "任务已由你手动终止。" : task.state === "failed" ? task.failure ?? "任务失败。" : task.summary ?? "任务已完成。"}`).join("\n\n");
 		const onboarding = this.onboarding.current();
 		return {
 			conversationId: this.conversationId,
@@ -174,19 +174,23 @@ export class PersonalAgentCoordinator {
 			const assignedTaskIds = new Set(this.snapshot.messages.flatMap((message) => message.kind !== "task_completion" && message.taskId !== undefined ? [message.taskId] : []));
 			const notifiedTaskIds = new Set(this.snapshot.messages.filter((message) => message.kind === "task_completion").map((message) => message.taskId));
 			const completedTasks = (await this.pool.list())
-				.filter((task) => assignedTaskIds.has(task.id) && !notifiedTaskIds.has(task.id) && !task.parentTaskId && !task.responseDiscarded && (task.state === "succeeded" || task.state === "failed"))
+				.filter((task) => assignedTaskIds.has(task.id) && !notifiedTaskIds.has(task.id) && !task.parentTaskId && !task.responseDiscarded && (task.state === "succeeded" || task.state === "failed" || task.state === "cancelled"))
 				.sort((left, right) => left.updatedAt.localeCompare(right.updatedAt));
 			for (const task of completedTasks) {
 				const workerName = task.workerName || task.conversationTitle || "任务";
-				const response = task.state === "succeeded" ? task.summary || "任务已完成。" : task.failure || "任务执行失败。";
+				const response = task.state === "cancelled"
+					? "任务已由你手动终止。还有什么需要我继续做的吗？"
+					: task.state === "succeeded" ? task.summary || "任务已完成。" : task.failure || "任务执行失败。";
+				const assignedAt = this.snapshot.messages.find((message) => message.kind !== "task_completion" && message.taskId === task.id)?.createdAt;
+				const createdAt = assignedAt !== undefined && assignedAt > task.updatedAt ? assignedAt : task.updatedAt;
 				this.snapshot.messages.push({
 					id: `completion-${task.id}`,
 					request: "",
 					response,
-					createdAt: task.updatedAt,
+					createdAt,
 					kind: "task_completion",
 					taskId: task.id,
-					completionNotice: { workerName, state: task.state === "failed" ? "failed" : "succeeded", taskId: task.id },
+					completionNotice: { workerName, state: task.state === "cancelled" ? "cancelled" : task.state === "failed" ? "failed" : "succeeded", taskId: task.id },
 				});
 			}
 			if (completedTasks.length > 0) await this.save();
@@ -420,7 +424,7 @@ function isCoordinatorSnapshot(value: unknown): value is CoordinatorSnapshot {
 }
 
 function isCoordinatorCompletionNotice(value: unknown): value is CoordinatorCompletionNotice {
-	return isRecord(value) && typeof value.workerName === "string" && (value.state === "succeeded" || value.state === "failed") && (value.taskId === undefined || typeof value.taskId === "string");
+	return isRecord(value) && typeof value.workerName === "string" && (value.state === "succeeded" || value.state === "failed" || value.state === "cancelled") && (value.taskId === undefined || typeof value.taskId === "string");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

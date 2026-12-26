@@ -2371,7 +2371,7 @@ export class DurableTaskService {
 				type: "submission.state",
 				eventId: `branch:${branchId}:state:${task.id}:${task.state}:${task.updatedAt}`,
 				requestId: task.id,
-				state: task.state,
+				state: task.state === "cancelled" ? "failed" : task.state,
 				updatedAt: task.updatedAt,
 			});
 			if (task.state === "succeeded" || task.state === "failed") archive.append({

@@ -1,6 +1,6 @@
 // The browser and server contract for public web research tasks.
 
-export type TaskState = "queued" | "running" | "succeeded" | "failed";
+export type TaskState = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 export type TaskMode = "chat" | "research";
 export type TaskMessageDelivery = "steer" | "followUp";
 
@@ -31,7 +31,7 @@ export type TaskFileReference = {
 
 export type CoordinatorCompletionNotice = {
 	readonly workerName: string;
-	readonly state: "succeeded" | "failed";
+	readonly state: "succeeded" | "failed" | "cancelled";
 	readonly taskId?: string;
 };
 

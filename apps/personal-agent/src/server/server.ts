@@ -1615,7 +1615,7 @@ function writeJson(response: ServerResponse, status: number, payload: unknown): 
 }
 
 function isTerminal(task: ResearchTask): boolean {
-	return task.state === "succeeded" || task.state === "failed";
+	return task.state === "succeeded" || task.state === "failed" || task.state === "cancelled";
 }
 
 function errorText(error: unknown): string {

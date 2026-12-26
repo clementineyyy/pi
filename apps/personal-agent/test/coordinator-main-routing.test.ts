@@ -176,7 +176,7 @@ test("the main transcript omits active worker execution records", async (t) => {
 		"已整理国内个人 AI 助手发展报告。",
 	]);
 	assert.equal(completedTranscript[1]?.request, "", "the completion notice should not render a duplicate user message");
-	assert.deepEqual(completedTranscript[1]?.completionNotice, { workerName: "行业调研", state: "succeeded" });
+	assert.deepEqual(completedTranscript[1]?.completionNotice, { workerName: "行业调研", state: "succeeded", taskId: "worker-task-active" });
 	assert.equal((await coordinator.listConversation(PersonalAgentCoordinator.conversationId)).length, 2, "refreshing the transcript should not duplicate the completion notice");
 	const restored = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding);
 	assert.equal((await restored.listConversation(PersonalAgentCoordinator.conversationId)).length, 2, "the completion notice should persist across coordinator reloads");
@@ -198,6 +198,68 @@ test("the main transcript does not announce a discarded worker response", async 
 	await coordinator.submit({ requestId: "discarded-main-request", request: "Research personal agents." });
 
 	assert.equal((await coordinator.listConversation(PersonalAgentCoordinator.conversationId)).length, 1);
+});
+
+test("a worker canceled by the user gets an ordered cancellation notice with a follow-up question", async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-coordinator-cancelled-result-"));
+	t.after(async () => rm(directory, { recursive: true, force: true }));
+	const onboarding = await CoordinatorOnboardingStore.open(directory);
+	let now = Date.parse("2026-12-26T14:25:00.000Z");
+	const cancelledWorker = { id: "worker-task-cancelled", conversationId: "worker-conversation-cancelled", mode: "chat", request: "Research personal agents.", workerName: "行业调研员", workerId: "worker-1", depth: 0, urgency: "normal", state: "cancelled", createdAt: "2026-12-26T14:24:00.000Z", updatedAt: "2026-12-26T14:25:01.000Z", sources: [] } as CoordinatedTask;
+	let workerTasks: CoordinatedTask[] = [];
+	const pool = {
+		domains: () => ["research"],
+		list: async () => workerTasks,
+		create: async () => ({ ...cancelledWorker, state: "running" }) as CoordinatedTask,
+	} as unknown as PersonalAgentWorkerPool;
+	const modelRuntime = {
+		model: {},
+		models: {
+			streamSimple: () => textStream(JSON.stringify({ kind: "new_task", response: "好的，我来帮你调研近期国内 personal agent 的发展现状。", workerName: "行业调研员", domain: "research" })),
+		},
+	} as unknown as ModelRuntime;
+	const coordinator = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding, () => now);
+	await coordinator.submit({ requestId: "cancelled-main-request", request: "帮我调研近期国内 personal agent 发展现状。" });
+	workerTasks = [cancelledWorker];
+	now += 2_000;
+	const transcript = await coordinator.listConversation(PersonalAgentCoordinator.conversationId);
+
+	assert.equal(transcript.length, 2);
+	assert.equal(transcript[1]?.completionNotice?.state, "cancelled");
+	assert.equal(transcript[1]?.createdAt > transcript[0]!.createdAt, true, "the completion reply must follow the user request and coordinator acknowledgement");
+	assert.equal(transcript[1]?.summary, "任务已由你手动终止。还有什么需要我继续做的吗？");
+});
+
+test("a delayed completion sync keeps the worker result at its actual time in the main transcript", async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-coordinator-completion-order-"));
+	t.after(async () => rm(directory, { recursive: true, force: true }));
+	const onboarding = await CoordinatorOnboardingStore.open(directory);
+	let now = Date.parse("2026-12-26T14:25:00.000Z");
+	const completedWorker = { id: "worker-task-chronology", conversationId: "worker-conversation-chronology", mode: "chat", request: "Research the first topic.", workerName: "行业调研员", workerId: "worker-1", depth: 0, urgency: "normal", state: "succeeded", createdAt: "2026-12-26T14:24:00.000Z", updatedAt: "2026-12-26T14:25:00.500Z", summary: "The first result.", sources: [] } as CoordinatedTask;
+	let workerTasks: CoordinatedTask[] = [];
+	let modelRequestCount = 0;
+	const pool = {
+		domains: () => ["research"],
+		list: async () => workerTasks,
+		create: async () => ({ ...completedWorker, state: "running" }) as CoordinatedTask,
+	} as unknown as PersonalAgentWorkerPool;
+	const modelRuntime = {
+		model: {},
+		models: {
+			streamSimple: () => textStream(JSON.stringify(modelRequestCount++ === 0
+				? { kind: "new_task", response: "我会开始第一项调研。", workerName: "行业调研员", domain: "research" }
+				: { kind: "conversation", response: "我会继续处理第二个问题。" })),
+		},
+	} as unknown as ModelRuntime;
+	const coordinator = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding, () => now);
+	await coordinator.submit({ requestId: "chronology-first-request", request: "Research the first topic." });
+	now += 1_000;
+	await coordinator.submit({ requestId: "chronology-second-request", request: "Handle a separate second topic." });
+	workerTasks = [completedWorker];
+	const transcript = await coordinator.listConversation(PersonalAgentCoordinator.conversationId);
+
+	assert.deepEqual(transcript.map((task) => task.request), ["Research the first topic.", "", "Handle a separate second topic."]);
+	assert.equal(transcript[1]?.summary, "The first result.");
 });
 
 function textStream(text: string) {

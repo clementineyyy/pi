@@ -48,6 +48,7 @@ type PoolTaskRecord = {
 	readonly publicConversationId: string;
 	workerId?: string;
 	workerConversationId?: string;
+	cancelledByUser?: boolean;
 	responseDiscarded?: boolean;
 	task?: ResearchTask;
 	failure?: string;
@@ -400,12 +401,17 @@ export class PersonalAgentWorkerPool {
 	async cancelConversation(conversationId: string): Promise<boolean> {
 		const branch = this.branches.get(conversationId);
 		if (branch) return this.slots.get(branch.workerId)?.worker.cancelConversation(branch.workerConversationId) ?? false;
-		const record = [...this.tasks.values()].find((item) => item.publicConversationId === conversationId && item.workerId !== undefined);
+		await this.refresh();
+		const record = [...this.tasks.values()].find((item) => item.publicConversationId === conversationId && item.workerId !== undefined && item.task?.state === "running");
 		if (!record?.workerId) return false;
 		const slot = this.slots.get(record.workerId);
 		const workerConversationId = record.workerConversationId;
 		if (!slot || !workerConversationId) return false;
-		return slot.worker.cancelConversation(workerConversationId);
+		if (!await slot.worker.cancelConversation(workerConversationId)) return false;
+		await this.refresh();
+		if (record.task?.state !== "succeeded") record.cancelledByUser = true;
+		await this.save();
+		return true;
 	}
 
 	/** Aborts a running task before a related request replaces its incomplete answer. */
@@ -687,8 +693,8 @@ export class PersonalAgentWorkerPool {
 		const mergeTask = [...this.tasks.values()].filter((item) => item.input.requestId.startsWith(`${record.input.requestId}:children-summary:`))
 			.sort((left, right) => Date.parse(right.acceptedAt) - Date.parse(left.acceptedAt))[0];
 		const childrenSettled = coordinatorChildren.every((child) => isTerminal(child.task ?? queuedTask(child)));
-		const taskState = coordinatorChildren.length === 0 ? task.state : !childrenSettled ? "running" : mergeTask?.task?.state ?? "running";
-		const failure = record.failure ?? (taskState === "failed" ? mergeTask?.task?.failure : undefined);
+		const taskState = record.cancelledByUser ? "cancelled" : coordinatorChildren.length === 0 ? task.state : !childrenSettled ? "running" : mergeTask?.task?.state ?? "running";
+		const failure = taskState === "cancelled" ? undefined : record.failure ?? (taskState === "failed" ? mergeTask?.task?.failure : undefined);
 		return {
 			...publicTaskRecord,
 			state: taskState,
@@ -725,7 +731,7 @@ function assignmentOf(record: PoolTaskRecord): WorkerAssignment {
 }
 
 function isTerminal(task: ResearchTask): boolean {
-	return task.state === "succeeded" || task.state === "failed";
+	return task.state === "succeeded" || task.state === "failed" || task.state === "cancelled";
 }
 
 function queuedTask(record: PoolTaskRecord): ResearchTask {
@@ -765,6 +771,7 @@ function isPoolTaskRecord(value: unknown): value is PoolTaskRecord {
 		(value.depth === 0 ? value.parentTaskId === undefined : typeof value.parentTaskId === "string") &&
 		(value.returnedThroughWorker === undefined || typeof value.returnedThroughWorker === "boolean") &&
 		(value.returnedThroughWorker !== true || value.depth === 1) &&
+		(value.cancelledByUser === undefined || typeof value.cancelledByUser === "boolean") &&
 		(value.responseDiscarded === undefined || typeof value.responseDiscarded === "boolean") &&
 		(value.workerId === undefined || typeof value.workerId === "string") &&
 		(value.workerName === undefined || typeof value.workerName === "string") &&
@@ -777,7 +784,7 @@ function isPoolTaskRecord(value: unknown): value is PoolTaskRecord {
 function isResearchTask(value: unknown): value is ResearchTask {
 	return isRecord(value) && typeof value.id === "string" && typeof value.conversationId === "string" &&
 		typeof value.request === "string" && (value.mode === "chat" || value.mode === "research") &&
-		(value.state === "queued" || value.state === "running" || value.state === "succeeded" || value.state === "failed") &&
+		(value.state === "queued" || value.state === "running" || value.state === "succeeded" || value.state === "failed" || value.state === "cancelled") &&
 		typeof value.createdAt === "string" && typeof value.updatedAt === "string" && Array.isArray(value.sources);
 }
 

@@ -188,6 +188,51 @@ test("worker task responses reach the task API before the model finishes streami
 	assert.equal(completed.summary, "This answer is streaming and the answer appears one piece at a time.");
 });
 
+test("manually stopping a worker is reported as a cancellation below the main request", { timeout: 30_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-worker-cancel-"));
+	const model = createCancellableWorkerModelServer();
+	await listen(model.server);
+	const modelAddress = model.server.address() as AddressInfo;
+	const service = await startPersonalAgentServer({ env: {
+		AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${modelAddress.port}`,
+		AGENT_MODEL_ID: "worker-cancel-test-model",
+		AGENT_MODEL_API_KEY: "worker-cancel-test-key",
+		AGENT_STORAGE_PATH: join(directory, "coordinator.sqlite"),
+		AGENT_SESSION_ARCHIVE_DIR: join(directory, "sessions"),
+		AGENT_MEMORY_DIR: join(directory, "memory"),
+		AGENT_COORDINATOR_STATE_DIR: join(directory, "workers"),
+		AGENT_WORKER_COUNT: "1",
+	} });
+	t.after(async () => { await service.close(); await close(model.server); await rm(directory, { recursive: true, force: true }); });
+	const origin = `http://127.0.0.1:${service.port}`;
+	const accepted = await fetch(`${origin}/api/tasks`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ requestId: "cancelled-worker-task", request: "Research this topic.", conversationId: "coordinator-overview" }),
+	});
+	assert.equal(accepted.status, 202);
+	await model.workerStarted;
+	const running = await waitFor(async () => {
+		const tasks = await fetch(`${origin}/api/tasks`).then((response) => response.json()) as ResearchTask[];
+		return tasks.find((task) => task.id === "cancelled-worker-task" && task.state === "running");
+	});
+	assert.ok(running);
+	const cancelledResponse = await fetch(`${origin}/api/conversations/${encodeURIComponent(running.conversationId)}/cancel`, { method: "POST" });
+	assert.equal(cancelledResponse.status, 202);
+	await model.workerAborted;
+	const cancelled = await waitFor(async () => {
+		const response = await fetch(`${origin}/api/tasks/cancelled-worker-task`);
+		const task = await response.json() as ResearchTask;
+		return task.state === "cancelled" ? task : undefined;
+	});
+	assert.equal(cancelled.state, "cancelled");
+	const overview = await fetch(`${origin}/api/coordinator/overview`).then((response) => response.json()) as { readonly messages: readonly { readonly request: string; readonly response: string; readonly completionNotice?: { readonly state: string } }[] };
+	const requestIndex = overview.messages.findIndex((message) => message.request === "Research this topic.");
+	const noticeIndex = overview.messages.findIndex((message) => message.completionNotice?.state === "cancelled");
+	assert.ok(requestIndex >= 0 && noticeIndex > requestIndex, "the cancellation notice must be below its user's request");
+	assert.equal(overview.messages[noticeIndex]?.response, "任务已由你手动终止。还有什么需要我继续做的吗？");
+});
+
 test("the overview stream omits worker execution while worker context reports the result", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-overview-events-"));
 	const modelFixture = createDelayedWorkerModelServer();
@@ -767,6 +812,24 @@ function createDelayedWorkerModelServer(): { readonly server: Server; readonly w
 		writeTextAnswer(response, "The delayed worker completed the task.");
 	});
 	return { server, workerStarted, releaseWorker: release };
+}
+
+function createCancellableWorkerModelServer(): { readonly server: Server; readonly workerStarted: Promise<void>; readonly workerAborted: Promise<void> } {
+	let announceWorkerStarted: () => void = () => {};
+	let announceWorkerAborted: () => void = () => {};
+	const workerStarted = new Promise<void>((resolve) => { announceWorkerStarted = resolve; });
+	const workerAborted = new Promise<void>((resolve) => { announceWorkerAborted = resolve; });
+	let requestCount = 0;
+	const server = createServer(async (request, response) => {
+		if (request.method !== "POST" || request.url !== "/chat/completions") return response.writeHead(404).end();
+		for await (const _chunk of request) { /* Consume the model request body. */ }
+		if (requestCount++ === 0) return writeTextAnswer(response, JSON.stringify({ kind: "new_task", response: "我会开始调研。", workerName: "行业调研员" }));
+		response.writeHead(200, { "Content-Type": "text/event-stream", Connection: "keep-alive" });
+		response.write(`data: ${JSON.stringify({ choices: [{ delta: { role: "assistant", content: "The worker started" }, finish_reason: null }] })}\n\n`);
+		response.once("close", announceWorkerAborted);
+		announceWorkerStarted();
+	});
+	return { server, workerStarted, workerAborted };
 }
 
 function createRoutingModelServer(): Server {
