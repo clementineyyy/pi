@@ -1646,7 +1646,7 @@ function renderConversation() {
 			return;
 		}
 		if ((selectedConversationId === "coordinator-overview" || selectedConversationId?.startsWith("main-conversation-")) && coordinatorOverview) {
-			if (coordinatorOverview.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding);
+			if (selectedConversationId === "coordinator-overview" && coordinatorOverview.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding);
 			else if (coordinatorOverview.messages.length === 0) renderFirstRunOnboarding();
 			else conversationContent.append(createWelcome());
 			return;
@@ -1654,7 +1654,7 @@ function renderConversation() {
 		conversationContent.append(createWelcome());
 		return;
 	}
-	if (selectedConversationId === "coordinator-overview" || selectedConversationId?.startsWith("main-conversation-")) {
+	if (selectedConversationId === "coordinator-overview") {
 		if (coordinatorOverview?.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding);
 	}
 	for (const task of conversation.turns) renderTaskTurn(conversationContent, task);
