@@ -47,7 +47,7 @@ test("a worker is immediately available when its coordinator reply is shown", { 
 	await browser.waitFor("document.querySelector('.open-coordinated-task') !== null");
 	assert.ok(taskListReads >= 2, "the app should reload worker tasks when the coordinator reply arrives");
 	assert.match(await browser.evaluate<string>("document.querySelector('#task-list')?.textContent ?? ''"), /国内 Personal Agent 调研/u, "the sidebar should contain the worker before the task context button is available");
-	assert.match(await browser.evaluate<string>("document.querySelector('.coordinator-overview-summary')?.textContent ?? ''"), /1 项任务已完成/u, "the task overview should count a worker conversation once, using its latest turn");
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('.coordinator-overview-summary') !== null"), false, "the main conversation should not show a task overview summary");
 	await browser.click("#worker-menu-trigger");
 	await browser.waitFor("document.querySelectorAll('#worker-menu-popup [data-worker-context-task-id]').length === 1");
 	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#worker-menu-popup [data-worker-context-task-id]').length"), 1, "the worker menu should contain one row for the shared worker conversation");

@@ -67,9 +67,6 @@ a { color: inherit; }
 .task-tree-spinner { width: 12px; height: 12px; flex: 0 0 12px; border: 1.5px solid #e8c3d4; border-top-color: #c23f83; border-radius: 50%; animation: task-tree-spin 850ms linear infinite; }
 @keyframes task-tree-spin { to { transform: rotate(360deg); } }
 .open-coordinated-task { margin-top: 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--foreground); font: inherit; font-size: 12px; cursor: pointer; }
-.coordinator-overview-summary { display: grid; gap: 6px; margin: 16px 0 24px 36px; padding: 13px 15px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--foreground-subtle); font-size: 13px; }
-.coordinator-overview-summary strong { color: var(--foreground); font-size: 14px; }
-.coordinator-overview-summary p { margin: 0; overflow-wrap: anywhere; }
 .icon-button { display: grid; width: 44px; height: 44px; flex: 0 0 auto; place-items: center; border: 0; border-radius: 8px; background: transparent; color: #696b71; cursor: pointer; transition: background-color 150ms ease; }
 .icon-button:hover { background: var(--surface-hover); }
 .icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6; }

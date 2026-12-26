@@ -1656,7 +1656,6 @@ function renderConversation() {
 	}
 	if (selectedConversationId === "coordinator-overview" || selectedConversationId?.startsWith("main-conversation-")) {
 		if (coordinatorOverview?.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding);
-		renderCoordinatorOverviewSummary();
 	}
 	for (const task of conversation.turns) renderTaskTurn(conversationContent, task);
 	for (const approval of pendingApprovals.filter((item) => item.conversationId === selectedConversationId))
@@ -1906,26 +1905,6 @@ function createOnboardingChoice(label, selected, onSelect) {
 	choice.append(indicator, text);
 	choice.addEventListener("click", onSelect);
 	return choice;
-}
-
-function renderCoordinatorOverviewSummary() {
-	const latestRootByConversation = new Map();
-	for (const task of (coordinatorOverview?.tasks ?? []).filter((item) => item.workerId && !item.parentTaskId).sort(compareTaskRecency)) {
-		if (!latestRootByConversation.has(task.conversationId)) latestRootByConversation.set(task.conversationId, task);
-	}
-	const roots = [...latestRootByConversation.values()].filter((task) => task.state === "succeeded" || task.state === "failed");
-	if (roots.length === 0) return;
-	const summary = document.createElement("section");
-	summary.className = "coordinator-overview-summary";
-	summary.setAttribute("aria-label", "任务总览状态");
-	const title = document.createElement("strong");
-	title.textContent = "任务总览";
-	const status = document.createElement("p");
-	const succeededCount = roots.filter((task) => task.state === "succeeded").length;
-	const failedCount = roots.length - succeededCount;
-	status.textContent = failedCount === 0 ? `${succeededCount} 项任务已完成。` : `${succeededCount} 项任务已完成，${failedCount} 项失败。`;
-	summary.append(title, status);
-	conversationContent.append(summary);
 }
 
 function renderCapabilityUsage(task) {
