@@ -8,6 +8,7 @@ import type { ModelRuntime } from "./model.ts";
 import type { CoordinatedTask, PersonalAgentWorkerPool } from "./worker-pool.ts";
 import type { UserMemory } from "./memory-store.ts";
 import { CoordinatorOnboardingStore, type CoordinatorOnboarding, type CoordinatorOnboardingInput } from "./coordinator-onboarding.ts";
+import { withoutConversationTitleMarker } from "./conversation-title.ts";
 import { runtimeDateTimeInstruction } from "./runtime-date-instruction.ts";
 
 const OVERVIEW_VERSION = 1;
@@ -85,7 +86,11 @@ export class PersonalAgentCoordinator {
 			const value: unknown = JSON.parse(await readFile(coordinator.statePath, "utf8")) as unknown;
 			if (!isCoordinatorSnapshot(value)) throw new Error("The coordinator overview journal is invalid.");
 			coordinator.snapshot = value;
-			const migratedMessages = value.messages.map(migrateCompletionMessage);
+			const migratedMessages = value.messages.map((message) => {
+				const migrated = migrateCompletionMessage(message);
+				const response = withoutConversationTitleMarker(migrated.response);
+				return response === migrated.response ? migrated : { ...migrated, response };
+			});
 			if (migratedMessages.some((message, index) => message !== value.messages[index])) {
 				coordinator.snapshot.messages = migratedMessages;
 				await coordinator.save();
@@ -180,7 +185,7 @@ export class PersonalAgentCoordinator {
 				const workerName = task.workerName || task.conversationTitle || "任务";
 				const response = task.state === "cancelled"
 					? "任务已由你手动终止。还有什么需要我继续做的吗？"
-					: task.state === "succeeded" ? task.summary || "任务已完成。" : task.failure || "任务执行失败。";
+					: task.state === "succeeded" ? withoutConversationTitleMarker(task.summary || "任务已完成。") : task.failure || "任务执行失败。";
 				const assignedAt = this.snapshot.messages.find((message) => message.kind !== "task_completion" && message.taskId === task.id)?.createdAt;
 				const createdAt = assignedAt !== undefined && assignedAt > task.updatedAt ? assignedAt : task.updatedAt;
 				this.snapshot.messages.push({
@@ -264,9 +269,9 @@ export class PersonalAgentCoordinator {
 		}
 		const tasks = await this.pool.list();
 		const cancellationRequest = /(?:停止|停下|停掉|取消|终止|\bstop\b|\bcancel\b|\babort\b)/iu.test(input.request);
-		const decision = await this.decide(input.request, tasks, cancellationRequest ? () => {} : onResponseUpdate);
+		const decision = await this.decide(input.request, tasks, cancellationRequest ? () => {} : (response) => onResponseUpdate(withoutConversationTitleMarker(response)));
 		let task: ResearchTask | undefined;
-		let response = decision.response;
+		let response = withoutConversationTitleMarker(decision.response);
 		if (decision.kind === "new_task") {
 			task = await this.pool.create({ ...input, conversationId: undefined, mode: input.mode ?? "chat" }, { domain: decision.domain ?? this.pool.domains()[0], urgency: decision.urgency ?? "normal", workerName: decision.workerName ?? this.fallbackConversationTitle(input.request) });
 		} else if (decision.kind === "decompose") {

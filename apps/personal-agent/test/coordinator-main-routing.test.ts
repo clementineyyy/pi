@@ -1,7 +1,7 @@
 // Regression coverage for routing a main conversation message to a new worker task.
 
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -180,6 +180,35 @@ test("the main transcript omits active worker execution records", async (t) => {
 	assert.equal((await coordinator.listConversation(PersonalAgentCoordinator.conversationId)).length, 2, "refreshing the transcript should not duplicate the completion notice");
 	const restored = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding);
 	assert.equal((await restored.listConversation(PersonalAgentCoordinator.conversationId)).length, 2, "the completion notice should persist across coordinator reloads");
+});
+
+test("the main transcript removes title metadata from saved worker completion replies", async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-coordinator-main-title-marker-"));
+	t.after(async () => rm(directory, { recursive: true, force: true }));
+	const onboarding = await CoordinatorOnboardingStore.open(directory);
+	const conversationId = "main-conversation-title-marker";
+	await writeFile(join(directory, `${conversationId}.json`), JSON.stringify({
+		version: 1,
+		title: "国内 Personal Agent 调研",
+		messages: [{
+			id: "completion-worker-task-title-marker",
+			request: "",
+			response: "基于搜索到的信息：\n<conversation_title>国内Personal Agent发展现状调研</conversation_title>\n## 发展现状\n报告内容。",
+			createdAt: "2026-12-23T13:24:00.000Z",
+			kind: "task_completion",
+			taskId: "worker-task-title-marker",
+			completionNotice: { workerName: "行业调研员", state: "succeeded", taskId: "worker-task-title-marker" },
+		}],
+	}), "utf8");
+	const pool = { domains: () => ["research"], list: async () => [] } as unknown as PersonalAgentWorkerPool;
+	const modelRuntime = { model: {}, models: {} } as unknown as ModelRuntime;
+	const coordinator = await PersonalAgentCoordinator.open(directory, pool, modelRuntime, async () => [], onboarding, Date.now, conversationId);
+	const transcript = await coordinator.listConversation(coordinator.conversationId);
+	const overview = await coordinator.overview();
+
+	assert.equal(transcript[0]?.summary, "基于搜索到的信息：\n\n## 发展现状\n报告内容。");
+	assert.doesNotMatch(transcript[0]?.summary ?? "", /conversation_title/u);
+	assert.doesNotMatch(overview.messages[0]?.response ?? "", /conversation_title/u, "the main conversation overview also returns sanitized saved messages");
 });
 
 test("the main transcript does not announce a discarded worker response", async (t) => {
