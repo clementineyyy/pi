@@ -1712,10 +1712,6 @@ function renderTaskTurn(container, task) {
 			notice.append(taskDetail);
 		}
 		assistantMessage.body.append(notice);
-		if (task.completionNotice.state === "cancelled") {
-			container.append(assistantMessage.row);
-			return;
-		}
 	}
 	if (task.state === "queued" || task.state === "running") {
 		const capabilityUsage = renderCapabilityUsage(task);
@@ -1749,8 +1745,10 @@ function renderTaskTurn(container, task) {
 		title.textContent = `“${task.workerName || task.conversationTitle || "任务"}”已取消。`;
 		notice.append(icon, title);
 		assistantMessage.body.append(notice);
-		container.append(assistantMessage.row);
-		return;
+		const answer = document.createElement("div");
+		answer.className = "message-text assistant-answer";
+		answer.textContent = "任务已由你手动终止。还有什么需要我继续做的吗？";
+		assistantMessage.body.append(answer);
 	} else if (task.state === "failed") {
 		renderProgressSteps(assistantMessage.body, task);
 		const error = document.createElement("div");

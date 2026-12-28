@@ -197,7 +197,7 @@ export class PersonalAgentCoordinator {
 			for (const task of completedTasks) {
 				const workerName = task.workerName || task.conversationTitle || "任务";
 				const response = task.state === "cancelled"
-					? ""
+					? "任务已由你手动终止。还有什么需要我继续做的吗？"
 					: task.state === "succeeded" ? withoutConversationTitleMarker(task.summary || "任务已完成。") : task.failure || "任务执行失败。";
 				const cancellationMessage = this.snapshot.messages.find((message) => message.kind === "task_cancelled" && message.taskId === task.id);
 				const assignedAt = this.snapshot.messages.find((message) => message.kind !== "task_completion" && message.taskId === task.id)?.createdAt;
