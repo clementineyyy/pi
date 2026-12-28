@@ -9,6 +9,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { ResearchTask } from "../src/shared/contracts.ts";
 import { startPersonalAgentServer } from "../src/server/server.ts";
+import { withoutConversationTitleMarker } from "../src/server/conversation-title.ts";
+
+test("conversation title metadata is removed wherever it appears in the answer", () => {
+	assert.equal(
+		withoutConversationTitleMarker("调研结果如下：<conversation_title>国内Personal Agent发展现状调研</conversation_title>\n## 现状\n内容"),
+		"调研结果如下：\n## 现状\n内容",
+	);
+});
 
 test("the first model response publishes a title before its answer and manual renaming persists", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-conversation-title-"));

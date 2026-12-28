@@ -52,6 +52,24 @@ test(
 					updatedAt: "2026-12-08T00:00:02.000Z",
 					capabilityUse: { packageName: "公开网页搜索", capabilityName: "网页搜索", operationName: "search" },
 				},
+			],
+			updatedAt: "2026-12-08T00:00:02.000Z",
+		});
+		await browser.waitFor("document.querySelector('.assistant-answer .capability-use-status') !== null");
+		assert.match(await browser.evaluate<string>(`document.querySelector('.assistant-answer .capability-use-status')?.textContent ?? ''`), /公开网页搜索.*网页搜索.*search/u,
+			"successful package usage appears while the task is still running and before the final answer exists");
+		assert.equal(await browser.evaluate<boolean>(`document.querySelector('.assistant-answer.is-streaming') !== null`), true);
+
+		fixture.updateTask({
+			...fixture.task(),
+			steps: [
+				{
+					id: "search-call",
+					summary: "搜索网页",
+					state: "completed",
+					updatedAt: "2026-12-08T00:00:02.000Z",
+					capabilityUse: { packageName: "公开网页搜索", capabilityName: "网页搜索", operationName: "search" },
+				},
 				{ id: "powershell-call", summary: "运行 PowerShell：Get-Date", state: "completed", updatedAt: "2026-12-08T00:00:03.000Z" },
 			],
 			summary: "The weather should remain mild this week.",

@@ -22,10 +22,7 @@ export function conversationTitleFromView(view: ConversationView): string | unde
 
 /** Removes the title metadata line from the user-visible answer. */
 export function withoutConversationTitleMarker(text: string): string {
-	if (!text.startsWith(TITLE_PREFIX)) return text;
-	const end = text.indexOf(TITLE_SUFFIX, TITLE_PREFIX.length);
-	if (end < 0) return text;
-	return text.slice(end + TITLE_SUFFIX.length).replace(/^\s+/u, "");
+	return text.replace(/<conversation_title>[\s\S]*?<\/conversation_title>/gu, "").trim();
 }
 
 /** Trims a user-supplied title and enforces the shared title length limit. */

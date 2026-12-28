@@ -1714,12 +1714,14 @@ function renderTaskTurn(container, task) {
 		assistantMessage.body.append(notice);
 	}
 	if (task.state === "queued" || task.state === "running") {
-		if (task.summary) {
+		const capabilityUsage = renderCapabilityUsage(task);
+		if (task.summary || capabilityUsage) {
 			renderProgressSteps(assistantMessage.body, task);
 			const answer = document.createElement("div");
 			answer.className = "message-text assistant-answer is-streaming";
 			answer.setAttribute("aria-live", "polite");
-			answer.append(renderMarkdown(task.summary));
+			if (capabilityUsage) answer.append(capabilityUsage);
+			if (task.summary) answer.append(renderMarkdown(task.summary));
 			assistantMessage.body.append(answer);
 		} else renderProgressSteps(assistantMessage.body, task);
 		if (!task.id.startsWith("overview-message-")) {
