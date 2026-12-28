@@ -2712,6 +2712,7 @@ async function sendPendingSubmission() {
 	const coordinatorConversation = submissionShouldFollowNavigation && (submission.conversationId === "coordinator-overview" || submission.conversationId?.startsWith("main-conversation-"));
 	const optimisticTaskId = coordinatorConversation ? `overview-message-${submission.requestId}` : `pending-${submission.requestId}`;
 	const existingOptimisticTask = tasks.find((task) => task.id === optimisticTaskId);
+	const optimisticCreatedAt = existingOptimisticTask?.createdAt ?? nextConversationMessageTime(submission.conversationId ?? selectedConversationId ?? "coordinator-overview");
 	if (!existingOptimisticTask) updateTask({
 		id: optimisticTaskId,
 		optimisticRequestId: submission.requestId,
@@ -2720,7 +2721,7 @@ async function sendPendingSubmission() {
 		mode: submission.mode,
 		request: submission.request,
 		state: "running",
-		createdAt: nextConversationMessageTime(submission.conversationId ?? selectedConversationId ?? "coordinator-overview"),
+		createdAt: optimisticCreatedAt,
 		updatedAt: new Date().toISOString(),
 		summary: "",
 		sources: [],
@@ -2787,7 +2788,7 @@ async function sendPendingSubmission() {
 		}
 		tasks = tasks.filter((item) => item.id !== optimisticTaskId || item.id === task.id);
 		updateWorkerComposerState();
-		updateTask(task);
+		updateTask({ ...task, createdAt: optimisticCreatedAt });
 		if (shouldFollowSubmission && !continuingFromProactiveHistory) connectConversationStream(task.conversationId);
 		formMessage.textContent = "已发送给 Cooky。";
 		if (submissionUsesWorkerComposer) workerFormMessage.textContent = formMessage.textContent;
