@@ -907,18 +907,25 @@ async function handleRequest(
 	if (request.method === "GET" && url.pathname === "/api/conversations") {
 		if (!workerPool) return writeJson(response, 200, tasks.listConversations());
 		const workerTasks = await workerPool.list();
-		const latestWorkerTaskByConversation = new Map<string, (typeof workerTasks)[number]>();
+		const workerTasksByConversation = new Map<string, { first: (typeof workerTasks)[number]; latest: (typeof workerTasks)[number] }>();
 		for (const task of workerTasks) {
-			const previous = latestWorkerTaskByConversation.get(task.conversationId);
-			if (!previous || previous.updatedAt <= task.updatedAt) latestWorkerTaskByConversation.set(task.conversationId, task);
+			const previous = workerTasksByConversation.get(task.conversationId);
+			if (!previous) {
+				workerTasksByConversation.set(task.conversationId, { first: task, latest: task });
+				continue;
+			}
+			workerTasksByConversation.set(task.conversationId, {
+				first: task.createdAt < previous.first.createdAt ? task : previous.first,
+				latest: previous.latest.updatedAt < task.updatedAt ? task : previous.latest,
+			});
 		}
-		const workerConversations = [...latestWorkerTaskByConversation.values()].map((task) => ({
-			conversationId: task.conversationId,
-			sessionId: task.conversationId,
-			preview: task.request,
-			title: task.conversationTitle ?? task.request.slice(0, 80),
+		const workerConversations = [...workerTasksByConversation.values()].map(({ first, latest }) => ({
+			conversationId: first.conversationId,
+			sessionId: first.conversationId,
+			preview: first.request,
+			title: first.conversationTitle ?? first.request.slice(0, 80),
 			cwd: process.cwd(),
-			recency: task.updatedAt,
+			recency: latest.updatedAt,
 			tasks: [],
 		}));
 		const workerBranches = workerPool.listBranchConversations().map((branch) => ({

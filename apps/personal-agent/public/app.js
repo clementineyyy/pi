@@ -1244,10 +1244,16 @@ function renderWorkerConversationMenu() {
 	const parentTaskIds = new Set(conversationTasks.map((task) => task.id));
 	const subagentTasks = isWorkerConversation ? tasks.filter((task) => task.parentTaskId && parentTaskIds.has(task.parentTaskId)) : [];
 	const latestTaskByConversation = new Map();
+	const firstTaskByConversation = new Map();
 	for (const task of tasks
 		.filter((task) => task.workerId && !task.parentTaskId)
 		.sort(compareTaskRecency)) {
 		if (!latestTaskByConversation.has(task.conversationId)) latestTaskByConversation.set(task.conversationId, task);
+	}
+	for (const task of tasks
+		.filter((task) => task.workerId && !task.parentTaskId)
+		.sort((left, right) => left.createdAt.localeCompare(right.createdAt))) {
+		if (!firstTaskByConversation.has(task.conversationId)) firstTaskByConversation.set(task.conversationId, task);
 	}
 	const menuTasks = isWorkerConversation ? subagentTasks : [...latestTaskByConversation.values()];
 	if (menuTasks.length === 0) {
@@ -1267,9 +1273,10 @@ function renderWorkerConversationMenu() {
 		button.className = "worker-menu-item";
 		button.dataset.workerContextTaskId = task.id;
 		button.setAttribute("aria-current", task.id === selectedWorkerContextTaskId ? "true" : "false");
+		const titleTask = isWorkerConversation ? task : firstTaskByConversation.get(task.conversationId) ?? task;
 		const title = document.createElement("span");
 		title.className = "worker-menu-item-title";
-		title.textContent = task.conversationTitle || task.request;
+		title.textContent = titleTask.conversationTitle || titleTask.request;
 		const state = document.createElement("span");
 		state.className = `worker-menu-item-state is-${task.state}`;
 		state.textContent = taskStateLabel(task.state);
@@ -1389,13 +1396,14 @@ function renderWorkerTaskTree() {
 	if (workers.size === 0 && mainEntries.length === 0) return renderEmptyTaskTree();
 	for (const workerTasks of workers.values()) {
 		const representative = workerTasks.find((task) => !task.parentTaskId) ?? workerTasks[0];
+		const firstTask = [...workerTasks].filter((task) => !task.parentTaskId).sort((left, right) => left.createdAt.localeCompare(right.createdAt))[0] ?? representative;
 		const heading = document.createElement("div");
 		heading.className = "task-tree-worker-heading";
 		heading.textContent = representative ? workerDisplayName(representative) : "任务执行";
 		taskList.append(heading);
 		const entries = allConversationEntries.filter((item) => workerTasks.some((task) => task.conversationId === item.conversationId));
 		if (entries.length) for (const item of entries) renderConversationTreeItem(item);
-		else if (representative) renderTaskTreeItem(representative, taskSummaryTitle(representative), workerTasks.some((task) => task.state === "queued" || task.state === "running"));
+		else if (representative && firstTask) renderTaskTreeItem(representative, taskSummaryTitle(firstTask), workerTasks.some((task) => task.state === "queued" || task.state === "running"));
 	}
 }
 

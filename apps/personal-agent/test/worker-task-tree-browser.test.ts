@@ -12,8 +12,8 @@ const chromium = findChromium();
 test("the worker task tree switches views and opens child context from the overview", { skip: chromium === undefined ? "Set CHROMIUM_BIN or install Chrome/Chromium to run browser acceptance." : false, timeout: 30_000 }, async (t) => {
 	let postedWorkerSubmission: { readonly conversationId: string; readonly request: string } | undefined;
 	const tasks = [
-		{ id: "root", conversationId: "root-conversation", mode: "chat", request: "Prepare the combined report", workerName: "综合报告负责人", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:02:00.000Z", summary: "Combined report", sources: [{ title: "Market report", url: "https://example.com/market-report", snippet: "Current figures" }], steps: [{ id: "search", summary: "Search public sources", state: "completed", updatedAt: "2026-12-21T00:01:00.000Z", capabilityUse: { packageName: "公开网页搜索", capabilityName: "网页搜索", operationName: "搜索来源" } }], workerId: "worker-1", depth: 0, urgency: "normal" },
-		{ id: "root-followup", conversationId: "root-conversation", mode: "chat", request: "Add the latest market figures", conversationTitle: "综合报告负责人", workerName: "综合报告负责人", state: "succeeded", createdAt: "2026-12-21T00:03:00.000Z", updatedAt: "2026-12-21T00:04:00.000Z", summary: "Latest market figures added", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
+		{ id: "root", conversationId: "root-conversation", mode: "chat", request: "Prepare the combined report", conversationTitle: "Prepare the combined report", workerName: "综合报告负责人", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:02:00.000Z", summary: "Combined report", sources: [{ title: "Market report", url: "https://example.com/market-report", snippet: "Current figures" }], steps: [{ id: "search", summary: "Search public sources", state: "completed", updatedAt: "2026-12-21T00:01:00.000Z", capabilityUse: { packageName: "公开网页搜索", capabilityName: "网页搜索", operationName: "搜索来源" } }], workerId: "worker-1", depth: 0, urgency: "normal" },
+		{ id: "root-followup", conversationId: "root-conversation", mode: "chat", request: "Add the latest market figures", conversationTitle: "Add the latest market figures", workerName: "综合报告负责人", state: "succeeded", createdAt: "2026-12-21T00:03:00.000Z", updatedAt: "2026-12-21T00:04:00.000Z", summary: "Latest market figures added", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
 		{ id: "child", conversationId: "child-conversation", mode: "chat", request: "Check the first system", workerName: "系统核验", state: "succeeded", createdAt: "2026-12-21T00:01:00.000Z", updatedAt: "2026-12-21T00:01:30.000Z", summary: "First system checked", sources: [], workerId: "worker-2", parentTaskId: "root", depth: 1, urgency: "normal" },
 		{ id: "research", conversationId: "research-conversation", mode: "chat", request: "Collect examples for the report", workerName: "案例收集", state: "succeeded", createdAt: "2026-12-21T00:00:30.000Z", updatedAt: "2026-12-21T00:01:45.000Z", summary: "Examples collected", sources: [], workerId: "worker-1", depth: 0, urgency: "normal" },
 		{ id: "overview-message", conversationId: "coordinator-overview", mode: "chat", request: "Compare both systems", state: "succeeded", createdAt: "2026-12-21T00:00:00.000Z", updatedAt: "2026-12-21T00:02:00.000Z", summary: "The combined result is ready.", sources: [], coordinatedTaskId: "root" },
@@ -25,7 +25,7 @@ test("the worker task tree switches views and opens child context from the overv
 		if (request.method === "GET" && url.pathname === "/markdown-it.min.js") return sendAsset(response, "markdown-it.min.js", "text/javascript; charset=utf-8");
 		if (request.method === "GET" && url.pathname === "/style.css") return sendAsset(response, "style.css", "text/css; charset=utf-8");
 		if (request.method === "GET" && url.pathname === "/api/tasks") return writeJson(response, tasks);
-		if (request.method === "GET" && url.pathname === "/api/conversations") return writeJson(response, ["coordinator-overview", "root-conversation", "child-conversation", "research-conversation"].map((conversationId) => ({ conversationId, sessionId: conversationId, preview: "Task", title: conversationId, cwd: "", recency: "2026-12-21T00:02:00.000Z", tasks: [] })));
+		if (request.method === "GET" && url.pathname === "/api/conversations") return writeJson(response, ["coordinator-overview", "root-conversation", "child-conversation", "research-conversation"].map((conversationId) => ({ conversationId, sessionId: conversationId, preview: "Task", title: conversationId === "root-conversation" ? "Prepare the combined report" : conversationId, cwd: "", recency: "2026-12-21T00:02:00.000Z", tasks: [] })));
 		if (request.method === "GET" && url.pathname === "/api/conversations/coordinator-overview/events") return writeEvent(response, tasks);
 		if (request.method === "GET" && url.pathname.endsWith("/events")) return writeEvent(response, tasks.filter((task) => task.conversationId === url.pathname.split("/")[3]));
 		if (request.method === "GET" && url.pathname === "/api/proactive-tasks") return writeJson(response, []);
@@ -63,15 +63,18 @@ test("the worker task tree switches views and opens child context from the overv
 	await browser.click("#task-tree-workers");
 	const grouped = await browser.evaluate<string>("document.querySelector('#task-list')?.textContent ?? ''");
 	assert.match(grouped, /综合报告负责人/u);
+	assert.match(grouped, /Prepare the combined report/u);
+	assert.doesNotMatch(grouped, /Add the latest market figures/u);
 	assert.match(grouped, /系统核验/u);
 	assert.match(grouped, /案例收集/u);
 	assert.doesNotMatch(grouped, /worker-1|worker-2/u);
 	assert.doesNotMatch(grouped, /Compare both systems/u);
-	assert.equal(await browser.evaluate<number>("[...document.querySelectorAll('#task-list .task-tree-item')].filter((button) => button.title === 'root-conversation').length"), 1);
+	assert.equal(await browser.evaluate<number>("[...document.querySelectorAll('#task-list .task-tree-item')].filter((button) => button.title === 'Prepare the combined report').length"), 1);
 	// #39: worker titles open a separate context without replacing the main conversation.
 	await browser.click("#worker-menu-trigger");
 	const workerMenu = await browser.evaluate<string>("document.querySelector('#worker-menu-popup')?.textContent ?? ''");
-	assert.match(workerMenu, /综合报告负责人/u);
+	assert.match(workerMenu, /Prepare the combined report/u);
+	assert.doesNotMatch(workerMenu, /Add the latest market figures/u);
 	assert.match(workerMenu, /Worker 对话 · 2/u);
 	assert.equal(await browser.evaluate<number>("document.querySelectorAll('#worker-menu-popup [data-worker-context-task-id]').length"), 2);
 	assert.doesNotMatch(workerMenu, /Check the first system/u);
