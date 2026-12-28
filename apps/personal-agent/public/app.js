@@ -1712,6 +1712,10 @@ function renderTaskTurn(container, task) {
 			notice.append(taskDetail);
 		}
 		assistantMessage.body.append(notice);
+		if (task.completionNotice.state === "cancelled") {
+			container.append(assistantMessage.row);
+			return;
+		}
 	}
 	if (task.state === "queued" || task.state === "running") {
 		const capabilityUsage = renderCapabilityUsage(task);
@@ -1733,10 +1737,20 @@ function renderTaskTurn(container, task) {
 			assistantMessage.body.append(cancel);
 		}
 	} else if (task.state === "cancelled") {
-		const answer = document.createElement("div");
-		answer.className = "message-text assistant-answer";
-		answer.textContent = "这条任务已由你手动终止。还有什么需要我继续做的吗？";
-		assistantMessage.body.append(answer);
+		const notice = document.createElement("section");
+		notice.className = "coordinator-completion-notice";
+		notice.setAttribute("role", "status");
+		const icon = document.createElement("span");
+		icon.className = "coordinator-completion-icon";
+		icon.setAttribute("aria-hidden", "true");
+		icon.textContent = "×";
+		const title = document.createElement("strong");
+		title.className = "coordinator-completion-title";
+		title.textContent = `“${task.workerName || task.conversationTitle || "任务"}”已取消。`;
+		notice.append(icon, title);
+		assistantMessage.body.append(notice);
+		container.append(assistantMessage.row);
+		return;
 	} else if (task.state === "failed") {
 		renderProgressSteps(assistantMessage.body, task);
 		const error = document.createElement("div");
@@ -2519,7 +2533,7 @@ async function loadCoordinatorOverview() {
 		} else {
 			coordinatorOverview = await readJson(response);
 			const value = coordinatorOverview;
-			const messages = value.messages.map((message) => ({ id: message.kind === "task_completion" ? `overview-task-completion-${message.taskId}` : `overview-message-${message.id}`, conversationId: value.conversationId, mode: "chat", request: message.request, conversationTitle: value.title, state: "succeeded", createdAt: message.createdAt, updatedAt: message.createdAt, summary: message.response, sources: [], ...(message.kind === "task_completion" || message.kind === "task_cancelled" || message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }), ...(message.completionNotice === undefined ? {} : { completionNotice: message.completionNotice }) }));
+			const messages = value.messages.map((message) => ({ id: message.kind === "task_completion" ? `overview-task-completion-${message.taskId}` : `overview-message-${message.id}`, conversationId: value.conversationId, mode: "chat", request: message.request, conversationTitle: value.title, state: "succeeded", createdAt: message.createdAt, updatedAt: message.createdAt, summary: message.response, sources: [], ...(message.kind === "task_cancelled" ? { responseDiscarded: true } : {}), ...(message.kind === "task_completion" || message.kind === "task_cancelled" || message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }), ...(message.completionNotice === undefined ? {} : { completionNotice: message.completionNotice }) }));
 			tasks = mergeConversationTaskSnapshot(value.conversationId, messages);
 			loaded = true;
 		}
