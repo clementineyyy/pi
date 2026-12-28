@@ -92,10 +92,17 @@ export class PersonalAgentCoordinator {
 				const response = withoutConversationTitleMarker(migrated.response);
 				return response === migrated.response ? migrated : { ...migrated, response };
 			});
-			const cancellationMessages = new Set(migratedMessages
-				.filter((message) => message.kind !== "task_completion" && message.taskId !== undefined && message.response.startsWith("已停止“"))
-				.map((message) => message.taskId));
-			const messages = migratedMessages.filter((message) => !(message.kind === "task_completion" && message.completionNotice?.state === "cancelled" && message.taskId !== undefined && cancellationMessages.has(message.taskId)));
+			const cancellationMessages = new Map(migratedMessages
+				.filter((message) => message.kind !== "task_completion" && message.taskId !== undefined && (message.kind === "task_cancelled" || message.response.startsWith("已停止“")))
+				.map((message) => [message.taskId!, message]));
+			const messages = migratedMessages.map((message) => {
+				const cancellation = message.taskId === undefined ? undefined : cancellationMessages.get(message.taskId);
+				if (message.kind === "task_completion" && message.completionNotice?.state === "cancelled" && cancellation && message.createdAt !== cancellation.createdAt)
+					return { ...message, createdAt: cancellation.createdAt };
+				if (message.kind !== "task_completion" && cancellation && message.response.startsWith("已停止“"))
+					return { ...message, kind: "task_cancelled" as const, response: "还有什么需要我继续做的吗？" };
+				return message;
+			});
 			if (messages.some((message, index) => message !== value.messages[index]) || messages.length !== value.messages.length) {
 				coordinator.snapshot.messages = messages;
 				await coordinator.save();
@@ -163,7 +170,7 @@ export class PersonalAgentCoordinator {
 			updatedAt: message.createdAt,
 			summary: message.response,
 			sources: [],
-			...(message.kind === "task_completion" || message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }),
+			...(message.kind === undefined || message.kind === "task_cancelled" || message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }),
 			...(message.completionNotice === undefined ? {} : { completionNotice: message.completionNotice }),
 		}));
 	}
@@ -182,17 +189,18 @@ export class PersonalAgentCoordinator {
 	private syncCompletedTaskMessages(): Promise<void> {
 		this.completionSyncTail = this.completionSyncTail.catch(() => {}).then(async () => {
 			const assignedTaskIds = new Set(this.snapshot.messages.flatMap((message) => message.kind !== "task_completion" && message.taskId !== undefined ? [message.taskId] : []));
-			const notifiedTaskIds = new Set(this.snapshot.messages.filter((message) => message.kind === "task_completion" || message.kind === "task_cancelled").map((message) => message.taskId));
+			const notifiedTaskIds = new Set(this.snapshot.messages.filter((message) => message.kind === "task_completion").map((message) => message.taskId));
 			const completedTasks = (await this.pool.list())
 				.filter((task) => assignedTaskIds.has(task.id) && !notifiedTaskIds.has(task.id) && !this.coordinatorCancellationInProgress.has(task.id) && !task.parentTaskId && !task.responseDiscarded && (task.state === "succeeded" || task.state === "failed" || task.state === "cancelled"))
 				.sort((left, right) => left.updatedAt.localeCompare(right.updatedAt));
 			for (const task of completedTasks) {
 				const workerName = task.workerName || task.conversationTitle || "任务";
 				const response = task.state === "cancelled"
-					? "任务已由你手动终止。还有什么需要我继续做的吗？"
+					? "还有什么需要我继续做的吗？"
 					: task.state === "succeeded" ? withoutConversationTitleMarker(task.summary || "任务已完成。") : task.failure || "任务执行失败。";
+				const cancellationMessage = this.snapshot.messages.find((message) => message.kind === "task_cancelled" && message.taskId === task.id);
 				const assignedAt = this.snapshot.messages.find((message) => message.kind !== "task_completion" && message.taskId === task.id)?.createdAt;
-				const createdAt = assignedAt !== undefined && assignedAt > task.updatedAt ? assignedAt : task.updatedAt;
+				const createdAt = cancellationMessage?.createdAt ?? (assignedAt !== undefined && assignedAt > task.updatedAt ? assignedAt : task.updatedAt);
 				this.snapshot.messages.push({
 					id: `completion-${task.id}`,
 					request: "",
@@ -304,7 +312,7 @@ export class PersonalAgentCoordinator {
 				try {
 					if (await this.pool.cancelConversation(target.conversationId)) {
 						task = target;
-						response = `已停止“${target.workerName || target.conversationTitle || "当前"}”任务。还有什么需要我继续做的吗？`;
+						response = "还有什么需要我继续做的吗？";
 					} else {
 						response = `我未能停止“${target.workerName || target.conversationTitle || "当前"}”任务；它可能已经完成。请检查任务上下文。`;
 					}
@@ -332,7 +340,7 @@ export class PersonalAgentCoordinator {
 			updatedAt: now,
 			summary: response,
 			sources: [],
-			...(task ? { coordinatedTaskId: task.id } : {}),
+			...(task && decision.kind !== "cancel_task" ? { coordinatedTaskId: task.id } : {}),
 		};
 	}
 
