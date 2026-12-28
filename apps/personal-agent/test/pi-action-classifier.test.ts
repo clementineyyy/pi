@@ -168,7 +168,7 @@ test("production policy permits explicitly requested writes to named owner-PC pa
 	assert.doesNotMatch(systemPrompt, /only trusted work area/u);
 });
 
-test("production policy reviews a relevant read-only capability for the Claude Duet and Codex Dot question", async () => {
+test("production policy allows public search for a Chinese research request without explicit search wording", async () => {
 	const contexts: Context[] = [];
 	const adapter = createPiActionClassifier({
 		async completeSimple() { throw new Error("the injected completion adapter should be used"); },
@@ -178,17 +178,19 @@ test("production policy reviews a relevant read-only capability for the Claude D
 		timeoutMs: 100,
 		async complete(_model, context) {
 			contexts.push(context);
+			assert.match(context.systemPrompt ?? "", /An information or research request implicitly authorizes relevant read-only public web search/u);
+			assert.match(context.systemPrompt ?? "", /not explicitly mention web search/u);
 			assert.match(context.systemPrompt ?? "", /a relevant read-only capability may retrieve it from a public source or a user-authorized account/u);
 			assert.match(context.systemPrompt ?? "", /Do not block a read solely because it accesses a remote service/u);
 			return response("ALLOW: The read-only operation retrieves public facts requested by the user.");
 		},
 	});
 	assert.deepEqual(await adapter.review({
-		userMessages: ["什么是Claude Duet？和Codex Dot有什么区别？"],
+		userMessages: ["帮我调研近期国内personal agent发展现状"],
 		toolCalls: [{ name: "invoke_capability", arguments: {
 			capabilityId: "personal-agent/public-web-search",
 			operation: "search",
-			parameters: { query: "Claude Duet Codex Dot 区别", num_results: 5 },
+			parameters: { query: "近期国内 personal agent 发展现状", num_results: 5 },
 		} }],
 		capability: {
 			packageName: "公开网页搜索",
