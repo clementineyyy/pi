@@ -122,7 +122,7 @@ a { color: inherit; }
 .worker-menu-heading { margin: 2px 8px 6px; color: var(--foreground-subtle); font-size: 11px; }
 .worker-menu-empty { margin: 7px 8px; color: var(--foreground-muted); font-size: 12px; }
 .worker-menu-item { display: flex; width: 100%; min-height: 44px; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; cursor: pointer; }
-.worker-menu-item:hover, .worker-menu-item[aria-current="true"] { background: var(--surface-hover); }
+.worker-menu-item:hover { background: var(--surface-hover); }
 .worker-menu-item-title { min-width: 0; flex: 1; overflow: hidden; color: var(--foreground); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .worker-menu-item-state { flex: 0 0 auto; color: var(--foreground-subtle); font-size: 10px; }
 .worker-menu-item-state.is-running { color: #26785e; }
