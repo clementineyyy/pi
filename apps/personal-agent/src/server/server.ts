@@ -881,6 +881,7 @@ async function handleRequest(
 			const selectedCoordinator = coordinators.get(input.conversationId ?? PersonalAgentCoordinator.conversationId);
 			if (selectedCoordinator && request.headers.accept?.includes("text/event-stream")) {
 				response.writeHead(202, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
+				response.flushHeaders();
 				try {
 					const task = await selectedCoordinator.submit({ ...input, request: input.request.trim(), mode: input.mode ?? "chat" }, (text) => {
 						response.write(`event: delta\ndata: ${JSON.stringify({ text })}\n\n`);
