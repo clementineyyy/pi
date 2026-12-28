@@ -2343,7 +2343,7 @@ function conversationsForId(conversationId) {
 function updateTask(updated) {
 	const index = tasks.findIndex((task) => task.id === updated.id);
 	if (index < 0) tasks.push(updated);
-	else tasks[index] = updated;
+	else tasks[index] = { ...updated, createdAt: tasks[index].createdAt };
 	if (updated.id.startsWith("overview-task-") && updated.coordinatedTaskId && coordinatorOverview) {
 		coordinatorOverview = {
 			...coordinatorOverview,
@@ -2404,10 +2404,7 @@ function replaceConversationTasks(conversationId, snapshot) {
 		void loadTasks();
 		return;
 	}
-	const pendingTask = pendingSubmissionTask(conversationId);
-	tasks = tasks.filter((task) => (task.conversationId || task.id) !== conversationId);
-	tasks.push(...snapshot.filter((task) => task.conversationId === conversationId));
-	if (pendingTask && !tasks.some((task) => task.id === pendingTask.id)) tasks.push(pendingTask);
+	tasks = mergeConversationTaskSnapshot(conversationId, snapshot);
 	renderHistory();
 	if (tasks.find((task) => task.id === selectedWorkerContextTaskId)?.conversationId === conversationId) renderWorkerContext();
 	if (conversationId === selectedConversationId) {
@@ -2416,13 +2413,36 @@ function replaceConversationTasks(conversationId, snapshot) {
 	}
 }
 
-function pendingSubmissionTask(conversationId) {
-	if (pendingSubmission === undefined) return undefined;
-	const pendingConversationId = pendingSubmission.conversationId ?? selectedConversationId ?? "coordinator-overview";
-	if (pendingConversationId !== conversationId) return undefined;
-	const pendingIsCoordinatorConversation = pendingSubmissionShouldFollowNavigation && (pendingConversationId === "coordinator-overview" || pendingConversationId.startsWith("main-conversation-"));
-	const pendingTaskId = `${pendingIsCoordinatorConversation ? "overview-message" : "pending"}-${pendingSubmission.requestId}`;
-	return tasks.find((task) => task.id === pendingTaskId);
+function mergeTaskSnapshot(snapshot, existingTasks = tasks) {
+	const optimisticTasks = existingTasks.filter((task) => task.optimisticSubmission === true);
+	const existingById = new Map(existingTasks.map((task) => [task.id, task]));
+	const optimisticByRequestId = new Map(optimisticTasks.map((task) => [task.optimisticRequestId, task]));
+	const snapshotTasks = snapshot.map((task) => {
+		const existing = existingById.get(task.id);
+		const optimistic = optimisticByRequestId.get(task.id) ?? optimisticTasks.find((item) => item.id === task.id);
+		const previous = existing ?? optimistic;
+		if (!previous) return task;
+		if (optimistic) optimisticByRequestId.delete(optimistic.optimisticRequestId);
+		return { ...task, createdAt: previous.createdAt };
+	});
+	const remainingOptimisticTasks = optimisticTasks.filter((task) => optimisticByRequestId.has(task.optimisticRequestId));
+	return [...snapshotTasks, ...remainingOptimisticTasks].sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+}
+
+function mergeConversationTaskSnapshot(conversationId, snapshot) {
+	const existingConversationTasks = tasks.filter((task) => (task.conversationId || task.id) === conversationId);
+	return [
+		...tasks.filter((task) => (task.conversationId || task.id) !== conversationId),
+		...mergeTaskSnapshot(snapshot.filter((task) => task.conversationId === conversationId), existingConversationTasks),
+	];
+}
+
+function nextConversationMessageTime(conversationId) {
+	const latestCreatedAt = tasks
+		.filter((task) => (task.conversationId || task.id) === conversationId)
+		.reduce((latest, task) => task.createdAt > latest ? task.createdAt : latest, "");
+	const latestTime = Date.parse(latestCreatedAt);
+	return new Date(Math.max(Date.now(), Number.isNaN(latestTime) ? 0 : latestTime + 1)).toISOString();
 }
 
 function loadTasks() {
@@ -2440,9 +2460,8 @@ async function refreshTasks() {
 	listRefreshing = true;
 	try {
 		const body = await readJson(await fetch("/api/tasks", { headers: { Accept: "application/json" } }));
-		const pendingTask = pendingSubmissionTask(pendingSubmission?.conversationId ?? selectedConversationId ?? "coordinator-overview");
-		tasks = Array.isArray(body) ? body : Array.isArray(body.tasks) ? body.tasks : [];
-		if (pendingTask && !tasks.some((task) => task.id === pendingTask.id)) tasks.push(pendingTask);
+		const snapshot = Array.isArray(body) ? body : Array.isArray(body.tasks) ? body.tasks : [];
+		tasks = mergeTaskSnapshot(snapshot);
 		try {
 			const entries = await readJson(await fetch("/api/conversations", { headers: { Accept: "application/json" } }));
 			allConversationEntries = entries.map((item) => ({ conversationId: item.conversationId, title: item.title || "主对话", recency: item.recency || "" }));
@@ -2500,11 +2519,8 @@ async function loadCoordinatorOverview() {
 		} else {
 			coordinatorOverview = await readJson(response);
 			const value = coordinatorOverview;
-			const pendingTask = pendingSubmissionTask(value.conversationId);
-			const existing = tasks.filter((task) => task.conversationId !== value.conversationId);
 			const messages = value.messages.map((message) => ({ id: message.kind === "task_completion" ? `overview-task-completion-${message.taskId}` : `overview-message-${message.id}`, conversationId: value.conversationId, mode: "chat", request: message.request, conversationTitle: value.title, state: "succeeded", createdAt: message.createdAt, updatedAt: message.createdAt, summary: message.response, sources: [], ...(message.kind === "task_completion" || message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }), ...(message.completionNotice === undefined ? {} : { completionNotice: message.completionNotice }) }));
-			tasks = [...existing, ...messages];
-			if (pendingTask && !tasks.some((task) => task.id === pendingTask.id)) tasks.push(pendingTask);
+			tasks = mergeConversationTaskSnapshot(value.conversationId, messages);
 			loaded = true;
 		}
 	} catch {
@@ -2698,11 +2714,13 @@ async function sendPendingSubmission() {
 	const existingOptimisticTask = tasks.find((task) => task.id === optimisticTaskId);
 	if (!existingOptimisticTask) updateTask({
 		id: optimisticTaskId,
+		optimisticRequestId: submission.requestId,
+		optimisticSubmission: true,
 		conversationId: submission.conversationId ?? selectedConversationId ?? "coordinator-overview",
 		mode: submission.mode,
 		request: submission.request,
 		state: "running",
-		createdAt: new Date().toISOString(),
+		createdAt: nextConversationMessageTime(submission.conversationId ?? selectedConversationId ?? "coordinator-overview"),
 		updatedAt: new Date().toISOString(),
 		summary: "",
 		sources: [],

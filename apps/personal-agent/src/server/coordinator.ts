@@ -19,7 +19,7 @@ export type CoordinatorMessage = {
 	readonly request: string;
 	readonly response: string;
 	readonly createdAt: string;
-	readonly kind?: "task_completion";
+	readonly kind?: "task_completion" | "task_cancelled";
 	readonly taskId?: string;
 	readonly completionNotice?: CoordinatorCompletionNotice;
 };
@@ -67,6 +67,7 @@ export class PersonalAgentCoordinator {
 	private routeTail: Promise<void> = Promise.resolve();
 	private saveTail: Promise<void> = Promise.resolve();
 	private completionSyncTail: Promise<void> = Promise.resolve();
+	private readonly coordinatorCancellationInProgress = new Set<string>();
 
 	private constructor(stateDirectory: string, pool: PersonalAgentWorkerPool, modelRuntime: ModelRuntime, readMemories: () => Promise<readonly UserMemory[]>, onboarding: CoordinatorOnboardingStore, conversationId: string, now: () => number) {
 		this.conversationId = conversationId;
@@ -91,8 +92,12 @@ export class PersonalAgentCoordinator {
 				const response = withoutConversationTitleMarker(migrated.response);
 				return response === migrated.response ? migrated : { ...migrated, response };
 			});
-			if (migratedMessages.some((message, index) => message !== value.messages[index])) {
-				coordinator.snapshot.messages = migratedMessages;
+			const cancellationMessages = new Set(migratedMessages
+				.filter((message) => message.kind !== "task_completion" && message.taskId !== undefined && message.response.startsWith("已停止“"))
+				.map((message) => message.taskId));
+			const messages = migratedMessages.filter((message) => !(message.kind === "task_completion" && message.completionNotice?.state === "cancelled" && message.taskId !== undefined && cancellationMessages.has(message.taskId)));
+			if (messages.some((message, index) => message !== value.messages[index]) || messages.length !== value.messages.length) {
+				coordinator.snapshot.messages = messages;
 				await coordinator.save();
 			}
 			if (value.title === "任务总览" && value.messages.length > 0) {
@@ -177,9 +182,9 @@ export class PersonalAgentCoordinator {
 	private syncCompletedTaskMessages(): Promise<void> {
 		this.completionSyncTail = this.completionSyncTail.catch(() => {}).then(async () => {
 			const assignedTaskIds = new Set(this.snapshot.messages.flatMap((message) => message.kind !== "task_completion" && message.taskId !== undefined ? [message.taskId] : []));
-			const notifiedTaskIds = new Set(this.snapshot.messages.filter((message) => message.kind === "task_completion").map((message) => message.taskId));
+			const notifiedTaskIds = new Set(this.snapshot.messages.filter((message) => message.kind === "task_completion" || message.kind === "task_cancelled").map((message) => message.taskId));
 			const completedTasks = (await this.pool.list())
-				.filter((task) => assignedTaskIds.has(task.id) && !notifiedTaskIds.has(task.id) && !task.parentTaskId && !task.responseDiscarded && (task.state === "succeeded" || task.state === "failed" || task.state === "cancelled"))
+				.filter((task) => assignedTaskIds.has(task.id) && !notifiedTaskIds.has(task.id) && !this.coordinatorCancellationInProgress.has(task.id) && !task.parentTaskId && !task.responseDiscarded && (task.state === "succeeded" || task.state === "failed" || task.state === "cancelled"))
 				.sort((left, right) => left.updatedAt.localeCompare(right.updatedAt));
 			for (const task of completedTasks) {
 				const workerName = task.workerName || task.conversationTitle || "任务";
@@ -294,18 +299,25 @@ export class PersonalAgentCoordinator {
 			const target = decision.taskId === undefined ? undefined : tasks.find((item) => item.id === decision.taskId);
 			if (!target || target.state !== "running") {
 				response = "我没有找到正在运行的匹配任务，因此没有发出停止操作。";
-			} else if (await this.pool.cancelConversation(target.conversationId)) {
-				task = target;
-				response = `已停止“${target.workerName || target.conversationTitle || "当前"}”任务。还有什么需要我继续做的吗？`;
 			} else {
-				response = `我未能停止“${target.workerName || target.conversationTitle || "当前"}”任务；它可能已经完成。请检查任务上下文。`;
+				this.coordinatorCancellationInProgress.add(target.id);
+				try {
+					if (await this.pool.cancelConversation(target.conversationId)) {
+						task = target;
+						response = `已停止“${target.workerName || target.conversationTitle || "当前"}”任务。还有什么需要我继续做的吗？`;
+					} else {
+						response = `我未能停止“${target.workerName || target.conversationTitle || "当前"}”任务；它可能已经完成。请检查任务上下文。`;
+					}
+				} finally {
+					this.coordinatorCancellationInProgress.delete(target.id);
+				}
 			}
 		}
 		const now = new Date(this.now()).toISOString();
 		if (this.snapshot.messages.length === 0 && (this.snapshot.title === "主对话" || this.snapshot.title === "任务总览")) {
 			this.snapshot.title = decision.title ?? this.fallbackConversationTitle(input.request);
 		}
-		const message: CoordinatorMessage = { id: input.requestId, request: input.request, response, createdAt: now, ...(task ? { taskId: task.id } : {}) };
+		const message: CoordinatorMessage = { id: input.requestId, request: input.request, response, createdAt: now, ...(decision.kind === "cancel_task" && task ? { kind: "task_cancelled" as const } : {}), ...(task ? { taskId: task.id } : {}) };
 		this.snapshot.messages.push(message);
 		await this.save();
 		if (cancellationRequest) onResponseUpdate(response);
@@ -436,7 +448,7 @@ function decodeRouteDecision(text: string, tasks: readonly CoordinatedTask[], do
 
 function isCoordinatorSnapshot(value: unknown): value is CoordinatorSnapshot {
 	return isRecord(value) && value.version === OVERVIEW_VERSION && typeof value.title === "string" && Array.isArray(value.messages) &&
-		value.messages.every((message) => isRecord(message) && typeof message.id === "string" && typeof message.request === "string" && typeof message.response === "string" && typeof message.createdAt === "string" && (message.kind === undefined || message.kind === "task_completion") && (message.taskId === undefined || typeof message.taskId === "string") && (message.completionNotice === undefined || isCoordinatorCompletionNotice(message.completionNotice))) &&
+		value.messages.every((message) => isRecord(message) && typeof message.id === "string" && typeof message.request === "string" && typeof message.response === "string" && typeof message.createdAt === "string" && (message.kind === undefined || message.kind === "task_completion" || message.kind === "task_cancelled") && (message.taskId === undefined || typeof message.taskId === "string") && (message.completionNotice === undefined || isCoordinatorCompletionNotice(message.completionNotice))) &&
 		(value.onboarding === undefined || (isRecord(value.onboarding) && typeof value.onboarding.agentName === "string" && typeof value.onboarding.userName === "string" && Array.isArray(value.onboarding.languages) && value.onboarding.languages.every((language) => typeof language === "string") && typeof value.onboarding.greeting === "string"));
 }
 
