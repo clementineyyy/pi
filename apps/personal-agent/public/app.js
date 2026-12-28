@@ -2498,9 +2498,11 @@ async function loadCoordinatorOverview() {
 		} else {
 			coordinatorOverview = await readJson(response);
 			const value = coordinatorOverview;
+			const pendingTask = pendingSubmissionTask(value.conversationId);
 			const existing = tasks.filter((task) => task.conversationId !== value.conversationId);
 			const messages = value.messages.map((message) => ({ id: message.kind === "task_completion" ? `overview-task-completion-${message.taskId}` : `overview-message-${message.id}`, conversationId: value.conversationId, mode: "chat", request: message.request, conversationTitle: value.title, state: "succeeded", createdAt: message.createdAt, updatedAt: message.createdAt, summary: message.response, sources: [], ...(message.kind === "task_completion" || message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }), ...(message.completionNotice === undefined ? {} : { completionNotice: message.completionNotice }) }));
 			tasks = [...existing, ...messages];
+			if (pendingTask && !tasks.some((task) => task.id === pendingTask.id)) tasks.push(pendingTask);
 			loaded = true;
 		}
 	} catch {

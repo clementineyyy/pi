@@ -48,6 +48,7 @@ test("submitting the first message navigates away from the new-chat welcome scre
 			signalCreationStarted?.();
 			await new Promise<void>((resolve) => { releaseCreation = resolve; });
 			conversationCreated = true;
+			conversations.push({ conversationId: creation.conversationId, title: "新对话", recency: "2026-12-26T00:00:00.000Z" });
 			return writeJson(response, { conversationId: creation.conversationId, title: "新对话", messages: [], tasks: [], summary: "" });
 		}
 		if (request.method === "DELETE" && url.pathname === "/api/conversations/coordinator-overview") {
@@ -94,9 +95,10 @@ test("submitting the first message navigates away from the new-chat welcome scre
 	assert.match(await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''"), /Start a new conversation\./u);
 	releaseCreation?.();
 	await taskSubmissionStarted;
+	await browser.click("#refresh-tasks");
 	await new Promise<void>((resolve) => setTimeout(resolve, 100));
-	assert.equal(await browser.evaluate<boolean>("document.querySelector('#welcome-state') === null"), true, "an empty SSE snapshot must not erase the first message while its task submission is pending");
-	assert.match(await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''"), /Start a new conversation\./u, "the first user message must remain visible while its response is pending");
+	assert.equal(await browser.evaluate<boolean>("document.querySelector('#welcome-state') === null"), true, "empty SSE and coordinator snapshots must not erase the first message while its task submission is pending");
+	assert.match(await browser.evaluate<string>("document.querySelector('#conversation-content')?.textContent ?? ''"), /Start a new conversation\./u, "the first user message must remain visible through a coordinator overview refresh");
 	releaseTaskSubmission?.();
 	await browser.waitFor("document.querySelector('#conversation-content')?.textContent.includes('Message received.') === true");
 });
