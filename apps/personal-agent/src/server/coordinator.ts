@@ -170,7 +170,7 @@ export class PersonalAgentCoordinator {
 			updatedAt: message.createdAt,
 			summary: message.response,
 			sources: [],
-			...(message.kind === undefined || message.kind === "task_cancelled" || message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }),
+			...(message.kind === "task_completion" || message.kind === "task_cancelled" || message.taskId === undefined ? {} : { coordinatedTaskId: message.taskId }),
 			...(message.completionNotice === undefined ? {} : { completionNotice: message.completionNotice }),
 		}));
 	}
