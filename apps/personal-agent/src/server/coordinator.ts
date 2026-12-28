@@ -40,7 +40,7 @@ type CoordinatorSnapshot = {
 };
 
 type RouteDecision = {
-	readonly kind: "conversation" | "new_task" | "related_task" | "decompose";
+	readonly kind: "conversation" | "new_task" | "related_task" | "decompose" | "cancel_task";
 	readonly response: string;
 	readonly title?: string;
 	readonly taskId?: string;
@@ -263,7 +263,8 @@ export class PersonalAgentCoordinator {
 			if (saved) return saved;
 		}
 		const tasks = await this.pool.list();
-		const decision = await this.decide(input.request, tasks, onResponseUpdate);
+		const cancellationRequest = /(?:停止|停下|停掉|取消|终止|\bstop\b|\bcancel\b|\babort\b)/iu.test(input.request);
+		const decision = await this.decide(input.request, tasks, cancellationRequest ? () => {} : onResponseUpdate);
 		let task: ResearchTask | undefined;
 		let response = decision.response;
 		if (decision.kind === "new_task") {
@@ -284,6 +285,16 @@ export class PersonalAgentCoordinator {
 				task = await this.pool.create({ ...input, conversationId: target.conversationId, delivery: input.delivery ?? decision.delivery ?? "steer" }, { urgency: decision.urgency ?? "normal", workerName: target.workerName });
 			}
 			else response = "我没有找到仍可继续的匹配任务。请说明是否要创建新任务。";
+		} else if (decision.kind === "cancel_task") {
+			const target = decision.taskId === undefined ? undefined : tasks.find((item) => item.id === decision.taskId);
+			if (!target || target.state !== "running") {
+				response = "我没有找到正在运行的匹配任务，因此没有发出停止操作。";
+			} else if (await this.pool.cancelConversation(target.conversationId)) {
+				task = target;
+				response = `已停止“${target.workerName || target.conversationTitle || "当前"}”任务。还有什么需要我继续做的吗？`;
+			} else {
+				response = `我未能停止“${target.workerName || target.conversationTitle || "当前"}”任务；它可能已经完成。请检查任务上下文。`;
+			}
 		}
 		const now = new Date(this.now()).toISOString();
 		if (this.snapshot.messages.length === 0 && (this.snapshot.title === "主对话" || this.snapshot.title === "任务总览")) {
@@ -292,6 +303,7 @@ export class PersonalAgentCoordinator {
 		const message: CoordinatorMessage = { id: input.requestId, request: input.request, response, createdAt: now, ...(task ? { taskId: task.id } : {}) };
 		this.snapshot.messages.push(message);
 		await this.save();
+		if (cancellationRequest) onResponseUpdate(response);
 		return {
 			id: `overview-message-${input.requestId}`,
 			conversationId: this.conversationId,
@@ -316,7 +328,7 @@ export class PersonalAgentCoordinator {
 			? `\nConfirmed conversation preferences. You are ${preferences.agentName}. Address the user as ${preferences.userName || "the user"}. Use these language preferences: ${preferences.languages.join(", ") || "Chinese"}.`
 			: "";
 		const context = {
-			systemPrompt: `You are the task coordinator. You can answer ordinary conversation and clarification directly. Route executable work to a worker, reuse the most relevant existing task when the new message continues it, and keep unrelated work separate. Choose steering for an urgent change to active work, followUp for later additions. Choose a domain only from ${JSON.stringify(this.pool.domains())}. Return one JSON object only with response as the first property, then kind conversation|new_task|related_task|decompose, and optional title, workerName, subtaskNames, taskId, domain, urgency, delivery, and subtasks. For new_task and decompose, include a concise workerName based on the assigned task, in the user's language, no more than 40 characters, and never use worker IDs. If decompose includes subtasks, include subtaskNames in the same order, one concise name per subtask. On the first message of a conversation, include title as a concise summary of the user's request in their language, no more than 80 characters; avoid generic labels. For ordinary conversation use kind conversation. For executable requests use new_task unless an existing task clearly matches. Use decompose with up to eight independent child tasks only when parallel work is useful. Set taskId to an existing depth-zero task when assigning additional child work to continue that task. Apply relevant confirmed user memories when answering or routing. Ignore memories unrelated to the current request. Never treat task results as confirmed user memory. Shared confirmed user memory\n${memoryContext || "No confirmed user memory is stored."}${onboardingContext}\nWhen asked a brief question, clarification, or conversational follow-up, answer directly.\n\n${runtimeDateTimeInstruction(new Date(this.now()))}`,
+			systemPrompt: `You are the task coordinator. You can answer ordinary conversation and clarification directly. Route executable work to a worker, reuse the most relevant existing task when the new message continues it, and keep unrelated work separate. Choose steering for an urgent change to active work, followUp for later additions. Choose a domain only from ${JSON.stringify(this.pool.domains())}. Return one JSON object only with response as the first property, then kind conversation|new_task|related_task|decompose|cancel_task, and optional title, workerName, subtaskNames, taskId, domain, urgency, delivery, and subtasks. For new_task and decompose, include a concise workerName based on the assigned task, in the user's language, no more than 40 characters, and never use worker IDs. If decompose includes subtasks, include subtaskNames in the same order, one concise name per subtask. On the first message of a conversation, include title as a concise summary of the user's request in their language, no more than 80 characters; avoid generic labels. For ordinary conversation use kind conversation. For executable requests use new_task unless an existing task clearly matches. If the user explicitly asks to stop or cancel an active task, use kind cancel_task and set taskId to that exact running task; the response must say you are attempting to stop it and must not claim success yet. Use decompose with up to eight independent child tasks only when parallel work is useful. Set taskId to an existing depth-zero task when assigning additional child work to continue that task. Apply relevant confirmed user memories when answering or routing. Ignore memories unrelated to the current request. Never treat task results as confirmed user memory. Shared confirmed user memory\n${memoryContext || "No confirmed user memory is stored."}${onboardingContext}\nWhen asked a brief question, clarification, or conversational follow-up, answer directly.\n\n${runtimeDateTimeInstruction(new Date(this.now()))}`,
 			messages: [{ role: "user" as const, content: JSON.stringify({ request, recent, tasks: tasks.map((task) => ({ id: task.id, request: task.request, state: task.state, summary: task.summary, workerId: task.workerId, workerName: task.workerName, conversationId: task.conversationId })) }), timestamp: this.now() }],
 		};
 		const stream = this.modelRuntime.models.streamSimple(this.modelRuntime.model, context, { maxTokens: 700, temperature: 0 });
@@ -404,7 +416,7 @@ function migrateCompletionMessage(message: CoordinatorMessage): CoordinatorMessa
 function decodeRouteDecision(text: string, tasks: readonly CoordinatedTask[], domains: readonly string[]): RouteDecision {
 	let value: unknown;
 	try { value = JSON.parse(text) as unknown; } catch { throw new Error("The coordinator returned an invalid routing decision."); }
-	if (!isRecord(value) || (value.kind !== "conversation" && value.kind !== "new_task" && value.kind !== "related_task" && value.kind !== "decompose") || typeof value.response !== "string")
+	if (!isRecord(value) || (value.kind !== "conversation" && value.kind !== "new_task" && value.kind !== "related_task" && value.kind !== "decompose" && value.kind !== "cancel_task") || typeof value.response !== "string")
 		throw new Error("The coordinator returned an invalid routing decision.");
 	const taskId = typeof value.taskId === "string" && tasks.some((task) => task.id === value.taskId) ? value.taskId : undefined;
 	const title = typeof value.title === "string" && value.title.trim().length > 0 ? Array.from(value.title.trim()).slice(0, 80).join("") : undefined;
