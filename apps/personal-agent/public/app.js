@@ -144,7 +144,7 @@ const pendingSubmissionKey = "pi.personal-agent.pending-submission";
 const pendingSubmissionFollowNavigationKey = "pi.personal-agent.pending-submission-follow-navigation";
 let pendingSubmission = readPendingSubmission();
 let pendingSubmissionShouldFollowNavigation = localStorage.getItem(pendingSubmissionFollowNavigationKey) !== "false";
-let pendingSubmissionSending = false;
+const pendingSubmissionSending = new Set();
 // Keep the submission's navigation context across retries so late responses cannot reopen an old conversation.
 let conversationNavigationVersion = 0;
 let pendingSubmissionNavigationVersion = conversationNavigationVersion;
@@ -2288,7 +2288,7 @@ function updateCharacterCount() {
 	charCount.textContent = `${requestInput.value.length} / 4000`;
 	requestInput.style.height = "auto";
 	requestInput.style.height = `${Math.min(requestInput.scrollHeight, 220)}px`;
-	submitButton.disabled = requestInput.value.trim().length === 0 || pendingSubmission !== undefined;
+	submitButton.disabled = requestInput.value.trim().length === 0;
 	updateWorkerComposerState();
 }
 
@@ -2296,7 +2296,7 @@ function updateWorkerComposerState() {
 	workerCharCount.textContent = `${workerRequestInput.value.length} / 4000`;
 	workerRequestInput.style.height = "auto";
 	workerRequestInput.style.height = `${Math.min(workerRequestInput.scrollHeight, 220)}px`;
-	workerSubmitButton.disabled = workerRequestInput.value.trim().length === 0 || pendingSubmission !== undefined;
+	workerSubmitButton.disabled = workerRequestInput.value.trim().length === 0;
 }
 
 function openConversation(conversationId, historyMode = "push") {
@@ -2630,7 +2630,8 @@ function persistPendingSubmission(submission) {
 	}
 }
 
-function clearPendingSubmission() {
+function clearPendingSubmission(requestId) {
+	if (pendingSubmission?.requestId !== requestId) return;
 	pendingSubmission = undefined;
 	pendingSubmissionShouldFollowNavigation = true;
 	pendingSubmissionNavigationVersion = conversationNavigationVersion;
@@ -2686,10 +2687,11 @@ async function readSubmittedTask(response, onResponseUpdate) {
 }
 
 async function sendPendingSubmission() {
-	if (pendingSubmission === undefined || pendingSubmissionSending) return;
-	pendingSubmissionSending = true;
+	if (pendingSubmission === undefined || pendingSubmissionSending.has(pendingSubmission.requestId)) return;
 	const submission = pendingSubmission;
 	const submissionShouldFollowNavigation = pendingSubmissionShouldFollowNavigation;
+	const submissionNavigationVersion = pendingSubmissionNavigationVersion;
+	pendingSubmissionSending.add(submission.requestId);
 	const submissionUsesWorkerComposer = !submissionShouldFollowNavigation;
 	const coordinatorConversation = submissionShouldFollowNavigation && (submission.conversationId === "coordinator-overview" || submission.conversationId?.startsWith("main-conversation-"));
 	const optimisticTaskId = coordinatorConversation ? `overview-message-${submission.requestId}` : `pending-${submission.requestId}`;
@@ -2715,7 +2717,6 @@ async function sendPendingSubmission() {
 	workerSubmitButton.setAttribute("aria-label", "正在发送");
 	updateCharacterCount();
 	try {
-		const submissionNavigationVersion = pendingSubmissionNavigationVersion;
 		if (submission.createConversation) {
 			const created = await readJson(await fetch("/api/coordinator/conversations", {
 				method: "POST",
@@ -2725,7 +2726,7 @@ async function sendPendingSubmission() {
 			}));
 			submission.conversationId = created.conversationId;
 			delete submission.createConversation;
-			if (!persistPendingSubmission(submission)) throw new Error("无法保存待发送消息状态。");
+			if (pendingSubmission?.requestId === submission.requestId && !persistPendingSubmission(submission)) throw new Error("无法保存待发送消息状态。");
 			coordinatorOverview = created;
 			coordinatorOverviewLoaded = true;
 			connectConversationStream(created.conversationId);
@@ -2739,7 +2740,7 @@ async function sendPendingSubmission() {
 		});
 		if (response.status >= 400 && response.status < 500) {
 			const body = await response.json().catch(() => ({}));
-			clearPendingSubmission();
+			clearPendingSubmission(submission.requestId);
 			tasks = tasks.filter((task) => task.id !== optimisticTaskId);
 			renderHistory();
 			if (submission.conversationId === selectedConversationId) renderConversation();
@@ -2748,6 +2749,7 @@ async function sendPendingSubmission() {
 			return;
 		}
 		if (!response.ok) throw new Error(`服务暂不可用 (${response.status})`);
+		clearPendingSubmission(submission.requestId);
 		const task = await readSubmittedTask(response, (text) => {
 			const current = tasks.find((item) => item.id === optimisticTaskId);
 			if (current) updateTask({ ...current, summary: text, state: "running", updatedAt: new Date().toISOString() });
@@ -2755,7 +2757,6 @@ async function sendPendingSubmission() {
 		if (!isResearchTask(task)) throw new Error("服务未返回有效任务，正在使用相同请求编号重试。");
 		if (coordinatorConversation) await loadTasksAfterCoordinatorReply();
 		const shouldFollowSubmission = submissionShouldFollowNavigation && submissionNavigationVersion === conversationNavigationVersion;
-		clearPendingSubmission();
 		const continuingFromProactiveHistory = shouldFollowSubmission && activeView === "proactive" && proactiveScreen === "detail";
 		if (shouldFollowSubmission) {
 			conversationSelectionInitialized = true;
@@ -2774,11 +2775,15 @@ async function sendPendingSubmission() {
 		if (submissionUsesWorkerComposer) workerFormMessage.textContent = formMessage.textContent;
 	} catch (error) {
 		setConnection(false, "消息待重试");
-		formMessage.textContent = "消息已保留，服务恢复后会自动重试。";
-		if (!pendingSubmissionShouldFollowNavigation) workerFormMessage.textContent = formMessage.textContent;
-		schedulePendingSubmissionRetry();
+		if (pendingSubmission?.requestId === submission.requestId) {
+			formMessage.textContent = "消息已保留，服务恢复后会自动重试。";
+			if (!submissionShouldFollowNavigation) workerFormMessage.textContent = formMessage.textContent;
+			schedulePendingSubmissionRetry();
+		} else {
+			formMessage.textContent = "消息已发送，正在恢复回复连接。";
+		}
 	} finally {
-		pendingSubmissionSending = false;
+		pendingSubmissionSending.delete(submission.requestId);
 		submitButton.classList.remove("is-loading");
 		workerSubmitButton.classList.remove("is-loading");
 		submitButton.setAttribute("aria-label", "发送消息");
@@ -3516,10 +3521,6 @@ jumpToWorkerBottom.addEventListener("click", () => {
 
 taskForm.addEventListener("submit", async (event) => {
 	event.preventDefault();
-	if (pendingSubmission !== undefined) {
-		void sendPendingSubmission();
-		return;
-	}
 	const request = requestInput.value.trim();
 	if (!request) return requestInput.focus();
 	formMessage.textContent = "";
@@ -3554,10 +3555,6 @@ taskForm.addEventListener("submit", async (event) => {
 
 workerTaskForm.addEventListener("submit", (event) => {
 	event.preventDefault();
-	if (pendingSubmission !== undefined) {
-		void sendPendingSubmission();
-		return;
-	}
 	const request = workerRequestInput.value.trim();
 	if (!request) return workerRequestInput.focus();
 	const task = tasks.find((item) => item.id === selectedWorkerContextTaskId);
