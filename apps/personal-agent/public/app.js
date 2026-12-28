@@ -145,6 +145,7 @@ const pendingSubmissionFollowNavigationKey = "pi.personal-agent.pending-submissi
 let pendingSubmission = readPendingSubmission();
 let pendingSubmissionShouldFollowNavigation = localStorage.getItem(pendingSubmissionFollowNavigationKey) !== "false";
 const pendingSubmissionSending = new Set();
+const conversationTurnOrders = new Map();
 // Keep the submission's navigation context across retries so late responses cannot reopen an old conversation.
 let conversationNavigationVersion = 0;
 let pendingSubmissionNavigationVersion = conversationNavigationVersion;
@@ -1142,13 +1143,43 @@ async function sendProactiveSubmission() {
 function conversations() {
 	const grouped = new Map();
 	const proactiveConversationIds = new Set(proactiveTasks.map((task) => task.conversationId).filter((id) => id !== undefined));
-	for (const task of [...tasks].filter((item) => !proactiveConversationIds.has(item.conversationId)).sort((left, right) => left.createdAt.localeCompare(right.createdAt))) {
+	const orderedTasks = [...tasks].filter((item) => !proactiveConversationIds.has(item.conversationId)).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+	for (const task of orderedTasks) rememberConversationTurn(task);
+	for (const task of orderedTasks.sort((left, right) => conversationTurnOrder(left) - conversationTurnOrder(right))) {
 		const id = task.conversationId || task.id;
 		const conversation = grouped.get(id) ?? { id, turns: [] };
 		conversation.turns.push(task);
 		grouped.set(id, conversation);
 	}
 	return [...grouped.values()].sort((left, right) => right.turns.at(-1).createdAt.localeCompare(left.turns.at(-1).createdAt));
+}
+
+function rememberConversationTurn(task, requestId = task.optimisticRequestId ?? (task.id.startsWith("overview-message-") ? task.id.slice("overview-message-".length) : task.id)) {
+	const conversationId = task.conversationId || task.id;
+	let conversationOrders = conversationTurnOrders.get(conversationId);
+	if (!conversationOrders) {
+		conversationOrders = { next: 0, byRequestId: new Map() };
+		conversationTurnOrders.set(conversationId, conversationOrders);
+	}
+	let order = conversationOrders.byRequestId.get(requestId);
+	if (order === undefined) {
+		order = conversationOrders.next++;
+		conversationOrders.byRequestId.set(requestId, order);
+	}
+	conversationOrders.byRequestId.set(task.id, order);
+	return order;
+}
+
+function conversationTurnOrder(task) {
+	const conversationId = task.conversationId || task.id;
+	const requestId = task.optimisticRequestId ?? (task.id.startsWith("overview-message-") ? task.id.slice("overview-message-".length) : task.id);
+	return conversationTurnOrders.get(conversationId)?.byRequestId.get(requestId) ?? rememberConversationTurn(task);
+}
+
+function orderedConversationTasks(conversationTasks) {
+	const orderedTasks = [...conversationTasks].sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+	for (const task of orderedTasks) rememberConversationTurn(task);
+	return orderedTasks.sort((left, right) => conversationTurnOrder(left) - conversationTurnOrder(right));
 }
 
 function renderHistory() {
@@ -1297,7 +1328,7 @@ function renderWorkerContext() {
 		breadcrumb.addEventListener("click", () => openWorkerContext(parent.id));
 		workerContextContent.append(breadcrumb);
 	}
-	const turns = tasks.filter((item) => item.conversationId === task.conversationId).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+	const turns = orderedConversationTasks(tasks.filter((item) => item.conversationId === task.conversationId));
 	for (const turn of turns) {
 		renderTaskTurn(workerContextContent, turn);
 		const children = tasks.filter((item) => item.parentTaskId === turn.id).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
@@ -2725,19 +2756,23 @@ async function sendPendingSubmission() {
 	const optimisticTaskId = coordinatorConversation ? `overview-message-${submission.requestId}` : `pending-${submission.requestId}`;
 	const existingOptimisticTask = tasks.find((task) => task.id === optimisticTaskId);
 	const optimisticCreatedAt = existingOptimisticTask?.createdAt ?? nextConversationMessageTime(submission.conversationId ?? selectedConversationId ?? "coordinator-overview");
-	if (!existingOptimisticTask) updateTask({
-		id: optimisticTaskId,
-		optimisticRequestId: submission.requestId,
-		optimisticSubmission: true,
-		conversationId: submission.conversationId ?? selectedConversationId ?? "coordinator-overview",
-		mode: submission.mode,
-		request: submission.request,
-		state: "running",
-		createdAt: optimisticCreatedAt,
-		updatedAt: new Date().toISOString(),
-		summary: "",
-		sources: [],
-	});
+	if (!existingOptimisticTask) {
+		const optimisticTask = {
+			id: optimisticTaskId,
+			optimisticRequestId: submission.requestId,
+			optimisticSubmission: true,
+			conversationId: submission.conversationId ?? selectedConversationId ?? "coordinator-overview",
+			mode: submission.mode,
+			request: submission.request,
+			state: "running",
+			createdAt: optimisticCreatedAt,
+			updatedAt: new Date().toISOString(),
+			summary: "",
+			sources: [],
+		};
+		rememberConversationTurn(optimisticTask, submission.requestId);
+		updateTask(optimisticTask);
+	}
 	if (submissionUsesWorkerComposer && workerRequestInput.value.trim() === submission.request) workerRequestInput.value = "";
 	if (submissionShouldFollowNavigation && requestInput.value.trim() === submission.request) requestInput.value = "";
 	formMessage.textContent = "已发送给 Cooky。";
@@ -2800,6 +2835,7 @@ async function sendPendingSubmission() {
 		}
 		tasks = tasks.filter((item) => item.id !== optimisticTaskId || item.id === task.id);
 		updateWorkerComposerState();
+		rememberConversationTurn({ ...task, createdAt: optimisticCreatedAt }, submission.requestId);
 		updateTask({ ...task, createdAt: optimisticCreatedAt });
 		if (shouldFollowSubmission && !continuingFromProactiveHistory) connectConversationStream(task.conversationId);
 		formMessage.textContent = "已发送给 Cooky。";
