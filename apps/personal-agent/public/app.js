@@ -20,6 +20,11 @@ const workerPermissionModeMenu = document.querySelector("#worker-composer-permis
 const sidebarResizer = document.querySelector("#sidebar-resizer");
 const conversationContent = document.querySelector("#conversation-content");
 const conversationScroll = document.querySelector("#conversation-scroll");
+const conversationTurnRail = document.querySelector("#conversation-turn-rail");
+const conversationTurnTicks = document.querySelector("#conversation-turn-ticks");
+const conversationTurnPreview = document.querySelector("#conversation-turn-preview");
+const conversationTurnPreviewUser = document.querySelector("#conversation-turn-preview-user");
+const conversationTurnPreviewReply = document.querySelector("#conversation-turn-preview-reply");
 const jumpToConversationBottom = document.querySelector("#jump-to-conversation-bottom");
 const jumpToWorkerBottom = document.querySelector("#jump-to-worker-bottom");
 const currentConversationTitle = document.querySelector("#current-conversation-title");
@@ -1679,6 +1684,9 @@ function renderConversation() {
 	const shouldScrollToBottom = lastRenderedConversationId !== selectedConversationId || conversationScroll.scrollHeight - conversationScroll.scrollTop - conversationScroll.clientHeight <= 48;
 	lastRenderedConversationId = selectedConversationId;
 	conversationContent.replaceChildren();
+	conversationTurnRail.hidden = true;
+	conversationTurnTicks.replaceChildren();
+	conversationTurnPreview.hidden = true;
 	const conversation = conversations().find((item) => item.id === selectedConversationId);
 	if (!conversation) {
 		if (coordinatorOverviewLoadingConversationId === selectedConversationId) {
@@ -1710,6 +1718,7 @@ function renderConversation() {
 		if (coordinatorOverview?.onboarding) renderCoordinatorGreeting(coordinatorOverview.onboarding);
 	}
 	for (const task of conversation.turns) renderTaskTurn(conversationContent, task);
+	renderConversationTurnRail(conversation.turns);
 	for (const approval of pendingApprovals.filter((item) => item.conversationId === selectedConversationId))
 		renderApproval(approval);
 	const clarification = pendingClarifications.find((item) => item.conversationId === selectedConversationId);
@@ -1719,9 +1728,47 @@ function renderConversation() {
 	});
 }
 
+function renderConversationTurnRail(turns) {
+	const navigableTurns = turns.filter((task) => !task.id.startsWith("overview-task-"));
+	if (navigableTurns.length === 0) return;
+	conversationTurnRail.hidden = false;
+	for (const task of navigableTurns) {
+		const tick = document.createElement("button");
+		tick.type = "button";
+		tick.className = "conversation-turn-tick";
+		tick.setAttribute("aria-label", `跳转到对话：${task.request}`);
+		tick.dataset.targetId = `conversation-turn-${task.id}`;
+		tick.dataset.request = task.request;
+		tick.dataset.reply = task.summary || "Cooky 尚未返回内容。";
+		tick.addEventListener("pointerenter", () => showConversationTurnPreview(tick));
+		tick.addEventListener("focus", () => showConversationTurnPreview(tick));
+		tick.addEventListener("pointerleave", () => { if (document.activeElement !== tick) conversationTurnPreview.hidden = true; });
+		tick.addEventListener("blur", () => { conversationTurnPreview.hidden = true; });
+		tick.addEventListener("click", () => {
+			const target = document.getElementById(tick.dataset.targetId);
+			if (!target) return;
+			const scrollTop = target.getBoundingClientRect().top - conversationScroll.getBoundingClientRect().top + conversationScroll.scrollTop - 28;
+			conversationScroll.scrollTo({ top: scrollTop, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+		});
+		conversationTurnTicks.append(tick);
+	}
+}
+
+function showConversationTurnPreview(tick) {
+	conversationTurnPreviewUser.textContent = tick.dataset.request;
+	conversationTurnPreviewReply.textContent = `Cooky：${tick.dataset.reply}`;
+	conversationTurnPreview.hidden = false;
+	const tickRect = tick.getBoundingClientRect();
+	const railRect = conversationTurnRail.getBoundingClientRect();
+	const previewHeight = conversationTurnPreview.offsetHeight;
+	const top = Math.max(10, Math.min(railRect.height - previewHeight - 10, tickRect.top - railRect.top + tickRect.height / 2 - previewHeight / 2));
+	conversationTurnPreview.style.top = `${top}px`;
+}
+
 function renderTaskTurn(container, task) {
 	if (!task.id.startsWith("overview-task-")) {
 		const userMessage = createMessage("user", task.request, "", task.createdAt);
+		userMessage.row.id = `conversation-turn-${task.id}`;
 		container.append(userMessage.row);
 	}
 	if (task.responseDiscarded === true) return;
