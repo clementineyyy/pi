@@ -80,6 +80,7 @@ import { fetchGitHubCapabilityPackageArchive, resolveGitHubCapabilityPackageRevi
 import { openMemoryStore } from "./memory-store.ts";
 import { createWorkerDelegationExtension, type WorkerTaskDelegation } from "./worker-delegation-tool.ts";
 import { createMemoryExtension } from "./memory-tools.ts";
+import { createTaskBudgetExtension } from "./task-budget.ts";
 
 type PendingCapabilityPackageImport = {
 	readonly package: InstalledCapabilityPackage;
@@ -382,11 +383,13 @@ export async function openDurableTaskService(
 	const executionProgress = createExecutionProgressExtension(async (conversationId, requestId, step) => {
 		await taskService?.recordExecutionStep(conversationId, requestId, step);
 	});
+	const taskBudgetExtension = createTaskBudgetExtension();
 	const memoryExtension = createMemoryExtension(memoryStore, () => taskService?.recentUserStatements() ?? []);
 	registry.install(memoryExtension);
 	const workerDelegationExtension = options.workerTaskDelegation ? createWorkerDelegationExtension(options.workerTaskDelegation) : undefined;
 	if (workerDelegationExtension) registry.install(workerDelegationExtension);
 	registry.install(executionProgress.extension);
+	registry.install(taskBudgetExtension);
 	const clarificationExtension = createClarificationExtension({
 		store: clarificationStore,
 		requestId: async (api) => executionProgress.requestIdForTool(api),
@@ -496,6 +499,7 @@ export async function openDurableTaskService(
 			options.pcCommandBroker,
 			pcCompanionExtension,
 			executionProgress,
+			taskBudgetExtension,
 			clarificationStore,
 			clarificationExtension,
 			securityPolicyExtension,
@@ -545,6 +549,7 @@ export class DurableTaskService {
 	private readonly capabilityApprovalBroker: CapabilityApprovalBroker | undefined;
 	private readonly pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined;
 	private readonly executionProgress: ReturnType<typeof createExecutionProgressExtension>;
+	private readonly taskBudgetExtension: ReturnType<typeof createTaskBudgetExtension>;
 	private readonly clarificationStore: ClarificationStore;
 	private readonly clarificationExtension: ReturnType<typeof createClarificationExtension>;
 	private readonly securityPolicyExtension: ReturnType<typeof createSecurityPolicyExtension>;
@@ -602,6 +607,7 @@ export class DurableTaskService {
 		pcCommandBroker: PcCommandBroker | undefined,
 		pcCompanionExtension: ReturnType<typeof createPcCompanionExtension> | undefined,
 		executionProgress: ReturnType<typeof createExecutionProgressExtension>,
+		taskBudgetExtension: ReturnType<typeof createTaskBudgetExtension>,
 		clarificationStore: ClarificationStore,
 		clarificationExtension: ReturnType<typeof createClarificationExtension>,
 		securityPolicyExtension: ReturnType<typeof createSecurityPolicyExtension>,
@@ -624,6 +630,7 @@ export class DurableTaskService {
 		this.capabilityApprovalBroker = options.capabilityApprovalBroker ?? pcCommandBroker;
 		this.pcCompanionExtension = pcCompanionExtension;
 		this.executionProgress = executionProgress;
+		this.taskBudgetExtension = taskBudgetExtension;
 		this.clarificationStore = clarificationStore;
 		this.clarificationExtension = clarificationExtension;
 		this.securityPolicyExtension = securityPolicyExtension;
@@ -1272,6 +1279,7 @@ export class DurableTaskService {
 					this.projectFileTools,
 					...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
 					this.executionProgress.extension,
+					this.taskBudgetExtension,
 					this.clarificationExtension,
 					this.securityPolicyExtension,
 					this.promptInjectionExtension,
@@ -1383,6 +1391,7 @@ export class DurableTaskService {
 					this.projectFileTools,
 					...(this.generatedCloudFileExtension ? [this.generatedCloudFileExtension] : []),
 					this.executionProgress.extension,
+					this.taskBudgetExtension,
 					this.clarificationExtension,
 					this.securityPolicyExtension,
 					this.promptInjectionExtension,

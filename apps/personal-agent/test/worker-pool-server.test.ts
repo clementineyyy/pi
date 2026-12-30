@@ -89,6 +89,55 @@ test("the HTTP task API creates and restores tasks through its worker pool", { t
 	assert.equal(conversationsAfterMainDeletion.some((conversation) => conversation.conversationId === completed.conversationId), false, "deleting the main conversation must remove its worker conversation from history");
 });
 
+test("a task budget reminder reaches the next model request after tool execution", { timeout: 30_000 }, async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-task-budget-"));
+	const modelRequests: string[] = [];
+	let coordinatorRequests = 0;
+	let workerRequests = 0;
+	const model = createServer(async (request, response) => {
+		if (request.method !== "POST" || request.url !== "/chat/completions") return response.writeHead(404).end();
+		let body = "";
+		for await (const chunk of request) body += chunk.toString();
+		modelRequests.push(body);
+		if (body.includes("You are the task coordinator.")) {
+			coordinatorRequests++;
+			return writeTextAnswer(response, JSON.stringify({ kind: "new_task", response: "已分配任务。", workerName: "任务执行负责人" }));
+		}
+		if (workerRequests++ === 0) return writeSearchPackageToolCall(response);
+		writeTextAnswer(response, "The result is supported by the retrieved package list.");
+	});
+	await listen(model);
+	const address = model.address() as AddressInfo;
+	const options = { env: {
+		AGENT_MODEL_ENDPOINT: `http://127.0.0.1:${address.port}`,
+		AGENT_MODEL_ID: "task-budget-test-model",
+		AGENT_MODEL_API_KEY: "task-budget-test-key",
+		AGENT_STORAGE_PATH: join(directory, "coordinator.sqlite"),
+		AGENT_SESSION_ARCHIVE_DIR: join(directory, "coordinator-sessions"),
+		AGENT_MEMORY_DIR: join(directory, "memory"),
+		AGENT_COORDINATOR_STATE_DIR: join(directory, "coordinator"),
+		AGENT_WORKER_COUNT: "1",
+	} };
+	const service = await startPersonalAgentServer(options);
+	t.after(async () => {
+		await service.close();
+		await close(model);
+		await rm(directory, { recursive: true, force: true });
+	});
+	const origin = `http://127.0.0.1:${service.port}`;
+	const created = await fetch(`${origin}/api/tasks`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ requestId: "task-budget-reminder", request: "What capability packages are available?" }),
+	});
+	assert.equal(created.status, 202);
+	const task = await waitForTask(origin, "task-budget-reminder");
+	assert.equal(task.state, "succeeded");
+	assert.equal(coordinatorRequests, 1);
+	assert.equal(workerRequests, 2);
+	assert.equal(modelRequests.some((body) => body.includes("This is the **first** reminder") && body.includes("Turns: 1/3 turns | 33%")), true);
+});
+
 test("deleting a main-conversation branch preserves its shared worker conversation", { timeout: 30_000 }, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "pi-personal-agent-branch-worker-deletion-"));
 	const model = createModelServer();
@@ -1041,6 +1090,14 @@ function writeToolCall(response: ServerResponse): void {
 	response.writeHead(200, { "Content-Type": "text/event-stream" });
 	response.write(`data: ${JSON.stringify({ choices: [{ delta: { role: "assistant" }, finish_reason: null }] })}\n\n`);
 	response.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "worker-pc-call", type: "function", function: { name: "powershell", arguments: JSON.stringify({ command: "Get-ChildItem C:\\work" }) } }] }, finish_reason: null }] })}\n\n`);
+	response.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] })}\n\n`);
+	response.end("data: [DONE]\n\n");
+}
+
+function writeSearchPackageToolCall(response: ServerResponse): void {
+	response.writeHead(200, { "Content-Type": "text/event-stream" });
+	response.write(`data: ${JSON.stringify({ choices: [{ delta: { role: "assistant" }, finish_reason: null }] })}\n\n`);
+	response.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "budget-search-call", type: "function", function: { name: "search_packages", arguments: JSON.stringify({ query: "available capabilities" }) } }] }, finish_reason: null }] })}\n\n`);
 	response.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] })}\n\n`);
 	response.end("data: [DONE]\n\n");
 }
